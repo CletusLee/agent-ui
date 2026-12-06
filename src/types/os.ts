@@ -634,6 +634,7 @@ export interface WorkflowStepResult {
 
 export interface SessionRunRecord {
   run_id: string
+  session_id?: string
   status?: string
   agent_id?: string
   team_id?: string

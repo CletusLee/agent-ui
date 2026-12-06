@@ -46,6 +46,8 @@ const Sessions = () => {
     isEndpointActive,
     isEndpointLoading,
     hydrated,
+    agents,
+    teams,
     sessionsData,
     setSessionsData,
     isSessionsLoading,
@@ -130,6 +132,15 @@ const Sessions = () => {
     getSessions({ entityType: mode, agentId, teamId, dbId })
   }, [getSessions, mode, agentId, teamId, dbId])
 
+  const selectedComponentId = mode === 'agent' ? agentId : teamId
+  const currentComponents = mode === 'agent' ? agents : teams
+  const hasSelectedComponent = currentComponents.some(
+    (component) => component.id === selectedComponentId
+  )
+  const hasLoadedSessionScope = Boolean(
+    selectedEndpoint && isEndpointActive && hasSelectedComponent && dbId
+  )
+
   if (isSessionsLoading || isEndpointLoading) {
     return (
       <div className="w-full">
@@ -159,7 +170,7 @@ const Sessions = () => {
         ) : !isEndpointActive ||
         (!isSessionsLoading &&
           (!sessionsData || sessionsData?.length === 0)) ? (
-          <SessionBlankState />
+          <SessionBlankState showNoSessionsTitle={hasLoadedSessionScope} />
         ) : (
           <div className="flex flex-col gap-y-1 pr-1">
             {sessionsData?.map((entry, idx) => (

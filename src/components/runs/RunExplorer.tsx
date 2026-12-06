@@ -218,7 +218,6 @@ const RunExplorer = () => {
   const selectedSession = sessions.find(
     (session) => session.session_id === selectedSessionId
   )
-  const selectedRun = runs.find((run) => run.run_id === selectedRunId)
   const componentNotFound =
     Boolean(selectedComponentId) &&
     componentsLoadedKey === componentsRequestKey &&
@@ -229,6 +228,13 @@ const RunExplorer = () => {
     sessionsLoadedKey === sessionsQueryKey &&
     !sessionsError &&
     !selectedSession
+  const directRunLookup = Boolean(
+    selectedSessionId &&
+    selectedRunId &&
+    !selectedSession &&
+    !sessionsLoading &&
+    (sessionsLoadedKey === sessionsQueryKey || sessionsError)
+  )
 
   useEffect(() => {
     if (!sessionTypeQuery) void setSessionTypeQuery('workflow')
@@ -549,7 +555,7 @@ const RunExplorer = () => {
     setRunDetailsError('')
     setRunDetailsLoading(true)
 
-    if (!isEndpointActive || !selectedSessionId || !selectedSession || !selectedRunId) {
+    if (!isEndpointActive || !selectedSessionId || !selectedRunId) {
       setRunDetailsLoading(false)
       return () => controller.abort()
     }
@@ -564,7 +570,23 @@ const RunExplorer = () => {
       controller.signal
     )
       .then((run) => {
-        if (!controller.signal.aborted) setRunDetails(run)
+        if (controller.signal.aborted) return
+        if (run.run_id !== selectedRunId) {
+          throw new Error('AgentOS returned a different run than the one requested.')
+        }
+        if (run.session_id && run.session_id !== selectedSessionId) {
+          throw new Error('AgentOS returned a run from a different session.')
+        }
+        const runComponentId =
+          componentType === 'agent'
+            ? run.agent_id
+            : componentType === 'team'
+              ? run.team_id
+              : run.workflow_id
+        if (selectedComponentId && runComponentId && runComponentId !== selectedComponentId) {
+          throw new Error('AgentOS returned a run for a different component.')
+        }
+        setRunDetails(run)
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -578,7 +600,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, selectedRunId, refreshKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, refreshKey])
 
   const databaseIds = Array.from(
     new Set([
@@ -776,8 +798,10 @@ const RunExplorer = () => {
                 </p>
               ) : sessions.length === 0 ? (
                 <p className="py-5 text-xs leading-5 text-muted">
-                  {sessionNotFound
-                    ? 'The requested session was not found in this database or page. Choose another session to continue.'
+                  {sessionNotFound && selectedRunId
+                    ? 'This session is not on the current page. Loading the exact run from its session and run IDs.'
+                    : sessionNotFound
+                      ? 'The requested session was not found in this database or page. Choose another session to continue.'
                     : selectedComponentId
                       ? `No ${componentTypeLabel[componentType].toLowerCase()} sessions found for this component.`
                       : `Select a ${componentTypeLabel[componentType].toLowerCase()} to view its recorded sessions.`}
@@ -786,7 +810,9 @@ const RunExplorer = () => {
                 <div className="mt-3 space-y-2">
                   {sessionNotFound && (
                     <p role="status" className="rounded-lg border border-primary/10 p-2 text-[10px] leading-4 text-muted">
-                      The requested session is not on this page or is not available in the selected database. Choose a session below.
+                      {selectedRunId
+                        ? 'The session list does not include this ID. The exact run detail is loaded separately using the selected database and session type.'
+                        : 'The requested session is not on this page or is not available in the selected database. Choose a session below.'}
                     </p>
                   )}
                   {sessions.map((session) => (
@@ -880,8 +906,10 @@ const RunExplorer = () => {
                 </div>
               ) : (
                 <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-                  {sessionNotFound
-                    ? 'The selected session was not found for the current database and page. Select another session from the list.'
+                  {sessionNotFound && selectedRunId
+                    ? 'This session is not on the current page. The selected run is looked up directly from AgentOS.'
+                    : sessionNotFound
+                      ? 'The selected session was not found for the current database and page. Select another session from the list.'
                     : sessionsLoading
                       ? 'Loading sessions…'
                       : `Select a session to inspect its ${componentTypeLabel[componentType].toLowerCase()} runs.`}
@@ -942,15 +970,17 @@ const RunExplorer = () => {
                 </section>
               )}
 
-              {selectedSessionId && selectedSession && (
+              {selectedSessionId && (selectedSession || directRunLookup) && (
                 <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
                   <aside className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
-                        Runs
-                      </h2>
-                      <span className="text-[10px] text-muted">{runs.length}</span>
-                    </div>
+                    {selectedSession ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
+                            Runs
+                          </h2>
+                          <span className="text-[10px] text-muted">{runs.length}</span>
+                        </div>
                     <form className="mt-3 space-y-2 border-b border-primary/10 pb-3" onSubmit={applyRunFilters}>
                       <label className="block text-[10px] font-medium text-muted">
                         Status
@@ -1052,6 +1082,30 @@ const RunExplorer = () => {
                             </span>
                           </button>
                         ))}
+                      </div>
+                    )}
+                      </>
+                    ) : (
+                      <div role="status" className="space-y-3">
+                        <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
+                          Direct run lookup
+                        </h2>
+                        <p className="text-xs leading-5 text-muted">
+                          Session metadata is unavailable from the current Sessions response. The selected run is fetched by its exact ID using the current session type and database. Other runs and session metadata remain unavailable until the session is listed.
+                        </p>
+                        {runDetails && (
+                          <div className="rounded-lg border border-primary/10 bg-background p-3">
+                            <span className="block text-xs font-medium text-primary">
+                              {componentTypeLabel[componentType]} run
+                            </span>
+                            <span className="mt-1 block break-all font-mono text-[10px] text-muted">
+                              {runDetails.run_id}
+                            </span>
+                            <span className="mt-2 block text-[10px] text-muted">
+                              {runDetails.status || 'Status not returned'} · {formatTimestamp(runDetails.created_at)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </aside>

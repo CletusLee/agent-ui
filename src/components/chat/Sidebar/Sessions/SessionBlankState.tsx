@@ -88,14 +88,24 @@ const HistoryBlankStateIcon = () => (
 interface SessionBlankStateProps {
   errorMessage?: string
   onRetry?: () => void
+  showNoSessionsTitle?: boolean
 }
 
 const SessionBlankState = ({
   errorMessage,
-  onRetry
+  onRetry,
+  showNoSessionsTitle = true
 }: SessionBlankStateProps) => {
-  const { selectedEndpoint, isEndpointActive } = useStore()
+  const { selectedEndpoint, isEndpointActive, mode, agents, teams } = useStore()
   const [agentId] = useQueryState('agent')
+  const [teamId] = useQueryState('team')
+  const [dbId] = useQueryState('db_id')
+
+  const selectedComponentId = mode === 'team' ? teamId : agentId
+  const currentComponents = mode === 'team' ? teams : agents
+  const hasSelectedComponent = currentComponents.some(
+    (component) => component.id === selectedComponentId
+  )
 
   const blankStateMessage = (() => {
     switch (true) {
@@ -103,8 +113,12 @@ const SessionBlankState = ({
         return 'Endpoint is not connected. Please connect the endpoint to see the history.'
       case !selectedEndpoint:
         return 'Select an endpoint to see the history.'
-      case !agentId:
-        return 'Select an agent to see the history.'
+      case !hasSelectedComponent:
+        return mode === 'team'
+          ? 'Select a team to see the history.'
+          : 'Select an agent to see the history.'
+      case !dbId:
+        return 'Select a session database to see the history.'
       default:
         return 'No session records yet. Start a conversation to create one.'
     }
@@ -115,9 +129,11 @@ const SessionBlankState = ({
       <div className="flex flex-col items-center gap-1">
         <HistoryBlankStateIcon />
         <div className="flex flex-col items-center gap-2">
-          <h3 className="text-sm font-medium text-primary">
-            {errorMessage ? 'Unable to load sessions' : 'No Session found'}
-          </h3>
+          {(errorMessage || showNoSessionsTitle) && (
+            <h3 className="text-sm font-medium text-primary">
+              {errorMessage ? 'Unable to load sessions' : 'No Session found'}
+            </h3>
+          )}
           <p
             role={errorMessage ? 'alert' : undefined}
             className="max-w-[210px] text-center text-sm text-muted"

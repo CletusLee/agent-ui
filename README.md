@@ -6,109 +6,121 @@ A modern chat interface for AgentOS built with Next.js, Tailwind CSS, and TypeSc
 
 ## Features
 
-- **Overview**: AgentOS health, component counts, Factory revision, recent sessions and independently retried pending-work sources.
-- **Agents and Teams**: Search by name, ID and model; inspect runtime and Factory definitions, tools, skills, members and Workflow references.
-- **Workflows**: Tree and graph views of sequences, conditions and parallel groups, with step paths and relationships. Narrow screens open step details in a keyboard-accessible dialog.
-- **Tools, Skills and Models**: Browse runtime tool schemas, Factory skills and their Agent references, and models reported by AgentOS.
-- **Sessions and Runs**: Filter and inspect Agent, Team and Workflow sessions and runs, step results and available compaction metadata; links preserve supported filters.
+- **Overview and component explorer**: AgentOS health, version, component counts, Factory revision, recent sessions and independently retried data sources. Agent and Team lists can be searched by name, ID and model; details combine available runtime and Factory definitions, tools, skills, members and Workflow references.
+- **Workflow explorer**: Switch between tree and graph views of sequences, conditions and parallel groups. Inspect step paths and relationships, then open a Workflow launcher with an input preview.
+- **Tools, Skills and Models**: Browse runtime tool descriptions and parameter schemas, Factory skills and their Agent references, and models reported by AgentOS.
+- **Chat, Sessions and Runs**: Stream Agent and Team conversations, inspect Agent/Team/Workflow sessions and runs, and follow exact run links. Workflow runs stored in Agent- or Team-typed sessions are included in the Workflow view; available step results and compaction metadata are shown when AgentOS returns them.
+- **Run controls**: Agent Stop and Workflow create/cancel have passed browser acceptance on the POC deployment. Continue, Team Stop and interrupted-stream recovery remain in progress; see [Current delivery and limitations](#current-delivery-and-limitations).
 - **Data**: Read-only Knowledge, Memory and Learnings views distinguish empty, unavailable and failed sources.
-- **Observability**: Native traces, daily and operational metrics, and read-only evaluations. Missing token totals and unavailable costs are explicitly identified.
-- **System and integrations**: AgentOS configuration, registry and independent health checks for the configured local integrations.
-- 🔎 **Workflow and Agent Explorer**: Inspect workflow branches, parallel steps and Agent/Team details. See the [integration guide and screenshots](docs/workflow-explorer.md) for the required Factory backend endpoints.
-- 🔗 **AgentOS Integration**: Seamlessly connect to local and live AgentOS instances
-- 💬 **Modern Chat Interface**: Clean design with real-time streaming support
-- 🧩 **Tool Calls Support**: Visualizes agent tool calls and their results
-- 🧠 **Reasoning Steps**: Displays agent reasoning process (when available)
-- 📚 **References Support**: Show sources used by the agent
-- 🖼️ **Multi-modality Support**: Handles various content types including images, video, and audio
-- 🎨 **Customizable UI**: Built with Tailwind CSS for easy styling
-- 🧰 **Built with Modern Stack**: Next.js, TypeScript, shadcn/ui, Framer Motion, and more
+- **Observability**: Native traces, daily metrics, AgentOS operational metrics and read-only evaluations. Incomplete token totals and costs not supplied by the API are identified instead of estimated.
+- **System and integrations**: AgentOS configuration, registry, components and independent health checks for configured local integrations. The POC overlay adds paginated, read-only Approvals and Schedules summaries, on-demand Schedule run history, and aggregate Queue counts.
+- **Multimodal chat**: The upstream interface supports references and image, video and audio content where the AgentOS endpoint and model support them. POC attachment upload and saved-media restoration are not yet accepted.
+- **Modern stack**: Next.js, TypeScript, Tailwind CSS, shadcn/ui and Framer Motion.
+
+### Current capability map (POC deployment, 2026-12-06)
+
+```mermaid
+flowchart LR
+  OS["AgentOS 3.2.1"] --> UI["Agent UI · production overlay"]
+  UI --> EXP["Explore<br/>Agents · Teams · Workflows<br/>Tools · Skills · Models"]
+  UI --> RUN["Chat · Sessions · Runs<br/>Workflow input preview"]
+  UI --> DATA["Data · Observability<br/>Knowledge · Memory · Learnings<br/>Traces · Metrics · Evaluations"]
+  UI --> OPS["System · Integrations<br/>Registry · Components<br/>Approvals · Schedules · Queue"]
+  RUN --> OK["Browser-verified<br/>Agent Stop · Workflow create/cancel<br/>Saved run and deep-link reload"]
+  RUN --> OPEN["Still open<br/>Team Stop · paused Continue<br/>background Resume/reconnect"]
+  OPS --> EMPTY["Authenticated management routes respond<br/>current lists and Queue counts are empty"]
+  DATA --> LIMIT["Data-dependent checks<br/>Knowledge is unconfigured;<br/>Memory/Learnings/Traces/Evals are empty"]
+```
+
+The diagram describes the integrated POC overlay. The standalone template does not include all Factory endpoints or POC-only controls.
 
 ## Version Support
 
-This fork is integrated and partially verified with the AI Software Factory Lab POC on AgentOS **3.2.1**. Factory definitions require the POC's `/factory/*` endpoints; other deployments can expose fewer capabilities. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for detailed scope and open acceptance items.
+This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1**. The POC production overlay was last built and deployed on **2026-12-06**; capabilities that depend on `/factory/*` or other optional routes require the corresponding backend endpoints. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for the feature checklist and open acceptance items.
 
 ## Screenshots
 
-These repository images document earlier Docker UI checkpoints, including Agno 2.9.0. They illustrate the layouts; they are not evidence of the current 3.2.1 production image. The 3.2.1 browser checks and screenshot export limitation are recorded in the POC verification evidence.
+The checked-in UI captures below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. The narrow Workflow and Agent detail images now use the latest checked-in 2026-11-21 captures. None of these images is a screenshot of the 2026-12-06 AgentOS 3.2.1 production image; newer behavior is described in the capability map and feature notes. The latest browser checks and outstanding screenshot-export item are recorded in the [POC verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-06-chatgpt-browser-workflow-createcancel-and-parent-identity). Mobile screenshots remain historical checkpoints; mobile polish is tracked separately.
 
 ### Workflow parallel steps — narrow screen
 
-The Workflow explorer stacks parallel verification steps vertically on a narrow viewport, keeping each Agent and its step label readable.
+The latest checked-in narrow-screen capture (2026-11-21, after the drawer fix) shows the condition branch and parallel verification group stacked vertically. Current mobile polish has not been refreshed.
 
-![Workflow parallel steps on a narrow screen](docs/screenshots/workflow-parallel-narrow.jpg)
+![Workflow parallel verification group at 375px](docs/screenshots/workflow-parallel-latest-375px.jpg)
 
 ### Software Delivery workflow definition
 
-The desktop Workflow explorer shows the Software Delivery definition, including its sequence, conditional branches and parallel groups.
+Earlier desktop capture of the Software Delivery definition, including its sequence, conditional branches and parallel groups. The current POC also supports a Workflow input preview and run launcher; those controls are not shown here.
 
 ![Software Delivery workflow definition](docs/screenshots/workflow-software-delivery.jpg)
 
 ### Agent details
 
-Selecting a Workflow Agent opens its details, including the Agent's role and available definition information.
+The latest checked-in narrow-screen Agent detail capture (2026-11-21) shows the Testing Agent's Factory fields and Skills. Current details can also include runtime data, tools and Workflow references when those sources return data.
 
-![Agent detail](docs/screenshots/workflow-agent-details.jpg)
+![Testing Agent detail at 375px](docs/screenshots/agent-details-latest-375px.jpg)
 
 ### Testing Agent runtime tools
 
-The Testing Agent runtime view lists tools returned by AgentOS and their descriptions. This is an example of inspecting tools associated with a component.
+Earlier Testing Agent runtime capture lists tools returned by AgentOS and their descriptions. The current POC also exposes available parameter schemas in the Tools catalog.
 
 ![Testing Agent runtime tools](docs/screenshots/agent-testing-runtime.jpg)
 
 ### Observability Team details
 
-The Team detail view presents the Observability Team and its available definition and member information. Members can be used to navigate to Agent details.
+Earlier Observability Team detail capture shows its available definition and member information. The current POC also exposes Workflow references and can navigate from a member to its Agent detail and back to the Team.
 
 ![Observability Team details](docs/screenshots/team-observability-details.jpg)
 
 ### Sessions and database filter
 
-The Sessions and Runs explorer provides a database selector and filters for finding saved sessions and their associated runs.
+Earlier Sessions and Runs capture shows the database selector and saved-session filters. The current POC also merges matching cross-type Workflow sessions and restores supported session/run deep links after reload.
 
 ![Sessions and database filter](docs/screenshots/runs-database-filter-desktop.png)
 
 ### Run details — narrow screen
 
-The run detail view shows a selected Agent run and its available execution details in a narrow layout.
+Earlier narrow-layout capture of an Agent run. Current run details show the execution events and available step, tool, usage and compaction data returned by AgentOS.
 
 ![Run details on a narrow screen](docs/screenshots/runs-agent-run-details-375px.png)
 
 ### Metrics dashboard
 
-The Observability Metrics view displays daily AgentOS metrics for the selected date range, including run, session and token summaries when provided by the API.
+Earlier Observability capture of daily AgentOS metrics. The current POC also includes operational metrics and explicitly marks missing token totals and costs that the API does not provide.
 
 ![Metrics dashboard](docs/screenshots/observability-metrics-desktop.jpg)
 
 ### Run-to-Trace filter — empty result
 
-Following a run's trace link opens Observability with that run ID as a filter. This example shows a successful query with no matching native traces.
+Following a run's trace link opens Observability with that run ID as a filter. This earlier capture shows a successful query with no matching native traces; a positive run-to-trace match still needs data for acceptance.
 
 ![Run trace filter with an empty result](docs/screenshots/observability-run-trace-filter-empty-desktop.jpg)
 
 ### Memory — empty state
 
-The Data explorer's Memory tab distinguishes a successful empty list from an unavailable or failed data source.
+The Data explorer's Memory tab distinguishes a successful empty list from an unavailable or failed source. The current POC database still has no Memory records.
 
 ![Memory empty state](docs/screenshots/data-memory-empty-375px.png)
 
 ### Knowledge — configuration unavailable
 
-The Knowledge view explains that a Knowledge instance is not configured for the selected database, while retaining the available navigation and retry controls.
+The Knowledge view explains that no Knowledge instance is configured for the selected database, while retaining navigation and retry controls. The current POC still needs a configured Knowledge instance and content source.
 
 ![Knowledge configuration unavailable](docs/screenshots/data-knowledge-unconfigured-desktop.png)
 
 ### System explorer
 
-The System view groups deployment health, registered components, storage, models and integration status so their sources can be inspected separately.
+Earlier System capture groups deployment health, registered components, storage, models and integration status. The current POC adds read-only Approvals/Schedules lists, on-demand Schedule history, and Queue aggregate counts; current management lists and counts are empty.
 
 ![System explorer](docs/screenshots/system-explorer-desktop.jpg)
 
 ## Current delivery and limitations
 
-The POC runs this fork through a pinned upstream checkout plus its `agent-ui.patch`. It provides a Docker bind-mounted development overlay for source iteration and a production image for deployment. As of 2026-11-23, the latest local production image is `sha256:1d2e02ed08ceab93e13c05066c3021e6e0c0ab897385a2b8df07e93400e7258c`; it includes the Runs deep-link `db_id` initialization fix, Workflow detail state reset when changing Agent/Team references, and an accessible name for the AgentOS refresh control. Image IDs are local build results and can differ on another machine.
+The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. Its latest production image as of **2026-12-06** is `sha256:f1da34ea4ca9a21d6e337c3f862fdb059cda61902ea6d548a8c83ad17d63ed70`, running against AgentOS 3.2.1. Docker production compilation, lint/type validation and static generation passed for this image. Image IDs are local build results and can differ on another machine.
 
-Several features remain partial: real Knowledge, Memory, Learning, Trace and Evaluation records are needed for positive-data verification; some AgentOS management services return 503 in this POC; Workflow execution, historical graph highlighting, real stream abort and full accessibility checks remain open. Metrics costs are not supplied by the current API. The POC capability plan and verification evidence track the exact remaining scope.
+**Verified functionality:** Agent Stop and Workflow create/cancel have browser acceptance; exact saved-run links reload to the selected run. AgentOS management read routes for Approvals, Schedules, Components, Service Accounts and `/queue/stats` return successfully with authentication. The UI presents only safe summary fields, loads Schedule history on demand, and displays Queue aggregates.
+
+**Current data and acceptance limits:** the management lists and Queue counts are empty, so positive-record behavior has not been verified. Knowledge is not configured for the available database; Memory, Learning, native Trace and Evaluation records are empty. Team Stop, paused Continue, background stream Resume/reconnect and reload catch-up, attachment upload/restoration, full cross-route/query/pagination sampling, 125% zoom and complete keyboard checks remain open. The latest cancellation SSE display fix is deployed but still needs a Team Stop browser recheck. Metrics costs are not supplied by AgentOS 3.2.1 and are not estimated. Mobile polish and fresh screenshot export are deferred; the [capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md) track the remaining work.
 
 ## Getting Started
 
@@ -184,9 +196,9 @@ If your AgentOS instance requires authentication, enter the existing token in th
 1. In the left sidebar, locate the "Auth Token" section
 2. Click on the token field to edit it
 3. Enter your authentication token
-4. The token is held in browser memory and sent as a Bearer token to the configured AgentOS endpoint
+4. The token is sent as a Bearer token to the configured AgentOS endpoint. In the standalone checkout it remains in memory and is cleared on reload. In the integrated POC overlay it is held in the current tab's `sessionStorage`, survives reload in that tab, and is cleared when that tab session ends; the field remains masked.
 
-Reloading clears the token. The POC production image does not inject a public token environment variable. For the POC's same-origin proxy, `AGENTOS_URL` is a server-side upstream setting; see the POC README for Docker commands.
+The POC production image does not inject a public token environment variable. For the POC's same-origin proxy, `AGENTOS_URL` is a server-side upstream setting; see the POC README for Docker commands.
 
 ### 4. Test the Connection
 

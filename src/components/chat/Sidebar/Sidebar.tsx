@@ -291,6 +291,7 @@ const Sidebar = () => {
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [isCompact, setIsCompact] = useState(false)
   const sidebarToggleRef = useRef<HTMLButtonElement>(null)
+  const expandedContentRef = useRef<HTMLDivElement>(null)
   const { clearChat, focusChatInput, initialize } = useChatActions()
   const initializeRef = useRef(initialize)
   initializeRef.current = initialize
@@ -354,6 +355,12 @@ const Sidebar = () => {
     compactLayout.addEventListener('change', syncSidebar)
     return () => compactLayout.removeEventListener('change', syncSidebar)
   }, [])
+
+  useEffect(() => {
+    if (expandedContentRef.current) {
+      expandedContentRef.current.inert = isCollapsed
+    }
+  }, [isCollapsed])
 
   const selectView = (view: typeof activeView) => {
     setActiveView(view)
@@ -461,6 +468,8 @@ const Sidebar = () => {
         </nav>
       )}
       <motion.div
+        ref={expandedContentRef}
+        aria-hidden={isCollapsed}
         className="w-60 space-y-5"
         initial={{ opacity: 0, x: -20 }}
         animate={{ opacity: isCollapsed ? 0 : 1, x: isCollapsed ? -20 : 0 }}

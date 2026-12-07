@@ -354,13 +354,19 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const pairedItemCount = itemIds.filter((id) => itemsA.has(id) && itemsB.has(id)).length
   const detailBySide = (id: string, variant: Variant) =>
     (variant === 'A' ? itemsA : itemsB).get(id)
-  const metadataValue = (run: FactoryExperimentRun | undefined, key: string) =>
-    readString(run?.metadata[key]) || 'Not returned'
+  const metadataValue = (run: FactoryExperimentRun | undefined, key: string) => {
+    const value = run?.metadata[key]
+    if (value === undefined || value === null) return 'Not returned'
+    if (typeof value === 'string') return value.trim() || 'Not returned'
+    if (Array.isArray(value)) return `${value.length} entries; expand below`
+    if (typeof value === 'object') return `${Object.keys(value).length} fields; expand below`
+    return String(value)
+  }
   const provenanceFields = [
     ['Definition revision', 'definition_revision'],
     ['Case-file revision', 'case_file_revision'],
     ['Runtime code revision', 'runtime_code_revision'],
-    ['Model', 'model'],
+    ['Configured model', 'model'],
     ['Langfuse server version', 'langfuse_server_version'],
     ['Model parameters', 'model_parameters'],
     ['Runtime versions', 'runtime_versions'],

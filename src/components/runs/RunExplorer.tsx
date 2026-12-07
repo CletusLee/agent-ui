@@ -1175,7 +1175,7 @@ const RunExplorer = () => {
                               Workflow step results
                             </h3>
                             <span className="text-[10px] text-muted">
-                              {selectedRun?.status || runDetails.status || 'Status unavailable'}
+                              {runDetails.status || 'Status unavailable'}
                             </span>
                           </div>
                           {runDetails.step_results?.length ? (

@@ -527,6 +527,57 @@ export interface EvaluationRunsPage {
   meta: Pagination
 }
 
+export interface FactoryExperimentRun {
+  id: string
+  name: string
+  description?: string | null
+  dataset_id: string
+  dataset_name: string
+  created_at: string
+  updated_at?: string | null
+  metadata: Record<string, unknown>
+}
+
+export interface FactoryExperimentRunsPage {
+  data: FactoryExperimentRun[]
+  meta: {
+    dataset_count: number
+    returned_count: number
+    truncated: boolean
+  }
+}
+
+export interface FactoryExperimentScore {
+  id: string
+  name: string
+  value: number | string
+  data_type?: string
+  comment?: string | null
+  source?: string
+  created_at?: string
+}
+
+export interface FactoryExperimentCase {
+  dataset_item_id: string
+  metadata: Record<string, unknown>
+  input: unknown
+  expected_output: unknown
+  actual_output: unknown
+  scores: FactoryExperimentScore[]
+  trace_id?: string | null
+  trace_url?: string | null
+  agno_run_id?: string | null
+  session_id?: string | null
+  component_type?: 'agent' | 'workflow' | null
+  component_id?: string | null
+  status?: string | null
+}
+
+export interface FactoryExperimentRunDetail extends FactoryExperimentRun {
+  items: FactoryExperimentCase[]
+  meta: { returned_count: number; truncated: boolean }
+}
+
 export interface TraceSummary {
   trace_id: string
   name: string

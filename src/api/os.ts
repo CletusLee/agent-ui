@@ -22,6 +22,8 @@ import {
   MetricsResponse,
   EvaluationRun,
   EvaluationRunsPage,
+  FactoryExperimentRunDetail,
+  FactoryExperimentRunsPage,
   RegistryPage,
   OverviewSession,
   TraceDetail,
@@ -680,6 +682,32 @@ export const getEvaluationRunAPI = (
   if (dbId) url.searchParams.set('db_id', dbId)
   return fetchDetails(url.toString(), authToken, signal, 'Evaluation run')
 }
+
+export const getFactoryExperimentRunsAPI = (
+  endpoint: string,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FactoryExperimentRunsPage> =>
+  fetchDetails(
+    APIRoutes.GetFactoryExperimentRuns(endpoint),
+    authToken,
+    signal,
+    'Langfuse experiment runs'
+  )
+
+export const getFactoryExperimentRunAPI = (
+  endpoint: string,
+  datasetName: string,
+  runName: string,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FactoryExperimentRunDetail> =>
+  fetchDetails(
+    APIRoutes.GetFactoryExperimentRun(endpoint, datasetName, runName),
+    authToken,
+    signal,
+    'Langfuse experiment run'
+  )
 
 export const getRegistryAPI = async (
   base: string,

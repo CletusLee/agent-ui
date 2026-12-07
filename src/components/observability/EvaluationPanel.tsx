@@ -16,6 +16,7 @@ import {
 
 import { getEvaluationRunAPI, getEvaluationRunsAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
+import ExperimentComparePanel from '@/components/observability/ExperimentComparePanel'
 import { useStore } from '@/store'
 import { EvaluationRun, EvaluationRunsPage } from '@/types/os'
 
@@ -390,11 +391,9 @@ const EvaluationPanel = ({
         <EvaluationDetails run={detail} loading={detailLoading} error={detailError} onRetry={onRetry} />
       </div>
 
+      <ExperimentComparePanel refreshKey={refreshKey} />
       <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Langfuse datasets and A/B experiments</h2>
-          <p className="mt-1 break-words text-[11px] text-muted">No verified dataset run is available in this deployment. No evaluation or model run was started from this page.</p>
-        </div>
+        <p className="min-w-0 break-words text-[11px] text-muted">Open the configured Langfuse project to inspect traces and dataset definitions.</p>
         <a
           href="http://127.0.0.1:3001"
           target="_blank"

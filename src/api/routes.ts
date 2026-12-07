@@ -71,6 +71,17 @@ export const APIRoutes = {
     api(agentOSUrl, `/factory/workflows/${encodeURIComponent(workflowId)}`),
   GetFactoryRevision: (agentOSUrl: string) => api(agentOSUrl, '/factory/revision'),
   GetFactoryCatalog: (agentOSUrl: string) => api(agentOSUrl, '/factory/catalog'),
+  GetFactoryExperimentRuns: (agentOSUrl: string) =>
+    api(agentOSUrl, '/factory/experiments/runs'),
+  GetFactoryExperimentRun: (
+    agentOSUrl: string,
+    datasetName: string,
+    runName: string
+  ) =>
+    api(
+      agentOSUrl,
+      `/factory/experiments/runs/${encodeURIComponent(datasetName)}/${encodeURIComponent(runName)}`
+    ),
   GetRegistry: (agentOSUrl: string) => api(agentOSUrl, '/registry'),
   TeamRun: (agentOSUrl: string, teamId: string) =>
     api(agentOSUrl, `/teams/${teamId}/runs`),

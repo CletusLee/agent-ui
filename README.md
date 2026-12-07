@@ -40,7 +40,7 @@ This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1*
 
 ## Screenshots
 
-The screenshots below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. They are historical captures, not screenshots of the current 2026-12-08 desktop UI. In particular, use the current navigation list below instead of counting the older screenshot toolbars. The current nine-item navigation, System／Queue panel and Data／File System view were rechecked in the ChatGPT in-app browser. The current screens were captured and inspected, but the browser URL security policy rejected exporting them through the available `data:` URL path, so no current image file is included. Mobile polish remains deferred.
+The screenshots in the archive below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. They do not show the current 2026-12-08 desktop UI. The current nine-item navigation, System/Queue panel and Data views were rechecked in the ChatGPT in-app browser. The screens were captured and inspected, but the browser security policy blocked saving those captures into the repository, so this README does not present an old image as current. Mobile polish remains deferred.
 
 ### Current desktop navigation (2026-12-08)
 
@@ -58,7 +58,18 @@ The current desktop UI shows **nine** sidebar destinations, in this order. The c
 | 8 | Observe | Traces, metrics, and evaluations |
 | 9 | System | Registry, configuration, management routes, integrations |
 
-The older images that follow remain useful as historical content examples, but their sidebar layout and visible item count should not be used as a current UI reference. No older image is presented as current. The 2026-12-08 browser capture showed one completed Queue job, the FileSystem scope controls and the explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway, and Backstage. Image export remains pending because the browser rejected the available export path. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
+The 2026-12-08 browser check showed one completed Queue job, the FileSystem scope controls and an explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway and Backstage. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
+
+### Current Data and System screens (checked 2026-12-08)
+
+Data opens the **Knowledge, Memory & Learnings** explorer. Its data-type controls switch between Memory, Learnings and Knowledge, and the database selector scopes the applicable requests. The checked deployment returned a successful empty Memory result (0 records). File System is available from Data with Agent or namespace scope, paginated listings, search and on-demand file preview; the Testing Agent has no configured FileSystem, so the UI reports that state explicitly.
+
+System includes the deployment summary, component registry and integration health, along with the read-only Queue panel. The checked deployment had one completed Queue job. Queue summaries omit payload and error contents.
+
+Current image files are pending a browser-supported export path. The screenshots below are retained as a dated archive and should be expanded only when historical UI context is useful.
+
+<details>
+<summary>Historical screenshots (2026-11-19 to 2026-11-21)</summary>
 
 ### Workflow parallel steps — narrow screen
 
@@ -131,6 +142,8 @@ The Knowledge view explains that no Knowledge instance is configured for the sel
 Earlier System capture groups deployment health, registered components, storage, models and integration status. The current POC adds read-only Approvals/Schedules lists, on-demand Schedule history, and a paginated Queue jobs view. The live Queue currently contains one completed Agent run; its payload and error fields are omitted.
 
 ![System explorer](docs/screenshots/system-explorer-desktop.jpg)
+
+</details>
 
 ## Current delivery and limitations
 

@@ -431,7 +431,7 @@ const Overview = () => {
 
           <SourcePanel
             title='Pending work sources'
-            description='Read-only status checks for GET /approvals and GET /queue; unavailable sources are not treated as empty.'
+            description='Read-only status checks for GET /approvals and GET /queue/stats; unavailable sources are not treated as empty.'
             state={{
               status: approvals.status === 'error' || queue.status === 'error'
                 ? 'error'

@@ -20,6 +20,7 @@ import {
 } from '@/types/os'
 import { useStore } from '@/store'
 import RegistryPanel from '@/components/system/RegistryPanel'
+import QueuePanel from '@/components/system/QueuePanel'
 
 type RequestState<T> =
   | { status: 'loading'; data?: T }
@@ -48,7 +49,7 @@ const managementRoutes = [
   { feature: 'Approvals · F14', path: '/approvals' },
   { feature: 'Schedules · F15', path: '/schedules' },
   { feature: 'Components · F17', path: '/components' },
-  { feature: 'Queue · F17', path: '/queue' },
+  { feature: 'Queue · F17', path: '/queue/stats' },
   { feature: 'Service accounts · F17', path: '/service-accounts' },
   { feature: 'Registry · F17', path: '/registry' },
 ] as const
@@ -528,6 +529,8 @@ const SystemExplorer = () => {
               ))}
             </div>
           </Panel>
+
+          <QueuePanel />
 
           <RegistryPanel refreshKey={registryRefreshKey} />
 

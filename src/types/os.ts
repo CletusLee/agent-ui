@@ -492,6 +492,78 @@ export interface Pagination {
   search_time_ms?: number
 }
 
+export interface QueueStats {
+  counts: Record<string, number>
+  oldest_queued_age_seconds?: number | null
+}
+
+/** Safe Queue job fields only; payload, error, user, and session data stay private. */
+export interface QueueJobSummary {
+  id: string
+  job_type?: string
+  component_type?: string
+  component_id?: string
+  status?: string
+  attempt?: number
+  max_attempts?: number
+  available_at?: string | number
+  created_at?: string | number
+  updated_at?: string | number
+  completed_at?: string | number
+}
+
+export interface QueueJobsPage {
+  data: QueueJobSummary[]
+  meta: Pagination
+}
+
+/** Safe metadata projections from Agno's read-only FileSystem endpoints. */
+export interface FileSystemEntrySummary {
+  path: string
+  type?: 'file' | 'directory'
+  size_bytes?: number | null
+  version?: number | null
+  updated_at?: number | null
+  snippet?: string | null
+  line?: number | null
+  match_count?: number | null
+}
+
+export interface FileSystemPage {
+  entries: FileSystemEntrySummary[]
+  meta: {
+    page?: number
+    limit?: number
+    total_pages?: number
+    total_count?: number
+    search_time_ms?: number
+  }
+  directory?: string
+  usage?: {
+    file_count?: number
+    total_bytes?: number
+    bytes_limit?: number
+  }
+}
+
+export interface FileSystemContent {
+  path: string
+  content: string
+  size_bytes?: number
+  version?: number | null
+  updated_at?: number | null
+  line_count?: number
+  truncated: boolean
+  offset?: number
+  limit?: number
+  next_offset?: number | null
+}
+
+export interface FileSystemScope {
+  agentId?: string
+  namespace?: string
+}
+
 export interface RegistryRecord {
   id: string
   name: string

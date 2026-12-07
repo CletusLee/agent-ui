@@ -11,40 +11,40 @@ A modern chat interface for AgentOS built with Next.js, Tailwind CSS, and TypeSc
 - **Tools, Skills and Models**: Browse runtime tool descriptions and parameter schemas, Factory skills and their Agent references, and models reported by AgentOS.
 - **Chat, Sessions and Runs**: Stream Agent and Team conversations, inspect Agent/Team/Workflow sessions and runs, and follow exact run links. Workflow runs stored in Agent- or Team-typed sessions are included in the Workflow view; available step results and compaction metadata are shown when AgentOS returns them.
 - **Run controls**: Agent and Team Stop, Workflow create/cancel, and Agent background stream recovery after a tab reload have passed browser acceptance on the POC deployment. Agent Chat also passed a small text-file upload and saved-session metadata restoration. Continue after a PAUSED event and rich media playback remain open; see [Current delivery and limitations](#current-delivery-and-limitations).
-- **Data**: Read-only Knowledge, Memory and Learnings views distinguish empty, unavailable and failed sources.
+- **Data**: Read-only Knowledge, Memory and Learnings views distinguish empty, unavailable and failed sources. The File System explorer supports scoped entry/file listing, search and pagination, with content preview loaded only after a user opens a listed file. File responses are allowlisted; user IDs and Agent ID arrays are omitted.
 - **Observability**: Native traces, daily metrics, AgentOS operational metrics and read-only evaluations. Incomplete token totals and costs not supplied by the API are identified instead of estimated.
-- **System and integrations**: AgentOS configuration, registry, components and independent health checks for configured local integrations. The POC overlay adds paginated, read-only Approvals and Schedules summaries, on-demand Schedule run history, and aggregate Queue counts.
+- **System and integrations**: AgentOS configuration, registry, components and independent health checks for configured local integrations. The POC overlay adds paginated, read-only Approvals and Schedules summaries, on-demand Schedule run history, and Durable Queue counts plus paginated job summaries. Queue payloads and errors are omitted.
 - **Multimodal chat**: A small `text/plain` attachment passed multipart submission and saved-session restoration. Inline file content up to 4 MiB now produces a download link; that link was verified after reloading the saved Session. Model ingestion of file bytes and image, video and audio playback remain unverified.
 - **Modern stack**: Next.js, TypeScript, Tailwind CSS, shadcn/ui and Framer Motion.
 
-### Current capability map (POC deployment, 2026-12-07)
+### Current capability map (POC deployment, 2026-12-08)
 
 ```mermaid
 flowchart LR
   OS["AgentOS 3.2.1"] --> UI["Agent UI · production overlay"]
   UI --> EXP["Explore<br/>Agents · Teams · Workflows<br/>Tools · Skills · Models"]
   UI --> RUN["Chat · Sessions · Runs<br/>Workflow input preview"]
-  UI --> DATA["Data · Observability<br/>Knowledge · Memory · Learnings<br/>Traces · Metrics · Evaluations"]
+  UI --> DATA["Data · Observability<br/>Knowledge · Memory · Learnings · File System<br/>Traces · Metrics · Evaluations"]
   UI --> OPS["System · Integrations<br/>Registry · Components<br/>Approvals · Schedules · Queue"]
   RUN --> OK["Browser-verified<br/>Agent/Team Stop · Agent background Resume<br/>Workflow create/cancel · text-file upload and metadata restore"]
   RUN --> OPEN["Still open<br/>Agent/Team/Workflow paused Continue<br/>Workflow background Resume · rich media playback"]
-  OPS --> EMPTY["Authenticated management routes respond<br/>current lists and Queue counts are empty"]
-  DATA --> LIMIT["Data-dependent checks<br/>Knowledge is unconfigured;<br/>Memory/Learnings/Traces/Evals are empty"]
+  OPS --> EMPTY["Management routes respond<br/>Queue shows 1 completed job<br/>Approvals/Schedules have no records"]
+  DATA --> LIMIT["Data-dependent checks<br/>Knowledge and FileSystem are unconfigured;<br/>Memory/Learnings/Traces/Evals are empty"]
 ```
 
 The diagram describes the integrated POC overlay. The standalone template does not include all Factory endpoints or POC-only controls.
 
 ## Version Support
 
-This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1**. The POC production overlay currently runs image `sha256:54b9689588f348ab1cc97a4d6091aba091fb61b37cfbff4bd994a54ee949f56a`, built on **2026-12-07**. The build includes inline saved-attachment content rendering and passed production compilation, lint/type validation, and static generation. Capabilities that depend on `/factory/*` or other optional routes require the corresponding backend endpoints. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for the feature checklist and open acceptance items.
+This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1**. The POC production overlay currently runs image `sha256:470f78957923a72bc18c152857bae385e5cb565eb0e31d04d803f4e8ad3edf7b`, built on **2026-12-08**. The build includes the read-only Durable Queue summary and scoped FileSystem explorer and passed production compilation, lint/type validation, and static generation. Capabilities that depend on `/factory/*` or other optional routes require the corresponding backend endpoints. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for the feature checklist and open acceptance items.
 
 ## Screenshots
 
-The screenshots below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. They are historical captures, not screenshots of the current 2026-12-07 desktop UI. In particular, use the current navigation list below instead of counting the older screenshot toolbars. The current nine-item navigation was rechecked in the live desktop UI; adding its new screenshot file remains pending because the browser blocks the available image-export path. Mobile polish remains deferred.
+The screenshots below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. They are historical captures, not screenshots of the current 2026-12-08 desktop UI. In particular, use the current navigation list below instead of counting the older screenshot toolbars. The current nine-item navigation, System／Queue panel and Data／File System view were rechecked in the ChatGPT in-app browser. The current screens were captured and inspected, but the browser URL security policy rejected exporting them through the available `data:` URL path, so no current image file is included. Mobile polish remains deferred.
 
-### Current desktop navigation (2026-12-07)
+### Current desktop navigation (2026-12-08)
 
-The current desktop UI shows **nine** sidebar destinations, in this order. The count and labels below were checked against the live desktop navigation on 2026-12-07:
+The current desktop UI shows **nine** sidebar destinations, in this order. The count and labels below were checked against the live desktop navigation on 2026-12-08:
 
 | # | Sidebar item | Main destination |
 |---:|---|---|
@@ -54,11 +54,11 @@ The current desktop UI shows **nine** sidebar destinations, in this order. The c
 | 4 | Agents | Agent definitions and runtime details |
 | 5 | Runs | Agent, Team, and Workflow sessions/runs |
 | 6 | Tools | Runtime tools, Skills, and Models |
-| 7 | Data | Knowledge, Memory, and Learnings |
+| 7 | Data | Knowledge, Memory, Learnings, and File System |
 | 8 | Observe | Traces, metrics, and evaluations |
 | 9 | System | Registry, configuration, management routes, integrations |
 
-The older images that follow remain useful as historical content examples, but their sidebar layout and visible item count should not be used as a current UI reference. The current screenshot was captured for review but could not be saved into this repository; no older image is presented as current. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-07-chatgpt-in-app-browser-lifecycle-and-system-verification).
+The older images that follow remain useful as historical content examples, but their sidebar layout and visible item count should not be used as a current UI reference. No older image is presented as current. The 2026-12-08 browser capture showed one completed Queue job, the FileSystem scope controls and the explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway, and Backstage. Image export remains pending because the browser rejected the available export path. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
 
 ### Workflow parallel steps — narrow screen
 
@@ -116,7 +116,7 @@ Following a run's trace link opens Observability with that run ID as a filter. T
 
 ### Memory — empty state
 
-The Data explorer's Memory tab distinguishes a successful empty list from an unavailable or failed source. The current POC database still has no Memory records.
+The Data explorer's Memory tab distinguishes a successful empty list from an unavailable or failed source. The current POC database still has no Memory records. Data also includes a scoped File System explorer; its AgentOS instance is not configured in this deployment.
 
 ![Memory empty state](docs/screenshots/data-memory-empty-375px.png)
 
@@ -128,17 +128,17 @@ The Knowledge view explains that no Knowledge instance is configured for the sel
 
 ### System explorer
 
-Earlier System capture groups deployment health, registered components, storage, models and integration status. The current POC adds read-only Approvals/Schedules lists, on-demand Schedule history, and Queue aggregate counts; current management lists and counts are empty.
+Earlier System capture groups deployment health, registered components, storage, models and integration status. The current POC adds read-only Approvals/Schedules lists, on-demand Schedule history, and a paginated Queue jobs view. The live Queue currently contains one completed Agent run; its payload and error fields are omitted.
 
 ![System explorer](docs/screenshots/system-explorer-desktop.jpg)
 
 ## Current delivery and limitations
 
-The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The latest production image was built on **2026-12-07**, `sha256:54b9689588f348ab1cc97a4d6091aba091fb61b37cfbff4bd994a54ee949f56a`, running against AgentOS 3.2.1. Docker production compilation, lint/type validation and static generation passed for this image; the running UI health endpoint returned HTTP 200. Image IDs are local build results and can differ on another machine.
+The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The latest production image was built on **2026-12-08**, `sha256:470f78957923a72bc18c152857bae385e5cb565eb0e31d04d803f4e8ad3edf7b`, running against AgentOS 3.2.1. Docker production compilation, lint/type validation and static generation passed for this image; the running UI health endpoint returned HTTP 200. Image IDs are local build results and can differ on another machine.
 
-**Verified functionality:** Agent and Team Stop, Agent background Resume after tab reload, Workflow create/cancel, and a small text attachment upload with saved-session restore have browser acceptance; exact saved-run links restore the selected run. When inline attachment content is returned, the UI retains up to 4 MiB and renders a download link; the synthetic text attachment's link was confirmed after reloading its saved Session. AgentOS management read routes for Approvals, Schedules, Components, Service Accounts and `/queue/stats` return successfully with authentication. The UI presents only safe summary fields, loads Schedule history on demand, and displays Queue aggregates.
+**Verified functionality:** Agent and Team Stop, Agent background Resume after tab reload, Workflow create/cancel, and a small text attachment upload with saved-session restore have browser acceptance; exact saved-run links restore the selected run. When inline attachment content is returned, the UI retains up to 4 MiB and renders a download link; the synthetic text attachment's link was confirmed after reloading its saved Session. AgentOS management read routes for Approvals, Schedules, Components, Service Accounts and Queue stats return successfully with authentication. The System view displays aggregate counts and paginated Queue job summaries with allowlisted fields; one completed Agent run is available. Data's File System view scopes requests to an Agent or namespace and supports entries, files, search, pagination, and on-demand content preview. Testing Agent's absent FileSystem was correctly reported as unconfigured; valid scoped GETs for all four routes returned the corresponding 404.
 
-**Current data and acceptance limits:** the management lists and Queue counts are empty, so positive-record behavior has not been verified. Knowledge is not configured for the available database; Memory, Learning, native Trace and Evaluation records are empty. A read-only census found no PAUSED run; Agent/Team/Workflow paused Continue and Workflow background Resume therefore remain unverified. The text-file test verified upload and download-link restoration, not model byte ingestion. AgentOS media GET returned HTTP 503 because this deployment has no media storage configured; image/video/audio playback and model attachment parsing remain unverified. Full cross-route/query/pagination sampling, 125% zoom and complete keyboard checks remain open. Metrics costs are not supplied by AgentOS 3.2.1 and are not estimated. Mobile polish and a supported screenshot export remain pending; the [capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md) track the remaining work.
+**Current data and acceptance limits:** only one Queue job is available, so multiple pages and mixed-status rendering have not been verified. Knowledge and FileSystem are not configured; positive FileSystem listing/search/content, Memory, Learning, native Trace and Evaluation records remain unavailable. A read-only census found no PAUSED run; Agent/Team/Workflow paused Continue and Workflow background Resume therefore remain unverified. The text-file test verified upload and download-link restoration, not model byte ingestion. AgentOS media GET returned HTTP 503 because this deployment has no media storage configured; image/video/audio playback and model attachment parsing remain unverified. Full cross-route/query/pagination sampling, 125% zoom and complete keyboard checks remain open. Metrics costs are not supplied by AgentOS 3.2.1 and are not estimated. Mobile polish and a supported current screenshot export remain pending; the [capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md) track the remaining work.
 
 ## Getting Started
 

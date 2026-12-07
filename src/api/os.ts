@@ -26,6 +26,13 @@ import {
   FactoryExperimentRunsPage,
   RegistryPage,
   OverviewSession,
+  QueueJobSummary,
+  QueueJobsPage,
+  QueueStats,
+  FileSystemContent,
+  FileSystemEntrySummary,
+  FileSystemPage,
+  FileSystemScope,
   TraceDetail,
   TraceNode,
   TracePage,
@@ -335,6 +342,40 @@ export const getAgentOSCapabilityStatusAPI = async (
   return response.status
 }
 
+export const getQueueStatsAPI = async (
+  endpoint: string,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<QueueStats> => {
+  const response = await fetch(APIRoutes.GetQueue(endpoint), {
+    method: 'GET',
+    headers: createHeaders(authToken),
+    signal
+  })
+  if (!response.ok) {
+    const statusText = response.statusText ? ` ${response.statusText}` : ''
+    throw new Error(`AgentOS returned ${response.status}${statusText}`)
+  }
+
+  const payload: unknown = await response.json()
+  if (!isRecord(payload)) throw new Error('AgentOS returned an invalid Queue stats response.')
+  const rawCounts = isRecord(payload.counts) ? payload.counts : {}
+  const counts = Object.fromEntries(
+    Object.entries(rawCounts).flatMap(([key, value]) =>
+      typeof value === 'number' && Number.isFinite(value) ? [[key, value]] : []
+    )
+  )
+  const oldestQueuedAge = payload.oldest_queued_age_seconds
+
+  return {
+    counts,
+    oldest_queued_age_seconds:
+      typeof oldestQueuedAge === 'number' && Number.isFinite(oldestQueuedAge)
+        ? oldestQueuedAge
+        : null
+  }
+}
+
 export const getAgentOSModelsAPI = async (
   endpoint: string,
   authToken?: string,
@@ -475,6 +516,53 @@ const fetchReadOnlyRecordPage = async (
   return response.json()
 }
 
+export const getQueueJobsAPI = async (
+  endpoint: string,
+  page: number,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<QueueJobsPage> => {
+  const url = new URL(APIRoutes.GetQueueJobs(endpoint))
+  url.searchParams.set('page', String(page))
+  url.searchParams.set('limit', '20')
+  const result = await fetchReadOnlyRecordPage(url, authToken, signal)
+  const data = result.data.flatMap((record): QueueJobSummary[] => {
+    if (typeof record.id !== 'string' || record.id.length === 0) return []
+    const stringField = (value: unknown) => typeof value === 'string' ? value : undefined
+    const numberField = (value: unknown) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : undefined
+    const timestampField = (value: unknown): string | number | undefined =>
+      typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
+        ? value
+        : undefined
+
+    return [{
+      id: record.id,
+      job_type: stringField(record.job_type),
+      component_type: stringField(record.component_type),
+      component_id: stringField(record.component_id),
+      status: stringField(record.status),
+      attempt: numberField(record.attempt),
+      max_attempts: numberField(record.max_attempts),
+      available_at: timestampField(record.available_at),
+      created_at: timestampField(record.created_at),
+      updated_at: timestampField(record.updated_at),
+      completed_at: timestampField(record.completed_at)
+    }]
+  })
+
+  return {
+    data,
+    meta: {
+      page: result.meta.page ?? page,
+      limit: result.meta.limit ?? 20,
+      total_pages: result.meta.total_pages ?? (data.length > 0 ? page : 0),
+      total_count: result.meta.total_count ?? data.length,
+      ...(result.meta.search_time_ms === undefined ? {} : { search_time_ms: result.meta.search_time_ms })
+    }
+  }
+}
+
 export const getMemoriesAPI = (
   base: string,
   dbId: string | undefined,
@@ -505,6 +593,201 @@ export const getLearningsAPI = (
   url.searchParams.set('sort_by', 'updated_at')
   url.searchParams.set('sort_order', 'desc')
   return fetchReadOnlyRecordPage(url, authToken, signal)
+}
+
+const fileSystemScopeParams = (scope: FileSystemScope) => {
+  const agentId = scope.agentId?.trim()
+  const namespace = scope.namespace?.trim()
+  if (Boolean(agentId) === Boolean(namespace)) {
+    throw new Error('Choose exactly one Agent or namespace to scope this FileSystem request.')
+  }
+  return agentId ? { agent_id: agentId } : { namespace: namespace as string }
+}
+
+const fileSystemNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
+const fileSystemNullableNumber = (value: unknown): number | null | undefined =>
+  value === null ? null : fileSystemNumber(value)
+
+const fileSystemPageMeta = (value: unknown, page: number): FileSystemPage['meta'] => {
+  if (!isRecord(value)) return { page, total_pages: 1 }
+  return {
+    page: fileSystemNumber(value.page) ?? page,
+    limit: fileSystemNumber(value.limit) ?? 20,
+    total_pages: fileSystemNumber(value.total_pages) ?? 1,
+    total_count: fileSystemNumber(value.total_count),
+    search_time_ms: fileSystemNumber(value.search_time_ms)
+  }
+}
+
+const fetchFileSystemPage = async (
+  url: URL,
+  page: number,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FileSystemPage> => {
+  const response = await fetch(url.toString(), {
+    method: 'GET',
+    headers: createHeaders(authToken),
+    signal
+  })
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error('No FileSystem was found for this scope. This Agent or namespace may not have a filesystem configured.')
+    }
+    const statusText = response.statusText ? ` ${response.statusText}` : ''
+    throw new Error(`AgentOS returned ${response.status}${statusText}`)
+  }
+
+  const payload: unknown = await response.json()
+  if (!isRecord(payload) || !Array.isArray(payload.entries)) {
+    throw new Error('AgentOS returned an unexpected FileSystem response.')
+  }
+
+  const entries: FileSystemEntrySummary[] = payload.entries.flatMap((value) => {
+    if (!isRecord(value)) return []
+    const path = stringValue(value.path)
+    if (!path) return []
+    const entryType = value.type === 'file' || value.type === 'directory' ? value.type : undefined
+    return [{
+      path,
+      ...(entryType ? { type: entryType } : {}),
+      size_bytes: fileSystemNullableNumber(value.size_bytes),
+      version: fileSystemNullableNumber(value.version),
+      updated_at: fileSystemNullableNumber(value.updated_at),
+      snippet: typeof value.snippet === 'string' ? value.snippet : undefined,
+      line: fileSystemNullableNumber(value.line),
+      match_count: fileSystemNumber(value.match_count)
+    }]
+  })
+
+  const usage = isRecord(payload.usage) ? {
+    file_count: fileSystemNumber(payload.usage.file_count),
+    total_bytes: fileSystemNumber(payload.usage.total_bytes),
+    bytes_limit: fileSystemNumber(payload.usage.bytes_limit)
+  } : undefined
+
+  return {
+    entries,
+    meta: fileSystemPageMeta(payload.meta, page),
+    directory: stringValue(payload.directory),
+    ...(usage ? { usage } : {})
+  }
+}
+
+const fileSystemListUrl = (
+  route: (endpoint: string) => string,
+  endpoint: string,
+  scope: FileSystemScope,
+  page: number,
+  extra: Record<string, string | undefined> = {}
+) => {
+  const url = new URL(route(endpoint))
+  for (const [key, value] of Object.entries(fileSystemScopeParams(scope))) {
+    url.searchParams.set(key, value)
+  }
+  for (const [key, value] of Object.entries(extra)) {
+    if (value !== undefined && value.length > 0) url.searchParams.set(key, value)
+  }
+  url.searchParams.set('page', String(page))
+  url.searchParams.set('limit', '20')
+  return url
+}
+
+export const getFileSystemEntriesAPI = (
+  endpoint: string,
+  scope: FileSystemScope,
+  directory: string,
+  page: number,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FileSystemPage> => fetchFileSystemPage(
+  fileSystemListUrl(APIRoutes.GetFileSystemEntries, endpoint, scope, page, {
+    directory: directory.trim() || undefined,
+    sort_by: 'type',
+    sort_order: 'asc'
+  }), page, authToken, signal
+)
+
+export const getFileSystemFilesAPI = (
+  endpoint: string,
+  scope: FileSystemScope,
+  query: string,
+  page: number,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FileSystemPage> => fetchFileSystemPage(
+  fileSystemListUrl(APIRoutes.GetFileSystemFiles, endpoint, scope, page, {
+    query: query.trim() || undefined,
+    sort_by: 'updated_at',
+    sort_order: 'desc'
+  }), page, authToken, signal
+)
+
+export const searchFileSystemAPI = (
+  endpoint: string,
+  scope: FileSystemScope,
+  query: string,
+  directory: string,
+  page: number,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FileSystemPage> => {
+  const normalizedQuery = query.trim()
+  if (!normalizedQuery) throw new Error('Enter a search query before searching the FileSystem.')
+  return fetchFileSystemPage(
+    fileSystemListUrl(APIRoutes.SearchFileSystem, endpoint, scope, page, {
+      query: normalizedQuery,
+      directory: directory.trim() || undefined
+    }), page, authToken, signal
+  )
+}
+
+export const getFileSystemContentAPI = async (
+  endpoint: string,
+  scope: FileSystemScope,
+  path: string,
+  offset = 0,
+  limit = 200,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FileSystemContent> => {
+  if (!path.trim()) throw new Error('Select a file before loading its content.')
+  const url = new URL(APIRoutes.GetFileSystemContent(endpoint))
+  for (const [key, value] of Object.entries(fileSystemScopeParams(scope))) {
+    url.searchParams.set(key, value)
+  }
+  url.searchParams.set('path', path)
+  url.searchParams.set('offset', String(Math.max(0, Math.floor(offset))))
+  url.searchParams.set('limit', String(Math.max(1, Math.min(500, Math.floor(limit)))))
+  const response = await fetch(url.toString(), {
+    method: 'GET',
+    headers: createHeaders(authToken),
+    signal
+  })
+  if (!response.ok) {
+    if (response.status === 404) throw new Error('The file or FileSystem is no longer available in this scope.')
+    const statusText = response.statusText ? ` ${response.statusText}` : ''
+    throw new Error(`AgentOS returned ${response.status}${statusText}`)
+  }
+
+  const payload: unknown = await response.json()
+  if (!isRecord(payload) || typeof payload.content !== 'string' || typeof payload.path !== 'string') {
+    throw new Error('AgentOS returned an unexpected FileSystem content response.')
+  }
+  return {
+    path: payload.path,
+    content: payload.content,
+    size_bytes: fileSystemNumber(payload.size_bytes),
+    version: fileSystemNullableNumber(payload.version),
+    updated_at: fileSystemNullableNumber(payload.updated_at),
+    line_count: fileSystemNumber(payload.line_count),
+    truncated: payload.truncated === true,
+    offset: fileSystemNumber(payload.offset) ?? offset,
+    limit: fileSystemNumber(payload.limit) ?? limit,
+    next_offset: fileSystemNullableNumber(payload.next_offset)
+  }
 }
 
 export const getKnowledgeConfigAPI = async (

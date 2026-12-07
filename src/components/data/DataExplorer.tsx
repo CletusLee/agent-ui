@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react'
 import { parseAsInteger, parseAsStringEnum, useQueryState } from 'nuqs'
-import { BookOpen, Brain, Database, GraduationCap, RefreshCw, Search } from 'lucide-react'
+import { BookOpen, Brain, Database, FileText, GraduationCap, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import FileSystemExplorer from './FileSystemExplorer'
 import {
   getKnowledgeConfigAPI,
   getKnowledgeContentAPI,
@@ -15,7 +16,7 @@ import {
 } from '@/api/os'
 import { useStore } from '@/store'
 
-const dataSections = ['memory', 'learnings', 'knowledge'] as const
+const dataSections = ['memory', 'learnings', 'knowledge', 'filesystem'] as const
 type DataSection = (typeof dataSections)[number]
 const knowledgeViews = ['configuration', 'content', 'search'] as const
 type KnowledgeView = (typeof knowledgeViews)[number]
@@ -31,13 +32,15 @@ interface KnowledgeSearchRequest {
 const sectionLabels: Record<DataSection, string> = {
   memory: 'Memory',
   learnings: 'Learnings',
-  knowledge: 'Knowledge'
+  knowledge: 'Knowledge',
+  filesystem: 'File System'
 }
 
 const sectionIcons = {
   memory: Brain,
   learnings: GraduationCap,
-  knowledge: BookOpen
+  knowledge: BookOpen,
+  filesystem: FileText
 }
 
 const formatValue = (value: unknown) => {
@@ -606,6 +609,12 @@ const DataExplorer = () => {
       setSearchError(null)
       return
     }
+    if (sectionValue === 'filesystem') {
+      setLoading(false)
+      setError(null)
+      setResult(null)
+      return
+    }
     const controller = new AbortController()
     setLoading(true)
     setError(null)
@@ -774,12 +783,10 @@ const DataExplorer = () => {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Database className="size-5 shrink-0 text-primary" />
-            <h1 className="break-words text-lg font-medium text-primary">
-              Knowledge, Memory &amp; Learnings
-            </h1>
+            <h1 className="break-words text-lg font-medium text-primary">AgentOS data &amp; files</h1>
           </div>
           <p className="mt-1 text-xs leading-5 text-muted">
-            Inspect read-only AgentOS data and its configured Knowledge sources.
+            Inspect read-only AgentOS data, Knowledge sources, and scoped Filesystem entries.
           </p>
         </div>
         <Button
@@ -795,7 +802,7 @@ const DataExplorer = () => {
 
       {!isEndpointActive ? (
         <div className="flex min-h-48 flex-1 items-center justify-center px-5 text-center text-sm text-muted">
-          Connect to AgentOS to browse Knowledge, Memory and Learnings.
+          Connect to AgentOS to browse data and files.
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -823,32 +830,43 @@ const DataExplorer = () => {
                 </div>
               </div>
 
-              <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
-                Database
-                <select
-                  value={dbId || ''}
-                  disabled={databaseLoading}
-                  onChange={(event) => chooseDatabase(event.target.value)}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="">AgentOS default</option>
-                  {databaseIds.map((id) => (
-                    <option key={id} value={id}>{id}</option>
-                  ))}
-                </select>
-              </label>
-              <p className="-mt-2 text-[10px] leading-4 text-muted">
-                Memory and Learning requests use this database and page selection.
-              </p>
-              {databaseError && (
-                <p role="status" className="break-words text-[10px] text-muted">
-                  Database list unavailable; AgentOS default remains usable. {databaseError}
-                </p>
+              {sectionValue !== 'filesystem' && (
+                <>
+                  <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
+                    Database
+                    <select
+                      value={dbId || ''}
+                      disabled={databaseLoading}
+                      onChange={(event) => chooseDatabase(event.target.value)}
+                      className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <option value="">AgentOS default</option>
+                      {databaseIds.map((id) => (
+                        <option key={id} value={id}>{id}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="-mt-2 text-[10px] leading-4 text-muted">
+                    Memory and Learning requests use this database and page selection.
+                  </p>
+                  {databaseError && (
+                    <p role="status" className="break-words text-[10px] text-muted">
+                      Database list unavailable; AgentOS default remains usable. {databaseError}
+                    </p>
+                  )}
+                </>
               )}
             </aside>
 
             <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
-              {sectionValue === 'knowledge' ? (
+              {sectionValue === 'filesystem' ? (
+                <FileSystemExplorer
+                  endpoint={selectedEndpoint}
+                  authToken={authToken}
+                  isEndpointActive={isEndpointActive}
+                  refreshKey={refreshKey}
+                />
+              ) : sectionValue === 'knowledge' ? (
                 loading ? (
                   <div className="py-10 text-center text-sm text-muted">Loading Knowledge…</div>
                 ) : (

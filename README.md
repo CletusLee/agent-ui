@@ -40,7 +40,7 @@ This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1*
 
 ## Screenshots
 
-The screenshots in the archive below were taken between **2026-11-19 and 2026-11-21**, including earlier Agno 2.9.0 checkpoints. They do not show the current 2026-12-08 desktop UI. The current nine-item navigation, System/Queue panel and Data views were rechecked in the ChatGPT in-app browser. The screens were captured and inspected, but the browser security policy blocked saving those captures into the repository, so this README does not present an old image as current. Mobile polish remains deferred.
+The checked-in screenshots were taken between **2026-11-19 and 2026-11-21** and do not show the current desktop UI. The current Agent UI was opened in ChatGPT's in-app browser, and the System, Data/Memory and Data/File System views were captured on **2026-12-08**. The browser makes those captures available as in-chat previews, but this session has no supported file-delivery path for writing them into the repository. The old screenshots are therefore no longer embedded below as if they showed the current interface. Mobile polish remains deferred.
 
 ### Current desktop navigation (2026-12-08)
 
@@ -58,92 +58,16 @@ The current desktop UI shows **nine** sidebar destinations, in this order. The c
 | 8 | Observe | Traces, metrics, and evaluations |
 | 9 | System | Registry, configuration, management routes, integrations |
 
-The 2026-12-08 browser check showed one completed Queue job, the FileSystem scope controls and an explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway and Backstage. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
+An earlier 2026-12-08 browser check showed one completed Queue job, the FileSystem scope controls and an explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway and Backstage. In the latest capture, the Queue panel returned no counts and its jobs request failed. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
 
 ### Current Data and System screens (checked 2026-12-08)
 
-Data opens the **Knowledge, Memory & Learnings** explorer. Its data-type controls switch between Memory, Learnings and Knowledge, and the database selector scopes the applicable requests. The checked deployment returned a successful empty Memory result (0 records). File System is available from Data with Agent or namespace scope, paginated listings, search and on-demand file preview; the Testing Agent has no configured FileSystem, so the UI reports that state explicitly.
+The current Data page is titled **AgentOS data & files**. Its controls switch among Memory, Learnings, Knowledge and File System. Memory uses the AgentOS default database and currently returns a successful empty result (0 records). File System provides Agent or Namespace scope, optional directory and search fields, entry browsing, file listing and on-demand content preview. With no Agent selected, its browse and search actions remain disabled.
 
-System includes the deployment summary, component registry and integration health, along with the read-only Queue panel. The checked deployment had one completed Queue job. Queue summaries omit payload and error contents.
+The current System page shows AgentOS health **OK**, version **3.2.1**, 26 Agents, 3 Teams, 2 Workflows, one session database and the available model. Management capability checks returned HTTP 200. In the latest capture, however, the Queue summary had no counts and the Queue jobs request showed a fetch error; the earlier one-completed-job result is not displayed in this current browser session. Queue payloads and errors remain omitted from the UI.
 
-Current image files are pending a browser-supported export path. The screenshots below are retained as a dated archive and should be expanded only when historical UI context is useful.
+The 2026-12-08 browser captures are visible in the chat, but cannot be embedded here until screenshot files are available in `docs/screenshots/`. The older image files remain in that directory as historical assets and are not current UI references.
 
-<details>
-<summary>Historical screenshots (2026-11-19 to 2026-11-21)</summary>
-
-### Workflow parallel steps — narrow screen
-
-The latest checked-in narrow-screen capture (2026-11-21, after the drawer fix) shows the condition branch and parallel verification group stacked vertically. Current mobile polish has not been refreshed.
-
-![Workflow parallel verification group at 375px](docs/screenshots/workflow-parallel-latest-375px.jpg)
-
-### Software Delivery workflow definition
-
-Earlier desktop capture of the Software Delivery definition, including its sequence, conditional branches and parallel groups. The current POC also supports a Workflow input preview and run launcher; those controls are not shown here.
-
-![Software Delivery workflow definition](docs/screenshots/workflow-software-delivery.jpg)
-
-### Agent details
-
-The latest checked-in narrow-screen Agent detail capture (2026-11-21) shows the Testing Agent's Factory fields and Skills. Current details can also include runtime data, tools and Workflow references when those sources return data.
-
-![Testing Agent detail at 375px](docs/screenshots/agent-details-latest-375px.jpg)
-
-### Testing Agent runtime tools
-
-Earlier Testing Agent runtime capture lists tools returned by AgentOS and their descriptions. The current POC also exposes available parameter schemas in the Tools catalog.
-
-![Testing Agent runtime tools](docs/screenshots/agent-testing-runtime.jpg)
-
-### Observability Team details
-
-Earlier Observability Team detail capture shows its available definition and member information. The current POC also exposes Workflow references and can navigate from a member to its Agent detail and back to the Team.
-
-![Observability Team details](docs/screenshots/team-observability-details.jpg)
-
-### Sessions and database filter
-
-Earlier Sessions and Runs capture shows the database selector and saved-session filters. The current POC also merges matching cross-type Workflow sessions and restores supported session/run deep links after reload.
-
-![Sessions and database filter](docs/screenshots/runs-database-filter-desktop.png)
-
-### Run details — narrow screen
-
-Earlier narrow-layout capture of an Agent run. Current run details show the execution events and available step, tool, usage and compaction data returned by AgentOS.
-
-![Run details on a narrow screen](docs/screenshots/runs-agent-run-details-375px.png)
-
-### Metrics dashboard
-
-Earlier Observability capture of daily AgentOS metrics. The current POC also includes operational metrics and explicitly marks missing token totals and costs that the API does not provide.
-
-![Metrics dashboard](docs/screenshots/observability-metrics-desktop.jpg)
-
-### Run-to-Trace filter — empty result
-
-Following a run's trace link opens Observability with that run ID as a filter. This earlier capture shows a successful query with no matching native traces; a positive run-to-trace match still needs data for acceptance.
-
-![Run trace filter with an empty result](docs/screenshots/observability-run-trace-filter-empty-desktop.jpg)
-
-### Memory — empty state
-
-The Data explorer's Memory tab distinguishes a successful empty list from an unavailable or failed source. The current POC database still has no Memory records. Data also includes a scoped File System explorer; its AgentOS instance is not configured in this deployment.
-
-![Memory empty state](docs/screenshots/data-memory-empty-375px.png)
-
-### Knowledge — configuration unavailable
-
-The Knowledge view explains that no Knowledge instance is configured for the selected database, while retaining navigation and retry controls. The current POC still needs a configured Knowledge instance and content source.
-
-![Knowledge configuration unavailable](docs/screenshots/data-knowledge-unconfigured-desktop.png)
-
-### System explorer
-
-Earlier System capture groups deployment health, registered components, storage, models and integration status. The current POC adds read-only Approvals/Schedules lists, on-demand Schedule history, and a paginated Queue jobs view. The live Queue currently contains one completed Agent run; its payload and error fields are omitted.
-
-![System explorer](docs/screenshots/system-explorer-desktop.jpg)
-
-</details>
 
 ## Current delivery and limitations
 

@@ -36,27 +36,24 @@ The diagram describes the integrated POC overlay. The standalone template does n
 
 ## Version Support
 
-This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1**. The POC production overlay currently runs image `sha256:470f78957923a72bc18c152857bae385e5cb565eb0e31d04d803f4e8ad3edf7b`, built on **2026-12-08**. The build includes the read-only Durable Queue summary and scoped FileSystem explorer and passed production compilation, lint/type validation, and static generation. Capabilities that depend on `/factory/*` or other optional routes require the corresponding backend endpoints. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for the feature checklist and open acceptance items.
+This fork is integrated with the AI Software Factory Lab POC on AgentOS **3.2.1**. The latest POC production overlay was built and deployed on **2026-12-08**. It includes the read-only Durable Queue summary, scoped FileSystem explorer, grouped desktop navigation, and workspace styling aligned with the prototype; production compilation, lint/type validation, static generation, and the deployed HTTP check passed. The exact Docker image ID and verification record are in the [POC implementation log](../docs/agent-ui-implementation-log.md). Capabilities that depend on `/factory/*` or other optional routes require the corresponding backend endpoints. See the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) for the feature checklist and open acceptance items.
 
 ## Screenshots
 
-The checked-in screenshots were taken between **2026-11-19 and 2026-11-21** and do not show the current desktop UI. The current Agent UI was opened in ChatGPT's in-app browser, and the System, Data/Memory and Data/File System views were captured on **2026-12-08**. The browser makes those captures available as in-chat previews, but this session has no supported file-delivery path for writing them into the repository. The old screenshots are therefore no longer embedded below as if they showed the current interface. Mobile polish remains deferred.
+The checked-in screenshots were taken between **2026-11-19 and 2026-11-21** and do not show the current desktop UI. On **2026-12-08**, screenshots of the redesigned desktop shell, Sessions records, Mode selectors and key workspaces were captured in ChatGPT's in-app browser and visually checked. The current browser screenshots are visible in the chat tool output, but the browser security policy rejected exporting them to repository images and explicitly disallowed alternate export routes. No current screenshot file is embedded here yet; the old images remain historical assets. Mobile polish remains deferred.
 
 ### Current desktop navigation (2026-12-08)
 
-The current desktop UI shows **nine** sidebar destinations, in this order. The count and labels below were checked against the live desktop navigation on 2026-12-08:
+The current desktop UI groups **nine** sidebar destinations. The labels and order below were checked against the live desktop navigation on 2026-12-08:
 
-| # | Sidebar item | Main destination |
-|---:|---|---|
-| 1 | Overview | Deployment health and recent sessions |
-| 2 | Chat | Agent and Team conversations |
-| 3 | Workflows | Definitions, graph/tree, and run launcher |
-| 4 | Agents | Agent definitions and runtime details |
-| 5 | Runs | Agent, Team, and Workflow sessions/runs |
-| 6 | Tools | Runtime tools, Skills, and Models |
-| 7 | Data | Knowledge, Memory, Learnings, and File System |
-| 8 | Observe | Traces, metrics, and evaluations |
-| 9 | System | Registry, configuration, management routes, integrations |
+| Sidebar group | Destinations | Main destination |
+|---|---|---|
+| Overview | Overview | Deployment health and recent sessions |
+| Workspaces | Chat · Workflows · Runs | Conversations, definitions, and run history |
+| Components & Data | Agents · Tools · Data | Runtime components, Skills, Models, and AgentOS data |
+| Observe & Operate | Observe · System | Traces, metrics, evaluations, registry, management routes, integrations |
+
+All nine existing `view` routes, selection state and page query parameters are preserved.
 
 An earlier 2026-12-08 browser check showed one completed Queue job, the FileSystem scope controls and an explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway and Backstage. In the latest capture, the Queue panel returned no counts and its jobs request failed. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
 
@@ -66,12 +63,16 @@ The current Data page is titled **AgentOS data & files**. Its controls switch am
 
 The current System page shows AgentOS health **OK**, version **3.2.1**, 26 Agents, 3 Teams, 2 Workflows, one session database and the available model. Management capability checks returned HTTP 200. In the latest capture, however, the Queue summary had no counts and the Queue jobs request showed a fetch error; the earlier one-completed-job result is not displayed in this current browser session. Queue payloads and errors remain omitted from the UI.
 
-The 2026-12-08 browser captures are visible in the chat, but cannot be embedded here until screenshot files are available in `docs/screenshots/`. The older image files remain in that directory as historical assets and are not current UI references.
+### Desktop design refresh (2026-12-08)
+
+The production desktop shell now follows the UX prototype's dark single-column navigation, light workspace surface, breadcrumb, selected destination, and AgentOS connection badge. The nine existing destinations, URL query navigation, and AgentOS API flows remain in place. The final image was visually checked at a 1309×1253 viewport. After a hard reload the browser had no token in frontend memory, so the current File System screen showed the disconnected / 401 state; that capture verifies the layout and auth-state presentation only, not successful data loading. The new browser capture is not embedded because this session's file-export path is blocked; export remains tracked in the POC acceptance notes.
+
+The Chat Sidebar Sessions rows and blank state now use dark slate cards with readable light text, including selected, hover, loading, and retry states. This contrast correction is in the final image; the already-authorized browser tab was left unrefreshed after deployment to retain its in-memory token, so it still needs a refresh before that final Session palette can be viewed there.
 
 
 ## Current delivery and limitations
 
-The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The latest production image was built on **2026-12-08**, `sha256:470f78957923a72bc18c152857bae385e5cb565eb0e31d04d803f4e8ad3edf7b`, running against AgentOS 3.2.1. Docker production compilation, lint/type validation and static generation passed for this image; the running UI health endpoint returned HTTP 200. Image IDs are local build results and can differ on another machine.
+The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The latest production image was built on **2026-12-08**, `sha256:028f409985273c983520590b777e008505a4494c0139ab626d0f8b9e77b52130`, running against AgentOS 3.2.1. Docker production compilation, lint/type validation and static generation passed for this image; Compose reported the running UI healthy. Image IDs are local build results and can differ on another machine.
 
 **Verified functionality:** Agent and Team Stop, Agent background Resume after tab reload, Workflow create/cancel, and a small text attachment upload with saved-session restore have browser acceptance; exact saved-run links restore the selected run. When inline attachment content is returned, the UI retains up to 4 MiB and renders a download link; the synthetic text attachment's link was confirmed after reloading its saved Session. AgentOS management read routes for Approvals, Schedules, Components, Service Accounts and Queue stats return successfully with authentication. The System view displays aggregate counts and paginated Queue job summaries with allowlisted fields; one completed Agent run is available. Data's File System view scopes requests to an Agent or namespace and supports entries, files, search, pagination, and on-demand content preview. Testing Agent's absent FileSystem was correctly reported as unconfigured; valid scoped GETs for all four routes returned the corresponding 404.
 

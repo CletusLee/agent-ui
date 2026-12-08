@@ -304,7 +304,7 @@ const ToolsExplorer = () => {
                 role="tab"
                 aria-selected={activeTab === tab}
                 onClick={() => selectTab(tab)}
-                className={`min-w-0 rounded-lg border p-3 text-left text-xs ${activeTab === tab ? 'border-primary/40 bg-accent text-primary' : 'border-primary/10 bg-card text-muted'}`}
+                className={`min-w-0 rounded-lg border p-3 text-left text-xs transition-colors ${activeTab === tab ? 'border-[#6d8fc7] bg-[#eaf0fb] text-primary shadow-[inset_3px_0_0_#224fc4]' : 'border-[#d9e1e7] bg-white text-muted hover:border-[#aebdca] hover:bg-[#fbfcfe]'}`}
               >
                 <span className="flex items-center gap-2"><Icon className="size-4 shrink-0" />{label}</span>
                 <span className="mt-2 block text-lg font-semibold">{count}</span>

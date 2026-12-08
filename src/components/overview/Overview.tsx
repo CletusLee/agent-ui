@@ -321,14 +321,16 @@ const Overview = () => {
             state={health}
             onRetry={() => void loadHealth()}
           >
-            <div className='grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2'>
-              <div className='rounded-lg border border-primary/10 bg-background p-3'>
-                <p className='text-[10px] uppercase tracking-wide text-muted'>Health</p>
-                <p className='mt-1 break-words text-lg font-semibold text-primary'>{health.data?.status?.toUpperCase() || 'Unknown'}</p>
-              </div>
-              <div className='rounded-lg border border-primary/10 bg-background p-3'>
-                <p className='text-[10px] uppercase tracking-wide text-muted'>Agno version</p>
-                <p className='mt-1 break-words text-lg font-semibold text-primary'>{info.data?.agno_version || 'Not returned'}</p>
+            <div className='rounded-lg border border-primary/10 bg-background p-4'>
+              <p className='text-[10px] font-medium uppercase tracking-wide text-muted'>Health check</p>
+              <div className='mt-2 flex items-center gap-2'>
+                <span
+                  aria-hidden='true'
+                  className={`size-2 shrink-0 rounded-full ${health.data?.status?.toLowerCase() === 'ok' ? 'bg-positive' : 'bg-muted/50'}`}
+                />
+                <p className='break-words text-lg font-semibold text-primary'>
+                  {health.data?.status?.toUpperCase() || 'Unknown'}
+                </p>
               </div>
             </div>
           </SourcePanel>

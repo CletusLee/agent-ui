@@ -595,7 +595,7 @@ const WorkflowExplorer = () => {
   const stepTriggerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 1536px)')
+    const mediaQuery = window.matchMedia('(min-width: 1280px)')
     const syncViewport = () => setIsWideViewport(mediaQuery.matches)
 
     syncViewport()
@@ -912,7 +912,7 @@ const WorkflowExplorer = () => {
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[14rem_minmax(0,1fr)] 2xl:grid-cols-[15rem_minmax(0,1fr)_20rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[12rem_minmax(0,1fr)_15rem]">
         <aside className="overflow-y-auto border-b border-primary/10 p-4 xl:border-b-0 xl:border-r">
           <div className="mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">
             Available workflows
@@ -1071,7 +1071,7 @@ const WorkflowExplorer = () => {
             type="button"
             aria-label="Close step details"
             onClick={closeStepDetails}
-            className="fixed inset-0 z-40 bg-background/65 2xl:hidden"
+            className="fixed inset-0 z-40 bg-background/65 xl:hidden"
           />
         )}
         <aside
@@ -1080,7 +1080,7 @@ const WorkflowExplorer = () => {
           aria-modal={detailsOpen && !isWideViewport ? true : undefined}
           aria-labelledby="workflow-step-details-title"
           tabIndex={detailsOpen && !isWideViewport ? -1 : undefined}
-          className={`${detailsOpen ? 'fixed inset-y-3 right-3 z-50 w-[min(94vw,30rem)] rounded-xl border border-primary/15 bg-background shadow-2xl' : 'hidden'} min-h-0 overflow-y-auto p-4 sm:p-5 2xl:static 2xl:z-auto 2xl:block 2xl:w-auto 2xl:rounded-none 2xl:border-y-0 2xl:border-l 2xl:border-r-0 2xl:bg-background 2xl:shadow-none`}
+          className={`${detailsOpen ? 'fixed inset-y-3 right-3 z-50 w-[min(94vw,30rem)] rounded-xl border border-primary/15 bg-background shadow-2xl' : 'hidden'} min-h-0 overflow-y-auto p-4 sm:p-5 xl:static xl:z-auto xl:block xl:w-auto xl:rounded-none xl:border-y-0 xl:border-l xl:border-r-0 xl:bg-background xl:shadow-none`}
         >
           <div className="mb-5 flex items-center justify-between gap-3">
             <div
@@ -1096,7 +1096,7 @@ const WorkflowExplorer = () => {
               onClick={closeStepDetails}
               ref={closeDetailsButtonRef}
               data-inspector-close
-              className="h-8 border-primary/15 text-xs text-muted 2xl:hidden"
+              className="h-8 border-primary/15 text-xs text-muted xl:hidden"
             >
               Close
             </Button>

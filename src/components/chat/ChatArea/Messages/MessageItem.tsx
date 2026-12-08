@@ -84,7 +84,7 @@ const UserMessage = memo(({ message }: MessageProps) => {
       <div className="flex-shrink-0">
         <Icon type="user" size="sm" />
       </div>
-      <div className="text-md rounded-lg font-geist text-secondary">
+      <div className="min-w-0 max-w-2xl whitespace-pre-wrap break-words rounded-lg border border-[#d8e2eb] bg-[#edf2ff] px-4 py-3 text-sm leading-6 text-secondary shadow-sm">
         {message.content}
       </div>
     </div>

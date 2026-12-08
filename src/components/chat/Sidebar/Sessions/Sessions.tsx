@@ -24,8 +24,8 @@ const SkeletonList: FC<SkeletonListProps> = ({ skeletonCount }) => {
     <Skeleton
       key={k}
       className={cn(
-        'mb-1 h-11 rounded-lg px-3 py-2',
-        idx > 0 && 'bg-background-secondary'
+        'mb-1 h-11 rounded-lg bg-[#263b4d] px-3 py-2',
+        idx > 0 && 'bg-[#263b4d]'
       )}
     />
   ))
@@ -144,7 +144,7 @@ const Sessions = () => {
   if (isSessionsLoading || isEndpointLoading) {
     return (
       <div className="w-full">
-        <div className="mb-2 text-xs font-medium uppercase">Sessions</div>
+        <div className="mb-2 text-xs font-medium uppercase text-[#a4b6c6]">Sessions</div>
         <div className="mt-4 h-[calc(100vh-325px)] w-full overflow-y-auto">
           <SkeletonList skeletonCount={5} />
         </div>
@@ -154,7 +154,7 @@ const Sessions = () => {
 
   return (
     <div className="w-full">
-      <div className="mb-2 w-full text-xs font-medium uppercase">Sessions</div>
+      <div className="mb-2 w-full text-xs font-medium uppercase text-[#a4b6c6]">Sessions</div>
       <div
         className={`h-[calc(100vh-345px)] overflow-y-auto font-geist transition-all duration-300 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar]:transition-opacity [&::-webkit-scrollbar]:duration-300 ${
           isScrolling

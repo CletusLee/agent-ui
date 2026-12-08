@@ -11,19 +11,26 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: '#FAFAFA',
-        primaryAccent: '#18181B',
-        brand: '#FF4017',
+        primary: '#19273A',
+        'primary-foreground': '#FFFFFF',
+        primaryAccent: '#EEF2F5',
+        brand: '#224FC4',
         background: {
-          DEFAULT: '#111113',
-          secondary: '#27272A'
+          DEFAULT: '#F5F7F9',
+          secondary: '#FFFFFF'
         },
-        secondary: '#f5f5f5',
+        secondary: '#19273A',
+        foreground: '#19273A',
+        card: '#FFFFFF',
+        input: '#C4D0DB',
+        ring: '#4F83F1',
         border: 'rgba(var(--color-border-default))',
-        accent: '#27272A',
-        muted: '#A1A1AA',
-        destructive: '#E53935',
-        positive: '#22C55E'
+        accent: '#EDF2FF',
+        'accent-foreground': '#19273A',
+        muted: '#546579',
+        destructive: '#A83339',
+        'destructive-foreground': '#FFFFFF',
+        positive: '#196648'
       },
       fontFamily: {
         geist: 'var(--font-geist-sans)',

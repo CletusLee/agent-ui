@@ -76,10 +76,10 @@ const sessionDatabaseDisplayName = (database: { db_id: string; display_name?: st
   return displayName === database.db_id ? 'Display name matches database ID' : displayName
 }
 
-const Metric = ({ label, value }: { label: string; value: string | number }) => (
+const Metric = ({ label, value, positive = false }: { label: string; value: string | number; positive?: boolean }) => (
   <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
     <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label}</p>
-    <p className="mt-1 break-words text-lg font-semibold text-primary">{value}</p>
+    <p className={`mt-1 break-words text-lg font-semibold ${positive ? 'text-positive' : 'text-primary'}`}>{value}</p>
   </div>
 )
 
@@ -449,7 +449,7 @@ const SystemExplorer = () => {
         <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
           <Panel title="AgentOS deployment" description="GET /health · GET /info" icon={Server} state={deploymentState} onRetry={() => void loadDeployment()}>
             <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-              <Metric label="Health" value={healthStatus} />
+              <Metric label="Health" value={healthStatus} positive={healthStatus === 'OK' || healthStatus === 'HEALTHY'} />
               <Metric label="Agno version" value={infoData?.agno_version || 'Not returned'} />
               <Metric label="AgentOS ID" value={infoData?.os_id || 'Not returned'} />
               <Metric label="Authentication" value={infoData?.auth_mode || 'Not returned'} />

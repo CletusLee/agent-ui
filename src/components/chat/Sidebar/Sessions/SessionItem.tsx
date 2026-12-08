@@ -88,16 +88,16 @@ const SessionItem = ({
     <>
       <div
         className={cn(
-          'group flex h-11 w-full items-center justify-between rounded-lg px-3 py-2 transition-colors duration-200',
+          'group flex h-11 w-full items-center justify-between rounded-lg border px-3 py-2 transition-colors duration-200',
           isSelected
-            ? 'cursor-default bg-primary/10'
-            : 'cursor-pointer bg-background-secondary hover:bg-background-secondary/80'
+            ? 'cursor-default border-[#557086] bg-[#2a3d4e] text-white'
+            : 'cursor-pointer border-[#304658] bg-[#1b2d3d] text-[#dfe7f0] hover:border-[#526a7f] hover:bg-[#263d50]'
         )}
         onClick={handleGetSession}
       >
         <div className="flex flex-col gap-1">
           <h4
-            className={cn('text-sm font-medium', isSelected && 'text-primary')}
+            className={cn('truncate text-sm font-medium text-[#dfe7f0]', isSelected && 'text-white')}
           >
             {truncateText(title, 20)}
           </h4>
@@ -105,7 +105,7 @@ const SessionItem = ({
         <Button
           variant="ghost"
           size="icon"
-          className="transform opacity-0 transition-all duration-200 ease-in-out group-hover:opacity-100"
+          className="transform text-[#afc0cf] opacity-0 transition-all duration-200 ease-in-out hover:bg-[#354d60] hover:text-white group-hover:opacity-100"
           onClick={(e) => {
             e.stopPropagation()
             setIsDeleteModalOpen(true)

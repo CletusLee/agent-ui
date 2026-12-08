@@ -38,22 +38,25 @@ const TECH_ICONS = [
 
 interface ActionButtonProps {
   href: string
-  variant?: 'primary'
+  variant?: 'primary' | 'secondary'
   text: string
 }
 
 const ActionButton = ({ href, variant, text }: ActionButtonProps) => {
   const baseStyles =
-    'px-4 py-2 text-sm transition-colors font-dmmono tracking-tight'
+    'inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold tracking-tight transition-colors'
   const variantStyles = {
-    primary: 'border border-border hover:bg-neutral-800 rounded-xl'
+    primary:
+      'border-[#224fc4] bg-[#224fc4] text-white hover:bg-[#1b43aa] hover:text-white',
+    secondary:
+      'border-[#cad4de] bg-white text-[#19273a] hover:bg-[#f1f4f7] hover:text-[#19273a]'
   }
 
   return (
     <Link
       href={href}
       target="_blank"
-      className={`${baseStyles} ${variant ? variantStyles[variant] : ''}`}
+      className={`${baseStyles} ${variantStyles[variant ?? 'secondary']}`}
     >
       {text}
     </Link>
@@ -187,7 +190,11 @@ const ChatBlankState = () => {
             variant="primary"
             text="GO TO DOCS"
           />
-          <ActionButton href={EXTERNAL_LINKS.agenOS} text="VISIT AGENTOS" />
+          <ActionButton
+            href={EXTERNAL_LINKS.agenOS}
+            variant="secondary"
+            text="VISIT AGENTOS"
+          />
         </motion.div>
       </div>
     </section>

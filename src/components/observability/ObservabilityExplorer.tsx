@@ -1132,7 +1132,7 @@ const ObservabilityExplorer = () => {
         </p>
       )}
 
-      <nav aria-label="Observability views" className="mb-4 flex max-w-full flex-wrap gap-1 rounded-lg bg-primaryAccent/30 p-1">
+      <nav aria-label="Observability views" className="mb-4 flex max-w-full gap-5 overflow-x-auto border-b border-primary/10">
         {OBSERVABILITY_VIEWS.map((item) => (
           <Button
             key={item}
@@ -1141,7 +1141,7 @@ const ObservabilityExplorer = () => {
             size="sm"
             aria-pressed={view === item}
             onClick={() => void setViewQuery(item)}
-            className={`text-[10px] uppercase ${view === item ? 'bg-accent text-primary' : 'text-muted'}`}
+            className={`h-10 shrink-0 rounded-none border-b-2 border-transparent px-1 text-xs font-semibold uppercase transition-colors hover:bg-transparent ${view === item ? 'border-primary text-primary' : 'text-muted hover:text-primary'}`}
           >
             {item === 'evals' ? 'Evaluations' : item}
           </Button>

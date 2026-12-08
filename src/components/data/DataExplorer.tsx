@@ -820,7 +820,7 @@ const DataExplorer = () => {
                         variant="ghost"
                         aria-pressed={sectionValue === item}
                         onClick={() => chooseSection(item)}
-                        className={`justify-start rounded-lg text-xs uppercase ${sectionValue === item ? 'bg-accent text-primary' : 'text-muted'}`}
+                        className={`justify-start rounded-md border-l-2 text-xs normal-case ${sectionValue === item ? 'border-l-[#567ce0] bg-accent text-primary' : 'border-l-transparent text-muted hover:text-primary'}`}
                       >
                         <ItemIcon className="size-4" />
                         {sectionLabels[item]}

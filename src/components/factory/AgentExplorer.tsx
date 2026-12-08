@@ -72,10 +72,13 @@ const AgentExplorer = () => {
             runtime details.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted">
-          <span>{agents.length} agents</span>
-          <span aria-hidden="true">·</span>
-          <span>{teams.length} teams</span>
+        <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
+          <span className="rounded-full border border-[#d9e1e7] bg-white px-2.5 py-1">
+            {agents.length} agents
+          </span>
+          <span className="rounded-full border border-[#d9e1e7] bg-white px-2.5 py-1">
+            {teams.length} teams
+          </span>
         </div>
       </header>
 
@@ -87,7 +90,7 @@ const AgentExplorer = () => {
               variant="ghost"
               aria-pressed={kind === 'agent'}
               onClick={() => selectKind('agent')}
-              className={`h-9 rounded-xl text-xs uppercase ${kind === 'agent' ? 'bg-accent text-primary' : 'text-muted'}`}
+              className={`h-9 rounded-lg border text-xs uppercase transition-colors ${kind === 'agent' ? 'border-[#c4d5f1] bg-[#e6eeff] text-primary hover:!bg-[#e6eeff]' : 'border-transparent text-muted hover:!bg-[#edf2f5] hover:text-primary'}`}
             >
               <Bot className="size-4" />
               Agents
@@ -100,7 +103,7 @@ const AgentExplorer = () => {
               variant="ghost"
               aria-pressed={kind === 'team'}
               onClick={() => selectKind('team')}
-              className={`h-9 rounded-xl text-xs uppercase ${kind === 'team' ? 'bg-accent text-primary' : 'text-muted'}`}
+              className={`h-9 rounded-lg border text-xs uppercase transition-colors ${kind === 'team' ? 'border-[#c4d5f1] bg-[#e6eeff] text-primary hover:!bg-[#e6eeff]' : 'border-transparent text-muted hover:!bg-[#edf2f5] hover:text-primary'}`}
             >
               <Users className="size-4" />
               Teams
@@ -148,7 +151,7 @@ const AgentExplorer = () => {
                   void setReturnTeamQuery(null)
                 }}
                 aria-pressed={selectedId === component.id}
-                className={`w-full min-w-0 rounded-xl border p-3 text-left transition-colors ${selectedId === component.id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
+                className={`w-full min-w-0 rounded-lg border p-3 text-left transition-colors ${selectedId === component.id ? 'border-[#6d8fc7] bg-[#eaf0fb] shadow-[inset_3px_0_0_#224fc4]' : 'border-[#d9e1e7] bg-white hover:border-[#aebdca] hover:bg-[#fbfcfe]'}`}
               >
                 <span className="block break-words text-sm font-medium text-primary">
                   {component.name || component.id}

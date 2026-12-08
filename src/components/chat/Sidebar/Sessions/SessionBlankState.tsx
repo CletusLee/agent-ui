@@ -125,18 +125,18 @@ const SessionBlankState = ({
   })()
 
   return (
-    <div className="mt-1 flex items-center justify-center rounded-lg bg-background-secondary/50 pb-6 pt-4">
+    <div className="mt-1 flex items-center justify-center rounded-lg border border-[#354a5d] bg-[#1b2d3d] pb-6 pt-4">
       <div className="flex flex-col items-center gap-1">
         <HistoryBlankStateIcon />
         <div className="flex flex-col items-center gap-2">
           {(errorMessage || showNoSessionsTitle) && (
-            <h3 className="text-sm font-medium text-primary">
+            <h3 className="text-sm font-medium text-[#dfe7f0]">
               {errorMessage ? 'Unable to load sessions' : 'No Session found'}
             </h3>
           )}
           <p
             role={errorMessage ? 'alert' : undefined}
-            className="max-w-[210px] text-center text-sm text-muted"
+            className="max-w-[210px] text-center text-sm text-[#b9c9d7]"
           >
             {errorMessage ?? blankStateMessage}
           </p>
@@ -144,7 +144,7 @@ const SessionBlankState = ({
             <button
               type="button"
               onClick={onRetry}
-              className="mt-1 text-sm font-medium text-primary underline underline-offset-4"
+              className="mt-1 text-sm font-medium text-[#c4f59c] underline underline-offset-4 hover:text-white"
             >
               Retry
             </button>

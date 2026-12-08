@@ -15,7 +15,7 @@ import { toast } from 'sonner'
 import { parseAsString, useQueryStates } from 'nuqs'
 import { truncateText } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Activity, Bot, Database, History, LayoutDashboard, Settings2, Users, Workflow, Wrench } from 'lucide-react'
+import { Activity, Bot, Database, History, LayoutDashboard, Settings2, Users, Workflow, Wrench, type LucideIcon } from 'lucide-react'
 
 const ENDPOINT_PLACEHOLDER = 'NO ENDPOINT ADDED'
 const SidebarHeader = () => (
@@ -36,10 +36,10 @@ const NewChatButton = ({
     onClick={onClick}
     disabled={disabled}
     size="lg"
-    className="h-9 w-full rounded-xl bg-primary text-xs font-medium text-background hover:bg-primary/80"
+    className="h-9 w-full rounded-lg bg-[#224fc4] text-xs font-medium text-white hover:bg-[#1d43a6]"
   >
     <Icon type="plus-icon" size="xs" className="text-background" />
-    <span className="uppercase">New Chat</span>
+    <span>New Chat</span>
   </Button>
 )
 
@@ -53,6 +53,39 @@ type WorkspaceView =
   | 'data'
   | 'observability'
   | 'system'
+
+type WorkspaceNavItem = {
+  id: WorkspaceView
+  label: string
+  Icon: LucideIcon
+}
+
+const EXPANDED_NAV_GROUPS: Array<{ label?: string; items: WorkspaceNavItem[] }> = [
+  { items: [{ id: 'overview', label: 'Overview', Icon: LayoutDashboard }] },
+  {
+    label: 'Workspaces',
+    items: [
+      { id: 'chat', label: 'Chat', Icon: Bot },
+      { id: 'workflows', label: 'Workflows', Icon: Workflow },
+      { id: 'runs', label: 'Runs', Icon: History }
+    ]
+  },
+  {
+    label: 'Components & Data',
+    items: [
+      { id: 'agents', label: 'Agents', Icon: Users },
+      { id: 'tools', label: 'Tools', Icon: Wrench },
+      { id: 'data', label: 'Data', Icon: Database }
+    ]
+  },
+  {
+    label: 'Observe & Operate',
+    items: [
+      { id: 'observability', label: 'Observe', Icon: Activity },
+      { id: 'system', label: 'System', Icon: Settings2 }
+    ]
+  }
+]
 
 const ROUTE_QUERY_KEYS = [
   'view', 'overview_db', 'db_id', 'agent', 'team', 'session', 'session_type',
@@ -119,6 +152,7 @@ const ModelDisplay = ({ model }: { model: string }) => (
 const Endpoint = () => {
   const {
     selectedEndpoint,
+    authToken,
     isEndpointActive,
     setSelectedEndpoint,
     setIsEndpointActive,
@@ -262,7 +296,7 @@ const Endpoint = () => {
                       : 'http://localhost:7777'}
                   </p>
                   <div
-                    className={`size-2 shrink-0 rounded-full ${getStatusColor(isEndpointActive)}`}
+                    className={`size-2 shrink-0 rounded-full ${getStatusColor(isEndpointActive && authToken.trim().length > 0)}`}
                   />
                 </motion.div>
               )}
@@ -418,9 +452,9 @@ const Sidebar = () => {
         />
       )}
       <motion.aside
-        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 border-r border-border bg-background shadow-xl' : 'relative'} flex h-screen shrink-0 grow-0 flex-col overflow-hidden px-2 py-3 font-dmmono`}
-        initial={{ width: '16rem' }}
-        animate={{ width: isCollapsed ? '2.5rem' : '16rem' }}
+        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} agent-ui-sidebar flex h-screen shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
+        initial={{ width: '14rem' }}
+        animate={{ width: isCollapsed ? '3.5rem' : '14rem' }}
         transition={{ type: 'spring', stiffness: 300, damping: 30 }}
       >
       <motion.button
@@ -472,7 +506,7 @@ const Sidebar = () => {
       <motion.div
         ref={expandedContentRef}
         aria-hidden={isCollapsed}
-        className="w-60 space-y-5"
+        className="w-full space-y-5 overflow-y-auto px-1 pb-2"
         initial={{ opacity: 0, x: -20 }}
         animate={{ opacity: isCollapsed ? 0 : 1, x: isCollapsed ? -20 : 0 }}
         transition={{ duration: 0.3, ease: 'easeInOut' }}
@@ -481,93 +515,31 @@ const Sidebar = () => {
         }}
       >
         <SidebarHeader />
-        <div
-          className="grid grid-cols-2 gap-2"
-          role="group"
-          aria-label="Workspace"
-        >
-          <Button
-            variant="ghost"
-            onClick={() => selectView('overview')}
-            aria-pressed={activeView === 'overview'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'overview' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <LayoutDashboard className="size-4" />
-            Overview
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('chat')}
-            aria-pressed={activeView === 'chat'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'chat' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Bot className="size-4" />
-            Chat
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('workflows')}
-            aria-pressed={activeView === 'workflows'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'workflows' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Workflow className="size-4" />
-            Workflows
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('agents')}
-            aria-pressed={activeView === 'agents'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'agents' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Users className="size-4" />
-            Agents
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('runs')}
-            aria-pressed={activeView === 'runs'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'runs' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <History className="size-4" />
-            Runs
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('tools')}
-            aria-pressed={activeView === 'tools'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'tools' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Wrench className="size-4" />
-            Tools
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('data')}
-            aria-pressed={activeView === 'data'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'data' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Database className="size-4" />
-            Data
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('observability')}
-            aria-pressed={activeView === 'observability'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'observability' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Activity className="size-4" />
-            Observe
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => selectView('system')}
-            aria-pressed={activeView === 'system'}
-            className={`h-9 rounded-xl text-xs uppercase ${activeView === 'system' ? 'bg-accent text-primary' : 'text-muted'}`}
-          >
-            <Settings2 className="size-4" />
-            System
-          </Button>
-        </div>
+        <nav aria-label="Workspace" className="mt-5 space-y-3">
+          {EXPANDED_NAV_GROUPS.map((group) => (
+            <div key={group.label ?? 'overview'} role="group" aria-label={group.label ?? 'Overview'}>
+              {group.label && (
+                <div className="mb-1 px-3 font-mono text-[10px] font-semibold uppercase tracking-[.12em] text-[#a4b6c6]">
+                  {group.label}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-0.5">
+                {group.items.map(({ id, label, Icon: ItemIcon }) => (
+                  <Button
+                    key={id}
+                    variant="ghost"
+                    onClick={() => selectView(id)}
+                    aria-pressed={activeView === id}
+                    className={`h-9 justify-start rounded-md px-3 text-xs normal-case ${activeView === id ? 'bg-[#2a3d4e] text-white shadow-none' : 'text-[#cfdae6] hover:bg-[#203242] hover:text-white'}`}
+                  >
+                    <ItemIcon className="size-4" />
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
         <NewChatButton
           disabled={messages.length === 0}
           onClick={() => {

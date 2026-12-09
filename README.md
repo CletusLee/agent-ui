@@ -23,7 +23,7 @@ The Workflow view has a pannable graph with actual zoom, Fit, and a section sele
 
 Observe keeps its tabs in place as you switch among Traces, Metrics, and Evaluations. Native evaluations use a results table and inspector. The Langfuse comparison shows paired cases, score changes, and evidence from both runs.
 
-The Workflow Graph, Launcher pause controls, Run error details, and Observe views were captured in the ChatGPT in-app browser with isolated fixture data. The [verification record](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-09-workflowrunsobserve-desktop) describes what was checked. The browser returned these images in chat and did not provide a supported repository file destination.
+The screenshots below use the isolated fixture and show synthetic data. The [verification record](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-09-workflowrunsobserve-desktop) describes the interactions checked against the fixture.
 
 ### Current capability map (POC deployment, 2026-12-09)
 
@@ -48,7 +48,33 @@ The Factory POC uses AgentOS **3.2.1**. It builds this UI from a pinned checkout
 
 ## Screenshots
 
-The repository images in docs/screenshots date from November 2026. See the desktop section above for the current browser capture record.
+These desktop screenshots were captured from the current UI in ChatGPT's in-app browser on 2026-12-09. The displayed workflows, runs, traces, metrics and evaluations are synthetic fixture data.
+
+### Workflow graph
+
+Inspect a selected run on the graph and open the step evidence and branch relationships.
+
+![Workflow graph and step inspector](docs/screenshots/workflow-desktop-2026-12-09.jpg)
+
+### Sessions and runs
+
+Filter saved runs, inspect their results and follow links to the corresponding workflow or traces.
+
+![Sessions and run history](docs/screenshots/runs-desktop-2026-12-09.jpg)
+
+### Observe
+
+Traces include a span tree and inspector. Metrics show the selected date range and available totals.
+
+![Trace list and span inspector](docs/screenshots/observe-traces-desktop-2026-12-09.jpg)
+
+![Daily AgentOS metrics](docs/screenshots/observe-metrics-desktop-2026-12-09.jpg)
+
+Evaluations show native results and details, while the Langfuse comparison pairs cases across two runs.
+
+![AgentOS evaluations and inspector](docs/screenshots/observe-evaluations-desktop-2026-12-09.jpg)
+
+![Langfuse A/B case comparison](docs/screenshots/observe-comparison-desktop-2026-12-09.jpg)
 
 ### Current desktop navigation (2026-12-09)
 

@@ -237,6 +237,8 @@ export type WorkflowStepType =
   | 'runtime_step'
 
 export interface WorkflowStepDefinition {
+  id?: string
+  step_id?: string
   name: string
   type: WorkflowStepType
   ref?: string
@@ -752,6 +754,7 @@ export interface WorkflowStepResult {
   error?: string | null
   content?: unknown
   metrics?: Record<string, unknown> | null
+  steps?: WorkflowStepResult[]
   [key: string]: unknown
 }
 

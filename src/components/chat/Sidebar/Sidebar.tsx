@@ -110,7 +110,7 @@ const ROUTE_QUERY_PARSERS = Object.fromEntries(
 const VIEW_QUERY_ALLOWLIST: Record<WorkspaceView, readonly RouteQueryKey[]> = {
   overview: ['overview_db'],
   chat: ['agent', 'team', 'session'],
-  workflows: ['factory_kind', 'factory_id'],
+  workflows: ['factory_kind', 'factory_id', 'db_id', 'session_id', 'run_id'],
   agents: ['factory_kind', 'factory_id', 'factory_return_team'],
   tools: ['catalog', 'factory_kind', 'factory_id'],
   runs: ['db_id', 'session_type', 'component_id', 'runs_page', 'runs_created_after', 'runs_created_before', 'runs_status', 'session_id', 'run_id'],

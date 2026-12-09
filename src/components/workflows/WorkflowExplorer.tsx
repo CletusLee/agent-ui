@@ -1,11 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   Bot,
   Braces,
   ChevronDown,
+  ChevronRight,
   GitBranch,
   Layers,
   LoaderCircle,
@@ -15,6 +16,8 @@ import {
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { useQueryState } from 'nuqs'
+import { useWorkflowExecution, WorkflowRunSelector, WorkflowTimeline, WorkflowNodeResult, WorkflowResultContext } from './WorkflowExecution'
 import ComponentDetails from '@/components/factory/ComponentDetails'
 import {
   getFactoryWorkflowDefinitionAPI,
@@ -29,6 +32,8 @@ import {
   WorkflowStepType,
   WorkflowSummary
 } from '@/types/os'
+
+const EMPTY_STEPS: WorkflowStepDefinition[] = []
 
 const STEP_TYPE_LABELS: Record<WorkflowStepType, string> = {
   agent: 'Agent',
@@ -239,7 +244,9 @@ const StepCard = ({
   path: string
   selected: boolean
   onSelect: (step: WorkflowStepDefinition, path: string) => void
-}) => (
+}) => {
+  const { statuses, hasResults } = useContext(WorkflowResultContext)
+  return (
   <button
     type="button"
     onClick={() => onSelect(step, path)}
@@ -257,9 +264,11 @@ const StepCard = ({
         {stepTypeLabel(step.type)}
         {step.ref ? ` · ${step.ref}` : ''}
       </span>
+      {hasResults && <span className="mt-1 block text-xs text-muted">{statuses[path] || 'No unique result'}</span>}
     </span>
   </button>
-)
+  )
+}
 
 const WorkflowSteps = ({
   steps,
@@ -369,12 +378,9 @@ const WorkflowSteps = ({
 )
 
 const GraphConnector = () => (
-  <div
-    aria-hidden="true"
-    className="flex h-8 flex-col items-center justify-center text-muted/70"
-  >
-    <span className="h-4 border-l border-primary/25" />
-    <ChevronDown className="-mt-1 size-4 bg-background" />
+  <div aria-hidden="true" className="flex w-8 shrink-0 items-center justify-center text-muted/70">
+    <span className="h-px w-6 bg-primary/25" />
+    <ChevronRight className="-ml-2 size-4 bg-background" />
   </div>
 )
 
@@ -383,23 +389,24 @@ const WorkflowGraph = ({
   prefix,
   selectedPath,
   onSelect,
-  sequenceConnectors = true
+  sequenceConnectors = true,
+  compact = false
 }: {
   steps: WorkflowStepDefinition[]
   prefix: string
   selectedPath: string
   onSelect: (step: WorkflowStepDefinition, path: string) => void
   sequenceConnectors?: boolean
+  compact?: boolean
 }) => (
-  <div role="group" aria-label="Workflow graph sequence" className="min-w-0">
+  <div role="group" aria-label="Workflow graph sequence" className={compact ? 'min-w-0 space-y-2' : 'flex min-w-max items-center gap-3'}>
     {steps.map((step, index) => {
       const path = `${prefix}.${index}`
       const nestedSteps = step.steps || []
       const alternateSteps = step.else_steps || []
-
       return (
-        <div key={path} className="min-w-0">
-          <div className="mx-auto w-full max-w-2xl">
+        <div key={path} className={compact ? 'min-w-0' : 'flex shrink-0 items-center gap-3'}>
+          <div className={compact ? 'w-full' : 'w-52 sm:w-60'}>
             <StepCard
               step={step}
               path={path}
@@ -409,86 +416,48 @@ const WorkflowGraph = ({
           </div>
 
           {step.type === 'condition' && (
-            <div
-              className="mt-3 grid min-w-0 gap-3"
-              style={{
-                gridTemplateColumns:
-                  'repeat(auto-fit, minmax(min(100%, 22rem), 1fr))'
-              }}
-            >
-              <section
-                aria-label={`${step.name} true branch`}
-                className="min-w-0 rounded-xl border border-positive/20 bg-positive/5 p-2 sm:p-3"
-              >
-                <h4 className="text-[11px] font-medium uppercase tracking-wide text-positive">
-                  True branch
+            <div className={compact ? 'mt-2' : 'flex shrink-0 items-center gap-3'}>
+              {!compact && <GraphConnector />}
+              <section aria-label={`${step.name} branches and join`} className={`relative ${compact ? 'w-full' : 'w-[56rem] shrink-0'} overflow-hidden rounded-xl border border-primary/15 bg-background p-3`}>
+                <h4 className="relative z-10 mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">
+                  Branch paths · rejoin before next step
                 </h4>
-                <GraphConnector />
-                {nestedSteps.length > 0 ? (
-                  <WorkflowGraph
-                    steps={nestedSteps}
-                    prefix={`${path}.then`}
-                    selectedPath={selectedPath}
-                    onSelect={onSelect}
-                  />
-                ) : (
-                  <p className="text-xs text-muted">No steps in this branch.</p>
-                )}
-              </section>
-              <section
-                aria-label={`${step.name} false branch`}
-                className="min-w-0 rounded-xl border border-destructive/20 bg-destructive/5 p-2 sm:p-3"
-              >
-                <h4 className="text-[11px] font-medium uppercase tracking-wide text-destructive">
-                  False branch
-                </h4>
-                <GraphConnector />
-                {alternateSteps.length > 0 ? (
-                  <WorkflowGraph
-                    steps={alternateSteps}
-                    prefix={`${path}.else`}
-                    selectedPath={selectedPath}
-                    onSelect={onSelect}
-                  />
-                ) : (
-                  <p className="text-xs text-muted">No steps in this branch.</p>
-                )}
+                <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 top-7 h-[calc(100%-1.75rem)] w-full fill-none stroke-primary/25 stroke-[1.5]">
+                  <path d="M0 50 C12 50 12 25 28 25 H72 C88 25 88 50 100 50 M0 50 C12 50 12 75 28 75 H72 C88 75 88 50 100 50" />
+                </svg>
+                <div className="relative z-10 grid grid-cols-2 gap-3">
+                  <section aria-label={`${step.name} true branch`} className="min-w-0 rounded-lg border border-positive/20 bg-positive/5 p-2">
+                    <h5 className="mb-2 text-[10px] font-medium uppercase tracking-wide text-positive">True branch</h5>
+                    {nestedSteps.length > 0 ? (
+                      <WorkflowGraph steps={nestedSteps} prefix={`${path}.then`} selectedPath={selectedPath} onSelect={onSelect} compact />
+                    ) : <p className="text-xs text-muted">No steps in this branch.</p>}
+                  </section>
+                  <section aria-label={`${step.name} false branch`} className="min-w-0 rounded-lg border border-destructive/20 bg-destructive/5 p-2">
+                    <h5 className="mb-2 text-[10px] font-medium uppercase tracking-wide text-destructive">False branch</h5>
+                    {alternateSteps.length > 0 ? (
+                      <WorkflowGraph steps={alternateSteps} prefix={`${path}.else`} selectedPath={selectedPath} onSelect={onSelect} compact />
+                    ) : <p className="text-xs text-muted">No steps in this branch.</p>}
+                  </section>
+                </div>
               </section>
             </div>
           )}
 
           {step.type === 'parallel' && (
-            <section
-              aria-label={`${step.name} parallel group`}
-              className="mt-3 min-w-0 rounded-xl border border-primary/15 bg-primaryAccent/70 p-2 sm:p-3"
-            >
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                Run in parallel · {nestedSteps.length} steps
-              </h4>
-              <GraphConnector />
-              {nestedSteps.length > 0 ? (
-                <div
-                  className="grid min-w-0 gap-2"
-                  style={{
-                    gridTemplateColumns:
-                      'repeat(auto-fit, minmax(min(100%, 18rem), 1fr))'
-                  }}
-                >
-                  <WorkflowGraph
-                    steps={nestedSteps}
-                    prefix={`${path}.parallel`}
-                    selectedPath={selectedPath}
-                    onSelect={onSelect}
-                    sequenceConnectors={false}
-                  />
-                </div>
-              ) : (
-                <p className="text-xs text-muted">No parallel steps.</p>
-              )}
-            </section>
+            <div className={compact ? 'mt-2' : 'flex shrink-0 items-center gap-3'}>
+              {!compact && <GraphConnector />}
+              <section aria-label={`${step.name} parallel group`} className={`relative ${compact ? 'w-full' : 'min-w-[30rem] shrink-0'} rounded-xl border border-dashed border-primary/30 bg-primaryAccent/60 p-3`}>
+                <h4 className="mb-3 text-[11px] font-medium uppercase tracking-wide text-primary">
+                  Run in parallel · {nestedSteps.length} steps
+                </h4>
+                {nestedSteps.length > 0 ? (
+                  <WorkflowGraph steps={nestedSteps} prefix={`${path}.parallel`} selectedPath={selectedPath} onSelect={onSelect} sequenceConnectors={false} compact />
+                ) : <p className="text-xs text-muted">No parallel steps.</p>}
+              </section>
+            </div>
           )}
 
-          {sequenceConnectors && index < steps.length - 1 && <GraphConnector />}
+          {!compact && sequenceConnectors && index < steps.length - 1 && <GraphConnector />}
         </div>
       )
     })}
@@ -568,6 +537,8 @@ const StepRelationshipsPanel = ({
 
 const WorkflowExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
+  const [workflowKindQuery, setWorkflowKindQuery] = useQueryState('factory_kind')
+  const [workflowIdQuery, setWorkflowIdQuery] = useQueryState('factory_id')
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([])
   const [selectedWorkflowId, setSelectedWorkflowId] = useState('')
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null)
@@ -588,7 +559,9 @@ const WorkflowExplorer = () => {
   } | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [workflowView, setWorkflowView] = useState<'tree' | 'graph'>('tree')
+  const [workflowView, setWorkflowView] = useState<'tree' | 'graph'>('graph')
+  const [zoom, setZoom] = useState(100)
+  const execution = useWorkflowExecution(selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, definition?.steps || EMPTY_STEPS)
   const [isWideViewport, setIsWideViewport] = useState(false)
   const detailsPanelRef = useRef<HTMLElement>(null)
   const closeDetailsButtonRef = useRef<HTMLButtonElement>(null)
@@ -681,7 +654,6 @@ const WorkflowExplorer = () => {
 
         if (workflowResult.status === 'fulfilled') {
           setWorkflows(workflowResult.value)
-          setSelectedWorkflowId(workflowResult.value[0]?.id || '')
         } else {
           setListError(
             workflowResult.reason instanceof Error
@@ -712,6 +684,47 @@ const WorkflowExplorer = () => {
 
     return () => controller.abort()
   }, [selectedEndpoint, authToken, isEndpointActive, refreshKey])
+
+  useEffect(() => {
+    if (listLoading || listError || !isEndpointActive) return
+
+    const requestedWorkflowId =
+      workflowIdQuery && (!workflowKindQuery || workflowKindQuery === 'workflow')
+        ? workflowIdQuery
+        : null
+    if (requestedWorkflowId) {
+      const requestedWorkflow = workflows.find(
+        (workflow) => workflow.id === requestedWorkflowId
+      )
+      setSelectedWorkflowId(requestedWorkflow?.id || '')
+      return
+    }
+
+    const selectedWorkflow = workflows.find(
+      (workflow) => workflow.id === selectedWorkflowId
+    )
+    const nextWorkflowId = selectedWorkflow?.id || workflows[0]?.id || ''
+    setSelectedWorkflowId(nextWorkflowId)
+    if (
+      nextWorkflowId &&
+      (workflowKindQuery !== 'workflow' || workflowIdQuery !== nextWorkflowId)
+    ) {
+      void Promise.all([
+        setWorkflowKindQuery('workflow'),
+        setWorkflowIdQuery(nextWorkflowId)
+      ])
+    }
+  }, [
+    listLoading,
+    listError,
+    isEndpointActive,
+    workflows,
+    selectedWorkflowId,
+    workflowKindQuery,
+    workflowIdQuery,
+    setWorkflowKindQuery,
+    setWorkflowIdQuery
+  ])
 
   useEffect(() => {
     if (!selectedWorkflowId || !isEndpointActive) {
@@ -755,6 +768,8 @@ const WorkflowExplorer = () => {
           .then((factoryWorkflow) => {
             if (controller.signal.aborted) return
             setDefinition(factoryWorkflow)
+            setSelectedStep(factoryWorkflow.steps[0] || null)
+            setSelectedPath(factoryWorkflow.steps.length ? 'root.0' : '')
             setDefinitionNotice('')
           })
           .catch((error: unknown) => {
@@ -826,6 +841,17 @@ const WorkflowExplorer = () => {
 
   const selectedSummary = workflows.find(
     (workflow) => workflow.id === selectedWorkflowId
+  )
+  const requestedWorkflowId =
+    workflowIdQuery && (!workflowKindQuery || workflowKindQuery === 'workflow')
+      ? workflowIdQuery
+      : null
+  const requestedWorkflowNotFound = Boolean(
+    requestedWorkflowId &&
+      !listLoading &&
+      !listError &&
+      isEndpointActive &&
+      !workflows.some((workflow) => workflow.id === requestedWorkflowId)
   )
   const selectedReference = selectedStep?.ref || 'No executor reference'
   const counts = definition ? workflowCounts(definition.steps) : null
@@ -941,7 +967,13 @@ const WorkflowExplorer = () => {
                 <button
                   key={workflow.id}
                   type="button"
-                  onClick={() => setSelectedWorkflowId(workflow.id)}
+                  onClick={() => {
+                    setSelectedWorkflowId(workflow.id)
+                    void Promise.all([
+                      setWorkflowKindQuery('workflow'),
+                      setWorkflowIdQuery(workflow.id)
+                    ])
+                  }}
                   aria-pressed={selectedWorkflowId === workflow.id}
                   className={`w-full rounded-xl border p-3 text-left transition-colors ${selectedWorkflowId === workflow.id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
                 >
@@ -969,8 +1001,20 @@ const WorkflowExplorer = () => {
               <span>{definitionError}</span>
             </div>
           ) : !selectedWorkflowId ? (
-            <div className="flex h-full min-h-48 items-center justify-center text-sm text-muted">
-              Select a workflow to inspect its steps.
+            <div className="mx-auto flex h-full min-h-48 max-w-lg items-center justify-center text-sm text-muted">
+              {requestedWorkflowNotFound ? (
+                <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-destructive">
+                  <p className="font-medium">Workflow not found</p>
+                  <p className="mt-1 break-all font-mono text-xs">
+                    {requestedWorkflowId}
+                  </p>
+                  <p className="mt-2 text-xs leading-5">
+                    Choose a Workflow from the list or refresh the catalog to retry.
+                  </p>
+                </div>
+              ) : (
+                <p>Select a workflow to inspect its steps.</p>
+              )}
             </div>
           ) : definition ? (
             <div className="mx-auto w-full max-w-5xl">
@@ -1002,6 +1046,7 @@ const WorkflowExplorer = () => {
                   </div>
                 )}
               </div>
+              <WorkflowRunSelector execution={execution} />
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10px] font-medium uppercase tracking-wide text-muted">
                   Workflow view
@@ -1033,6 +1078,10 @@ const WorkflowExplorer = () => {
                   </Button>
                 </div>
               </div>
+              <div className="rounded-xl border border-primary/10 bg-primaryAccent/20 p-4">
+              <div className="mb-4 flex items-center justify-between gap-3"><h3 className="text-sm font-medium text-primary">Workflow canvas</h3>{workflowView === 'graph' && <div className="flex items-center gap-2 text-xs text-muted"><button aria-label="Zoom out" className="rounded border border-primary/15 px-2 py-1 disabled:opacity-40" disabled={zoom === 100} onClick={() => setZoom(value => value - 25)}>−</button><output>{zoom}%</output><button aria-label="Zoom in" className="rounded border border-primary/15 px-2 py-1 disabled:opacity-40" disabled={zoom === 175} onClick={() => setZoom(value => value + 25)}>+</button></div>}</div>
+              <div className="overflow-x-auto" tabIndex={0} aria-label="Workflow canvas scroll area"><div style={{ width: workflowView === 'graph' ? `${zoom}%` : '100%' }}>
+              <WorkflowResultContext.Provider value={{ statuses: execution.statuses, hasResults: execution.results.length > 0 }}>
               {definition.steps.length > 0 ? (
                 workflowView === 'tree' ? (
                   <WorkflowSteps
@@ -1054,6 +1103,9 @@ const WorkflowExplorer = () => {
                   This workflow has no steps.
                 </p>
               )}
+              </WorkflowResultContext.Provider>
+              </div></div></div>
+              <WorkflowTimeline execution={execution} onSelect={handleSelectStep} />
               <details className="mt-5 rounded-xl border border-primary/10 bg-accent p-4">
                 <summary className="cursor-pointer text-xs font-medium text-primary">
                   Full workflow definition
@@ -1101,6 +1153,12 @@ const WorkflowExplorer = () => {
               Close
             </Button>
           </div>
+          {selectedStep && <div className="mb-4 rounded-xl border border-primary/10 bg-accent p-3 text-xs leading-5 text-muted">
+            <div className="break-words font-medium text-primary">{selectedStep.name} · {stepTypeLabel(selectedStep.type)}</div>
+            <div className="mt-1 break-all">Path: {selectedPath}</div>
+            <div className="break-all">Executor: {selectedStep.ref || 'Not provided'}</div>
+          </div>}
+          {selectedStep && <WorkflowNodeResult execution={execution} selectedPath={selectedPath} />}
           {selectedStep && selectedRelationships && (
             <StepRelationshipsPanel
               relationships={selectedRelationships}

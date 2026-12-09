@@ -15,6 +15,7 @@ import {
   FactoryRevision,
   FactoryTeamDefinition,
   Sessions,
+  SessionEntry,
   SessionComponentOption,
   SessionComponentType,
   SessionCompactionRecord,
@@ -54,6 +55,57 @@ const createHeaders = (authToken?: string): HeadersInit => {
   }
 
   return headers
+}
+
+const AGENTOS_REQUEST_TIMEOUT_MS = 15_000
+
+/**
+ * Bound AgentOS reads so screens can leave Loading and expose their Retry state
+ * when a backend request stops responding. Keep the caller signal independent:
+ * effect cleanup aborts stay silent, while a timeout is reported as an error.
+ */
+const fetchWithTimeout = async (
+  input: RequestInfo | URL,
+  init: RequestInit = {}
+): Promise<Response> => {
+  const controller = new AbortController()
+  const callerSignal = init.signal
+  let didTimeout = false
+  const abortFromCaller = () => controller.abort()
+
+  if (callerSignal?.aborted) {
+    controller.abort()
+  } else {
+    callerSignal?.addEventListener('abort', abortFromCaller, { once: true })
+  }
+
+  const timeoutId = setTimeout(() => {
+    didTimeout = true
+    controller.abort()
+  }, AGENTOS_REQUEST_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(input, { ...init, signal: controller.signal })
+    const body = await response.arrayBuffer()
+    return new Response(
+      [204, 205, 304].includes(response.status) ? null : body,
+      {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers
+      }
+    )
+  } catch (error) {
+    if (didTimeout) {
+      throw new Error(
+        `AgentOS request timed out after ${AGENTOS_REQUEST_TIMEOUT_MS / 1000} seconds.`
+      )
+    }
+    throw error
+  } finally {
+    clearTimeout(timeoutId)
+    callerSignal?.removeEventListener('abort', abortFromCaller)
+  }
 }
 
 const fetchDetails = async <T>(
@@ -160,7 +212,7 @@ export const getStatusAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<number> => {
-  const response = await fetch(APIRoutes.Status(base), {
+  const response = await fetchWithTimeout(APIRoutes.Status(base), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -285,7 +337,7 @@ export const getRecentSessionsAPI = async (
   url.searchParams.set('sort_by', 'updated_at')
   url.searchParams.set('sort_order', 'desc')
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -419,7 +471,7 @@ export const getSessionComponentsAPI = async (
       : type === 'team'
         ? APIRoutes.GetTeams(base)
         : APIRoutes.GetWorkflows(base)
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -458,7 +510,7 @@ export const getSessionDatabaseOptionsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<string[]> => {
-  const response = await fetch(APIRoutes.GetConfig(base), {
+  const response = await fetchWithTimeout(APIRoutes.GetConfig(base), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -501,7 +553,7 @@ const fetchReadOnlyRecordPage = async (
   signal?: AbortSignal,
   notFoundMessage?: string
 ): Promise<ReadOnlyRecordPage> => {
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1135,14 +1187,14 @@ export const getOSMetricsAPI = async (
 export const getAllSessionsAPI = async (
   base: string,
   type: 'agent' | 'team' | 'workflow',
-  componentId: string,
+  componentId: string | undefined,
   dbId: string | undefined,
   authToken?: string,
   options: { page?: number; limit?: number; signal?: AbortSignal } = {}
 ): Promise<Sessions> => {
   const url = new URL(APIRoutes.GetSessions(base))
   url.searchParams.set('type', type)
-  url.searchParams.set('component_id', componentId)
+  if (componentId) url.searchParams.set('component_id', componentId)
   if (dbId) url.searchParams.set('db_id', dbId)
   if (options.page !== undefined) {
     url.searchParams.set('page', String(options.page))
@@ -1151,7 +1203,7 @@ export const getAllSessionsAPI = async (
     url.searchParams.set('limit', String(options.limit))
   }
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal: options.signal
@@ -1163,6 +1215,99 @@ export const getAllSessionsAPI = async (
   }
 
   return response.json()
+}
+
+/**
+ * Workflow executions can be persisted in Agent, Team, or Workflow sessions.
+ * The API only filters sessions by their owning type/component, so collect the
+ * three supported sources and retain records that point back to this workflow.
+ */
+export const getWorkflowSessionsAPI = async (
+  base: string,
+  workflowId: string,
+  dbId: string | undefined,
+  authToken?: string,
+  options: {
+    page?: number
+    limit?: number
+    signal?: AbortSignal
+    selectedSessionId?: string | null
+    includeAll?: boolean
+  } = {}
+): Promise<Sessions> => {
+  const lookupLimit = 100
+  const requestedPage = Math.max(1, Math.floor(options.page ?? 1))
+  const limit = Math.max(1, Math.floor(options.limit ?? 20))
+
+  const loadAllSessions = async (
+    type: SessionComponentType,
+    componentId?: string
+  ): Promise<SessionEntry[]> => {
+    const firstPage = await getAllSessionsAPI(
+      base,
+      type,
+      componentId,
+      dbId,
+      authToken,
+      { page: 1, limit: lookupLimit, signal: options.signal }
+    )
+    const remainingPages = await Promise.all(
+      Array.from(
+        { length: Math.max(0, (firstPage.meta?.total_pages ?? 1) - 1) },
+        (_, index) => getAllSessionsAPI(
+          base,
+          type,
+          componentId,
+          dbId,
+          authToken,
+          { page: index + 2, limit: lookupLimit, signal: options.signal }
+        )
+      )
+    )
+    return [firstPage, ...remainingPages].flatMap((result) => result.data ?? [])
+  }
+
+  const [workflowSessions, agentSessions, teamSessions] = await Promise.all([
+    loadAllSessions('workflow', workflowId),
+    loadAllSessions('agent'),
+    loadAllSessions('team')
+  ])
+  const sessionsById = new Map<string, SessionEntry>()
+  for (const session of [
+    ...agentSessions
+      .filter((session) => session.workflow_id === workflowId)
+      .map((session) => ({ ...session, session_type: session.session_type || 'agent' })),
+    ...teamSessions
+      .filter((session) => session.workflow_id === workflowId)
+      .map((session) => ({ ...session, session_type: session.session_type || 'team' })),
+    ...workflowSessions
+  ]) {
+    sessionsById.set(session.session_id, session)
+  }
+
+  const sessions = [...sessionsById.values()].sort(
+    (left, right) => right.created_at - left.created_at
+  )
+  const selectedIndex = options.selectedSessionId
+    ? sessions.findIndex((session) => session.session_id === options.selectedSessionId)
+    : -1
+  const selectedPage = selectedIndex >= 0
+    ? Math.floor(selectedIndex / limit) + 1
+    : requestedPage
+  const totalCount = sessions.length
+  const totalPages = Math.ceil(totalCount / limit)
+
+  return {
+    data: options.includeAll
+      ? sessions
+      : sessions.slice((selectedPage - 1) * limit, selectedPage * limit),
+    meta: {
+      page: selectedPage,
+      limit,
+      total_count: totalCount,
+      total_pages: totalPages
+    }
+  }
 }
 
 export const getSessionRunsAPI = async (
@@ -1193,7 +1338,7 @@ export const getSessionRunsAPI = async (
   if (filters.createdAfter) queryParams.set('created_after', toUnixSeconds(filters.createdAfter))
   if (filters.createdBefore) queryParams.set('created_before', toUnixSeconds(filters.createdBefore))
   if (filters.status) queryParams.set('status', filters.status)
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${APIRoutes.GetSession(base, sessionId)}?${queryParams.toString()}`,
     { method: 'GET', headers: createHeaders(authToken), signal }
   )
@@ -1216,7 +1361,7 @@ export const getSessionCompactionsAPI = async (
 ): Promise<SessionCompactionRecord[]> => {
   const queryParams = new URLSearchParams({ type })
   if (dbId) queryParams.set('db_id', dbId)
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${APIRoutes.GetSessionCompactions(base, sessionId)}?${queryParams.toString()}`,
     { method: 'GET', headers: createHeaders(authToken), signal }
   )
@@ -1255,7 +1400,7 @@ export const getSessionRunAPI = async (
 ): Promise<SessionRunRecord> => {
   const queryParams = new URLSearchParams({ type })
   if (dbId) queryParams.set('db_id', dbId)
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${APIRoutes.GetSessionRun(base, sessionId, runId)}?${queryParams.toString()}`,
     { method: 'GET', headers: createHeaders(authToken), signal }
   )
@@ -1279,7 +1424,7 @@ export const getSessionAPI = async (
   const queryParams = new URLSearchParams({ type })
   if (dbId) queryParams.append('db_id', dbId)
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${APIRoutes.GetSession(base, sessionId)}?${queryParams.toString()}`,
     {
       method: 'GET',
@@ -1342,7 +1487,7 @@ export const getWorkflowsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<WorkflowSummary[]> => {
-  const response = await fetch(APIRoutes.GetWorkflows(endpoint), {
+  const response = await fetchWithTimeout(APIRoutes.GetWorkflows(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1361,7 +1506,7 @@ export const getWorkflowRuntimeDetailsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<WorkflowDefinition> => {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     APIRoutes.GetWorkflowDetails(endpoint, workflowId),
     {
       method: 'GET',
@@ -1429,7 +1574,7 @@ export const getFactoryWorkflowDefinitionAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<WorkflowDefinition> => {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     APIRoutes.GetFactoryWorkflowDefinition(endpoint, workflowId),
     {
       method: 'GET',
@@ -1455,7 +1600,7 @@ export const getFactoryRevisionAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<FactoryRevision> => {
-  const response = await fetch(APIRoutes.GetFactoryRevision(endpoint), {
+  const response = await fetchWithTimeout(APIRoutes.GetFactoryRevision(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal

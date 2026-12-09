@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, History, RefreshCw } from 'lucide-react'
-import { parseAsInteger, parseAsString, useQueryState } from 'nuqs'
+import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, History, RefreshCw, Workflow as WorkflowIcon } from 'lucide-react'
+import { parseAsInteger, parseAsString, useQueryState, useQueryStates } from 'nuqs'
 
 import {
   getAllSessionsAPI,
+  getWorkflowSessionsAPI,
   getSessionComponentsAPI,
   getSessionDatabaseOptionsAPI,
   getSessionRunAPI,
@@ -146,6 +147,54 @@ const stepStatus = (step: WorkflowStepResult) => {
   return 'RECORDED'
 }
 
+const nestedStepResults = (step: WorkflowStepResult): WorkflowStepResult[] =>
+  Array.isArray(step.steps) ? step.steps as WorkflowStepResult[] : []
+
+const flattenWorkflowStepResults = (steps?: WorkflowStepResult[] | null) => {
+  const results: Array<{ step: WorkflowStepResult; path: string; depth: number }> = []
+  const visit = (items: WorkflowStepResult[], parentPath = '', depth = 0) => {
+    items.forEach((step, index) => {
+      const path = parentPath ? `${parentPath}.${index + 1}` : String(index + 1)
+      results.push({ step, path, depth })
+      visit(nestedStepResults(step), path, depth + 1)
+    })
+  }
+  visit(steps || [])
+  return results
+}
+
+const formatRunUsage = (metrics?: Record<string, unknown> | null) => {
+  const readMetric = (...keys: string[]) => {
+    const value = keys.map((key) => metrics?.[key]).find(
+      (candidate) => typeof candidate === 'number' && Number.isFinite(candidate)
+    )
+    return typeof value === 'number' ? value.toLocaleString() : null
+  }
+  const input = readMetric('input_tokens', 'prompt_tokens')
+  const output = readMetric('output_tokens', 'completion_tokens')
+  const total = readMetric('total_tokens')
+  const parts = [
+    input ? `${input} input` : null,
+    output ? `${output} output` : null,
+    total ? `${total} total` : null
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : 'Not returned'
+}
+
+const STEP_OUTCOME_ORDER = ['COMPLETED', 'FAILED', 'PAUSED', 'STOPPED', 'RECORDED']
+
+const summarizeStepOutcomes = (steps?: WorkflowStepResult[] | null) => {
+  const allSteps = flattenWorkflowStepResults(steps).map(({ step }) => step)
+  if (!allSteps.length) return 'No results'
+  const counts = new Map<string, number>()
+  allSteps.forEach((step) => counts.set(stepStatus(step), (counts.get(stepStatus(step)) || 0) + 1))
+  const outcomes = STEP_OUTCOME_ORDER.flatMap((status) => {
+    const count = counts.get(status)
+    return count ? [`${count} ${status.toLocaleLowerCase()}`] : []
+  })
+  return `${allSteps.length} total · ${outcomes.join(' · ')}`
+}
+
 const RunExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
   const [, setViewQuery] = useQueryState('view')
@@ -174,6 +223,17 @@ const RunExplorer = () => {
   const [, setTraceSessionQuery] = useQueryState('trace_session_id')
   const [, setTraceStatusQuery] = useQueryState('trace_status')
   const [, setTraceIdQuery] = useQueryState('trace_id')
+  const [, setWorkflowRunQuery] = useQueryStates(
+    {
+      view: parseAsString,
+      factory_kind: parseAsString,
+      factory_id: parseAsString,
+      db_id: parseAsString,
+      session_id: parseAsString,
+      run_id: parseAsString
+    },
+    { history: 'push' }
+  )
   const [components, setComponents] = useState<SessionComponentOption[]>([])
   const [sessionDatabaseIds, setSessionDatabaseIds] = useState<string[]>([])
   const [sessions, setSessions] = useState<SessionEntry[]>([])
@@ -203,6 +263,12 @@ const RunExplorer = () => {
   const [runsLoadedKey, setRunsLoadedKey] = useState('')
   const componentsRequestKey = `${selectedEndpoint}|${componentType}`
   const sessionsQueryKey = `${componentsRequestKey}|${selectedComponentId}|${dbId || ''}|${page}`
+  const priorSessionsQueryKey = useRef(sessionsQueryKey)
+  const workflowSessionLookupId = useRef(selectedSessionId)
+  if (priorSessionsQueryKey.current !== sessionsQueryKey) {
+    priorSessionsQueryKey.current = sessionsQueryKey
+    workflowSessionLookupId.current = selectedSessionId
+  }
   const runsQueryKey = `${componentsRequestKey}|${selectedSessionId || ''}|${dbId || ''}|${createdAfterQuery || ''}|${createdBeforeQuery || ''}|${runStatusQuery || ''}`
   const hasActiveRunFilters = Boolean(createdAfterQuery || createdBeforeQuery || runStatusQuery)
   const invalidCreatedAfterQuery = Boolean(
@@ -218,6 +284,11 @@ const RunExplorer = () => {
   const selectedSession = sessions.find(
     (session) => session.session_id === selectedSessionId
   )
+  const selectedSessionType: SessionComponentType =
+    selectedSession?.session_type === 'agent' || selectedSession?.session_type === 'team'
+      ? selectedSession.session_type
+      : componentType
+  const selectedRun = runs.find((run) => run.run_id === selectedRunId)
   const componentNotFound =
     Boolean(selectedComponentId) &&
     componentsLoadedKey === componentsRequestKey &&
@@ -235,6 +306,7 @@ const RunExplorer = () => {
     !sessionsLoading &&
     (sessionsLoadedKey === sessionsQueryKey || sessionsError)
   )
+  const runDetailLookupReady = Boolean(selectedSession) || directRunLookup
 
   useEffect(() => {
     if (!sessionTypeQuery) void setSessionTypeQuery('workflow')
@@ -359,18 +431,29 @@ const RunExplorer = () => {
       return () => controller.abort()
     }
 
-    getAllSessionsAPI(
-      selectedEndpoint,
-      componentType,
-      selectedComponentId,
-      dbId || undefined,
-      authToken,
-      { page, limit: PAGE_SIZE, signal: controller.signal }
-    )
+    (componentType === 'workflow'
+      ? getWorkflowSessionsAPI(
+          selectedEndpoint,
+          selectedComponentId,
+          dbId || undefined,
+          authToken,
+          { page, limit: PAGE_SIZE, signal: controller.signal, selectedSessionId: workflowSessionLookupId.current }
+        )
+      : getAllSessionsAPI(
+          selectedEndpoint,
+          componentType,
+          selectedComponentId,
+          dbId || undefined,
+          authToken,
+          { page, limit: PAGE_SIZE, signal: controller.signal }
+        ))
       .then((response) => {
         if (controller.signal.aborted) return
         setSessions(response.data ?? [])
         setPagination(response.meta)
+        if (componentType === 'workflow' && response.meta?.page && response.meta.page !== page) {
+          void setPage(response.meta.page)
+        }
         setSessionsLoadedKey(sessionsQueryKey)
       })
       .catch((error: unknown) => {
@@ -387,7 +470,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, components, page, refreshKey, sessionsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, components, page, refreshKey, sessionsQueryKey, setPage])
 
   useEffect(() => {
     if (
@@ -426,7 +509,7 @@ const RunExplorer = () => {
 
     getSessionRunsAPI(
       selectedEndpoint,
-      componentType,
+      selectedSessionType,
       selectedSessionId,
       dbId || undefined,
       authToken,
@@ -456,7 +539,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, sessionsLoading, createdAfterQuery, createdBeforeQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, runStatusQuery, unsupportedRunStatusQuery, refreshKey, runsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, createdAfterQuery, createdBeforeQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, runStatusQuery, unsupportedRunStatusQuery, refreshKey, runsQueryKey])
 
   const applyRunFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -512,7 +595,7 @@ const RunExplorer = () => {
 
     getSessionCompactionsAPI(
       selectedEndpoint,
-      componentType,
+      selectedSessionType,
       selectedSessionId,
       dbId || undefined,
       authToken,
@@ -533,7 +616,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, sessionsLoading, refreshKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, refreshKey])
 
   useEffect(() => {
     if (
@@ -555,14 +638,14 @@ const RunExplorer = () => {
     setRunDetailsError('')
     setRunDetailsLoading(true)
 
-    if (!isEndpointActive || !selectedSessionId || !selectedRunId) {
+    if (!isEndpointActive || !selectedSessionId || !selectedRunId || !runDetailLookupReady) {
       setRunDetailsLoading(false)
       return () => controller.abort()
     }
 
     getSessionRunAPI(
       selectedEndpoint,
-      componentType,
+      selectedSessionType,
       selectedSessionId,
       selectedRunId,
       dbId || undefined,
@@ -600,7 +683,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, refreshKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, refreshKey])
 
   const databaseIds = Array.from(
     new Set([
@@ -620,12 +703,28 @@ const RunExplorer = () => {
     void setTraceStatusQuery(null)
     void setTraceIdQuery(null)
   }
+  const openWorkflowRun = (runId: string) => {
+    if (componentType !== 'workflow' || !selectedComponentId || !selectedSessionId) return
+    void setWorkflowRunQuery({
+      view: 'workflows',
+      factory_kind: 'workflow',
+      factory_id: selectedComponentId,
+      db_id: dbId,
+      session_id: selectedSessionId,
+      run_id: runId
+    }).then(() => setActiveView('workflows'))
+  }
+  const workflowStepResults = flattenWorkflowStepResults(runDetails?.step_results)
+  const runError = runDetails?.error
+  const hasRunError = runError !== undefined && runError !== null && runError !== ''
+  const runIsError = runDetails?.status?.toUpperCase() === 'ERROR'
   const runSummary = runDetails
     ? componentType === 'workflow'
       ? [
-          ['Step results', countValue(runDetails.step_results)],
+          ['Step outcomes', summarizeStepOutcomes(runDetails.step_results)],
           ['Executor runs', countValue(runDetails.step_executor_runs)],
           ['Events', countValue(runDetails.events)],
+          ['Token usage', formatRunUsage(runDetails.metrics)],
           [
             'Pause state',
             runDetails.paused_step_name || runDetails.pause_kind || 'Not paused'
@@ -635,12 +734,7 @@ const RunExplorer = () => {
           ['Messages', countValue(runDetails.messages)],
           ['Tool calls', countValue(runDetails.tools)],
           ['Events', countValue(runDetails.events)],
-          [
-            'Metrics',
-            runDetails.metrics === undefined || runDetails.metrics === null
-              ? 'Not returned'
-              : 'Returned'
-          ]
+          ['Token usage', formatRunUsage(runDetails.metrics)]
         ]
     : []
 
@@ -832,6 +926,11 @@ const RunExplorer = () => {
                       <span className="mt-1 block break-all font-mono text-[10px] text-muted">
                         {session.session_id}
                       </span>
+                      {componentType === 'workflow' && session.session_type && session.session_type !== 'workflow' && (
+                        <span className="mt-1 block text-[10px] text-muted">
+                          Workflow run is stored in a {session.session_type} session.
+                        </span>
+                      )}
                       <span className="mt-2 flex items-center gap-1 text-[10px] text-muted">
                         <Clock3 className="size-3 shrink-0" />
                         {formatTimestamp(session.created_at)}
@@ -895,6 +994,9 @@ const RunExplorer = () => {
                       <div>{selectedComponent?.name || selectedComponentId}</div>
                       <div className="mt-1 break-all font-mono">{selectedComponentId}</div>
                       <div className="mt-1 break-all">DB {dbId || 'AgentOS default'}</div>
+                      {componentType === 'workflow' && selectedSession.session_type && selectedSession.session_type !== 'workflow' && (
+                        <div className="mt-1">Stored as {selectedSession.session_type} session</div>
+                      )}
                       <div className="mt-1">
                         {formatTimestamp(selectedSession.created_at)}
                       </div>
@@ -1141,17 +1243,28 @@ const RunExplorer = () => {
                             <StatusBadge status={runDetails.status} />
                           </div>
 
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="mt-4"
-                            onClick={() => openRunTraces(runDetails.run_id)}
-                          >
-                            <Activity className="size-3.5" /> View traces for this run
-                          </Button>
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openRunTraces(runDetails.run_id)}
+                            >
+                              <Activity className="size-3.5" /> View traces for this run
+                            </Button>
+                            {componentType === 'workflow' && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openWorkflowRun(runDetails.run_id)}
+                              >
+                                <WorkflowIcon className="size-3.5" /> View workflow path
+                              </Button>
+                            )}
+                          </div>
 
-                          <div className="mt-4 grid grid-cols-2 gap-2 2xl:grid-cols-4">
+                          <div className="mt-4 grid grid-cols-2 gap-2 2xl:grid-cols-5">
                             {runSummary.map(([label, value]) => (
                               <div
                                 key={label}
@@ -1168,6 +1281,54 @@ const RunExplorer = () => {
                           </div>
                         </div>
 
+                        {(hasRunError || runIsError) && (
+                          <section
+                            role="status"
+                            aria-label="Run error"
+                            className="min-w-0 rounded-xl border border-destructive/20 bg-destructive/5 p-4"
+                          >
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-destructive">
+                              Run error
+                            </h3>
+                            {hasRunError ? (
+                              typeof runError === 'string' ? (
+                                <p className="mt-2 break-words text-xs leading-5 text-destructive">
+                                  {runError}
+                                </p>
+                              ) : (
+                                <div className="mt-2">
+                                  <JsonDisclosure label="Run error details" value={runError} />
+                                </div>
+                              )
+                            ) : (
+                              <p className="mt-2 text-xs leading-5 text-destructive">
+                                AgentOS marked this run as ERROR but did not return a run-level error detail. Any returned step errors and events are shown below.
+                              </p>
+                            )}
+                          </section>
+                        )}
+
+                        <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5" aria-labelledby="run-context-heading">
+                          <h3 id="run-context-heading" className="text-xs font-medium uppercase tracking-wide text-primary">
+                            Run input and output
+                          </h3>
+                          <p className="mt-1 text-[11px] text-muted">
+                            Values are shown only when AgentOS returned them for this run.
+                          </p>
+                          <div className="mt-3 space-y-2">
+                            {runDetails.run_input !== undefined ? (
+                              <JsonDisclosure label="Run input" value={runDetails.run_input} />
+                            ) : (
+                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">Run input not returned.</p>
+                            )}
+                            {runDetails.content !== undefined ? (
+                              <JsonDisclosure label="Run output" value={runDetails.content} />
+                            ) : (
+                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">Run output not returned.</p>
+                            )}
+                          </div>
+                        </section>
+
                         {componentType === 'workflow' ? (
                           <div className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1175,23 +1336,25 @@ const RunExplorer = () => {
                               Workflow step results
                             </h3>
                             <span className="text-[10px] text-muted">
-                              {runDetails.status || 'Status unavailable'}
+                              {selectedRun?.status || runDetails.status || 'Status unavailable'}
                             </span>
                           </div>
-                          {runDetails.step_results?.length ? (
+                          {workflowStepResults.length ? (
                             <div className="mt-3 space-y-2">
-                              {runDetails.step_results.map((step, index) => (
+                              {workflowStepResults.map(({ step, path, depth }) => (
                                 <details
-                                  key={`${step.step_id || step.step_name || 'step'}-${index}`}
+                                  key={`${step.step_run_id || step.step_id || path}`}
                                   className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20"
+                                  style={{ marginInlineStart: `${Math.min(depth, 4) * 12}px` }}
                                 >
                                   <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-3">
                                     <span className="min-w-0 break-words text-sm font-medium text-primary">
-                                      {step.step_name || step.executor_name || `Step ${index + 1}`}
+                                      {step.step_name || step.executor_name || `Step ${path}`}
                                     </span>
                                     <StatusBadge status={stepStatus(step)} />
                                   </summary>
                                   <div className="space-y-3 border-t border-primary/10 p-3">
+                                    <div className="break-all font-mono text-[10px] text-muted">Step path {path}</div>
                                     <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                                       <div>
                                         <span className="text-muted">Type: </span>
@@ -1277,12 +1440,20 @@ const RunExplorer = () => {
                           </div>
                         )}
 
-                        {runDetails.content !== undefined && (
-                          <JsonDisclosure label="Run output" value={runDetails.content} />
+                        {componentType === 'workflow' && (
+                          <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-primary">Workflow run evidence</h3>
+                            <p className="mt-1 text-[11px] text-muted">Events, executor runs, session state, and metrics are displayed only when returned by AgentOS.</p>
+                            <div className="mt-3 space-y-2">
+                              {runDetails.events !== undefined && <JsonDisclosure label={disclosureLabel('Events', runDetails.events)} value={runDetails.events} />}
+                              {runDetails.step_executor_runs !== undefined && <JsonDisclosure label={disclosureLabel('Executor runs', runDetails.step_executor_runs)} value={runDetails.step_executor_runs} />}
+                              {runDetails.session_state !== undefined && <JsonDisclosure label="Session state" value={runDetails.session_state} />}
+                              {runDetails.metrics !== undefined && <JsonDisclosure label="Run metrics" value={runDetails.metrics} />}
+                              {runDetails.step_requirements !== undefined && <JsonDisclosure label="Step requirements" value={runDetails.step_requirements} />}
+                            </div>
+                          </section>
                         )}
-                        {runDetails.run_input !== undefined && (
-                          <JsonDisclosure label="Run input" value={runDetails.run_input} />
-                        )}
+
                         <JsonDisclosure
                           label={`Full ${componentTypeLabel[componentType]} run response`}
                           value={runDetails}

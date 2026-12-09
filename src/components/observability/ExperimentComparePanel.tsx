@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { parseAsString, useQueryState } from 'nuqs'
+import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 
 import {
@@ -9,6 +9,7 @@ import {
   getFactoryExperimentRunsAPI
 } from '@/api/os'
 import { Button } from '@/components/ui/button'
+import { CASE_CHANGES, compareExperimentCase, summarizeExperimentScores } from '@/components/observability/experimentComparison'
 import { useStore } from '@/store'
 import {
   FactoryExperimentCase,
@@ -17,6 +18,7 @@ import {
 } from '@/types/os'
 
 type Variant = 'A' | 'B'
+const CASE_FILTERS = ['all', ...Object.keys(CASE_CHANGES)] as Array<'all' | keyof typeof CASE_CHANGES>
 
 type ExperimentScope = {
   key: string
@@ -93,7 +95,7 @@ const AgnoRunLink = ({ item }: { item: FactoryExperimentCase }) => {
 
   return (
     <a href={`/?${query.toString()}`} className="text-[10px] font-medium text-primary underline underline-offset-2">
-      View AgentOS run
+      View AgentOS run (default DB)
     </a>
   )
 }
@@ -111,9 +113,9 @@ const RunSide = ({
   error?: string | null
   onRetry: () => void
 }) => (
-  <section className="min-w-0 space-y-2 rounded-xl border border-primary/10 bg-background p-3">
+  <section className={`min-w-0 space-y-2 rounded-lg border border-border bg-background p-3 ${label === 'B' ? 'border-t-[3px] border-t-brand/60' : ''}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <h4 className="text-[10px] font-semibold uppercase tracking-wide text-primary">Variant {label}</h4>
+      <h4 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-primary">{label === 'A' ? 'A / Baseline' : 'B / Candidate'}</h4>
       {item?.trace_url && (
         <a
           href={item.trace_url}
@@ -167,13 +169,29 @@ const getCaseLabel = (item: FactoryExperimentCase, index: number) => {
   return label || `Dataset item ${index + 1} · ${item.dataset_item_id}`
 }
 
+const formatScore = (value: string | number | undefined) =>
+  typeof value === 'number' ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value) : value ?? '—'
+
+const ChangeBadge = ({ change, reason }: { change: keyof typeof CASE_CHANGES; reason?: string }) => {
+  const tone = change === 'regression' ? 'bg-destructive/10 text-destructive' :
+    change === 'improved' ? 'bg-positive/10 text-positive' : 'bg-primaryAccent text-muted'
+  return (
+    <span title={reason} className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${tone}`}>
+      {CASE_CHANGES[change]}
+    </span>
+  )
+}
+
 const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
   const [selectedRunAQuery, setSelectedRunAQuery] = useQueryState('experiment_a', parseAsString)
   const [selectedRunBQuery, setSelectedRunBQuery] = useQueryState('experiment_b', parseAsString)
+  const [scoreQuery, setScoreQuery] = useQueryState('experiment_score', parseAsString)
+  const [caseQuery, setCaseQuery] = useQueryState('experiment_case', parseAsString)
+  const [caseFilter, setCaseFilter] = useQueryState('experiment_filter', parseAsStringEnum(CASE_FILTERS).withDefault('all'))
   const [runsPage, setRunsPage] = useState<FactoryExperimentRun[]>([])
   const [runsMeta, setRunsMeta] = useState<{ dataset_count: number; truncated: boolean } | null>(null)
-  const [runsLoading, setRunsLoading] = useState(false)
+  const [runsLoading, setRunsLoading] = useState(true)
   const [runsError, setRunsError] = useState<string | null>(null)
   const [runsRetry, setRunsRetry] = useState(0)
   const [selectedScopeKey, setSelectedScopeKey] = useState('')
@@ -334,11 +352,19 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
     const nextB = nextScope.runs.find((run) => runVariant(run) === 'B')
     void setSelectedRunAQuery(nextA?.id || 'none')
     void setSelectedRunBQuery(nextB?.id || 'none')
+    resetCaseSelection()
   }
 
   const changeRun = (variant: Variant, runId: string) => {
     if (variant === 'A') void setSelectedRunAQuery(runId || 'none')
     else void setSelectedRunBQuery(runId || 'none')
+    resetCaseSelection()
+  }
+
+  const resetCaseSelection = () => {
+    void setScoreQuery(null)
+    void setCaseQuery(null)
+    void setCaseFilter('all')
   }
 
   const retryRuns = () => {
@@ -352,8 +378,6 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const itemsB = new Map((runB?.items || []).map((item) => [item.dataset_item_id, item]))
   const itemIds = Array.from(new Set([...itemsA.keys(), ...itemsB.keys()]))
   const pairedItemCount = itemIds.filter((id) => itemsA.has(id) && itemsB.has(id)).length
-  const detailBySide = (id: string, variant: Variant) =>
-    (variant === 'A' ? itemsA : itemsB).get(id)
   const metadataValue = (run: FactoryExperimentRun | undefined, key: string) => {
     const value = run?.metadata[key]
     if (value === undefined || value === null) return 'Not returned'
@@ -382,52 +406,34 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const scoreNames = Array.from(new Set(
     [...itemsA.values(), ...itemsB.values()].flatMap((item) => item.scores.map((score) => score.name))
   )).sort()
-  const scoreSummaries = scoreNames.map((name) => {
-    const valuesA: number[] = []
-    const valuesB: number[] = []
-    const categoriesA = new Map<string, number>()
-    const categoriesB = new Map<string, number>()
-    let pairedValues = 0
-    let missingA = 0
-    let missingB = 0
-    for (const id of itemIds) {
-      const scoreA = itemsA.get(id)?.scores.find((score) => score.name === name)?.value
-      const scoreB = itemsB.get(id)?.scores.find((score) => score.name === name)?.value
-      if (scoreA !== undefined && scoreB !== undefined) pairedValues += 1
-      if (typeof scoreA === 'number' && Number.isFinite(scoreA) && typeof scoreB === 'number' && Number.isFinite(scoreB)) {
-        valuesA.push(scoreA)
-        valuesB.push(scoreB)
-      } else {
-        if (scoreA === undefined) missingA += 1
-        else if (typeof scoreA !== 'number') categoriesA.set(String(scoreA), (categoriesA.get(String(scoreA)) || 0) + 1)
-        if (scoreB === undefined) missingB += 1
-        else if (typeof scoreB !== 'number') categoriesB.set(String(scoreB), (categoriesB.get(String(scoreB)) || 0) + 1)
-      }
-    }
-    const meanA = valuesA.length ? valuesA.reduce((sum, value) => sum + value, 0) / valuesA.length : null
-    const meanB = valuesB.length ? valuesB.reduce((sum, value) => sum + value, 0) / valuesB.length : null
+  const scoreName = scoreQuery && scoreNames.includes(scoreQuery) ? scoreQuery : scoreNames[0] || ''
+  const revisionA = readString(runA?.metadata.runtime_code_revision)
+  const revisionB = readString(runB?.metadata.runtime_code_revision)
+  const caseComparisons = itemIds.map((id, index) => {
+    const pair = { id, a: itemsA.get(id), b: itemsB.get(id) }
+    const exemplar = pair.a || pair.b
     return {
-      name,
-      count: valuesA.length,
-      pairedValues,
-      missingA,
-      missingB,
-      categoriesA: Array.from(categoriesA.entries()),
-      categoriesB: Array.from(categoriesB.entries()),
-      meanA,
-      meanB,
-      delta: meanA === null || meanB === null ? null : meanB - meanA
+      pair,
+      name: exemplar ? getCaseLabel(exemplar, index) : `Dataset item ${index + 1}`,
+      exemplar,
+      result: compareExperimentCase(pair, scoreName, {
+        sameEvaluator: revisionA !== undefined && revisionA === revisionB,
+        aIncomplete: Boolean(runAError || runA?.meta.truncated),
+        bIncomplete: Boolean(runBError || runB?.meta.truncated)
+      })
     }
   })
+  const score = summarizeExperimentScores(caseComparisons.map(({ result }) => result))
+  const visibleCases = caseComparisons.filter(({ result }) => caseFilter === 'all' || result.change === caseFilter)
+  const currentCase = visibleCases.find(({ pair }) => pair.id === caseQuery) ?? visibleCases[0]
+  const regressions = caseComparisons.filter(({ result }) => result.change === 'regression').length
 
   return (
-    <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 p-4">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+    <section className="min-w-0 space-y-4">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Langfuse dataset A/B comparison</h2>
-          <p className="mt-1 break-words text-[10px] leading-4 text-muted">
-            Read-only dataset runs. Cases are paired by dataset item ID; inputs, expected outputs, scores, versions and traces come from Langfuse.
-          </p>
+          <h2 className="text-base font-semibold text-primary">Langfuse dataset runs</h2>
+          <p className="mt-0.5 text-xs text-muted">Compare the baseline and candidate on the same dataset items.</p>
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Refresh Langfuse experiments" onClick={retryRuns}>
           <RefreshCw className="size-4" />
@@ -452,7 +458,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
               Langfuse returned a bounded first-page sample. Older dataset runs may not be listed here.
             </p>
           )}
-          <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)]">
+          <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)]">
             <label className="block min-w-0 text-[10px] font-medium text-muted">
               Dataset, target, dimension and split
               <select
@@ -470,7 +476,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
               const hasStaleSelection = queryValue && queryValue !== 'none' && !options.some((run) => run.id === queryValue)
               return (
                 <label key={variant} className="block min-w-0 text-[10px] font-medium text-muted">
-                  Variant {variant} run
+                  {variant === 'A' ? 'A / Baseline run' : 'B / Candidate run'}
                   <select
                     value={hasStaleSelection ? '' : value}
                     onChange={(event) => changeRun(variant, event.target.value)}
@@ -497,7 +503,9 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
             </p>
           )}
 
-          <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
+          <details className="rounded-xl border border-border bg-card">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-primary">Run provenance</summary>
+            <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-3 md:grid-cols-2">
             {(['A', 'B'] as const).map((variant) => {
               const run = variant === 'A' ? selectedRunA : selectedRunB
               return (
@@ -527,44 +535,8 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
                 </div>
               )
             })}
-          </div>
-
-          {!detailsLoading && runA && runB && (
-            <section className="min-w-0 space-y-3 rounded-xl border border-primary/10 p-4">
-              <div>
-                <h3 className="text-xs font-medium uppercase tracking-wide text-primary">Paired score summary</h3>
-                <p className="mt-1 text-[10px] text-muted">
-                  {pairedItemCount} matched dataset items · {itemIds.length - pairedItemCount} one-sided items. Numeric averages use only items with that score on both sides; Δ is B − A and does not declare a winner.
-                </p>
-              </div>
-              {scoreSummaries.length === 0 ? (
-                <p className="rounded-lg border border-primary/10 p-3 text-xs text-muted">No scores are available in the selected run details.</p>
-              ) : (
-                <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
-                  {scoreSummaries.map((score) => (
-                    <div key={score.name} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
-                      <h4 className="break-words text-xs font-medium text-primary">{score.name}</h4>
-                      <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-muted">
-                        <span>A mean: <strong className="text-primary">{score.meanA?.toFixed(3) ?? 'N/A'}</strong></span>
-                        <span>B mean: <strong className="text-primary">{score.meanB?.toFixed(3) ?? 'N/A'}</strong></span>
-                        <span>Δ B − A: <strong className="text-primary">{score.delta?.toFixed(3) ?? 'N/A'}</strong></span>
-                        <span>Paired values: <strong className="text-primary">{score.pairedValues}</strong></span>
-                        <span>Numeric pairs: <strong className="text-primary">{score.count}</strong></span>
-                        <span>Missing A: {score.missingA}</span>
-                        <span>Missing B: {score.missingB}</span>
-                      </div>
-                      {(score.categoriesA.length > 0 || score.categoriesB.length > 0) && (
-                        <div className="mt-2 space-y-1 border-t border-primary/10 pt-2 text-[10px] text-muted">
-                          {score.categoriesA.length > 0 && <p className="break-words">A categories: {score.categoriesA.map(([value, count]) => `${value} (${count})`).join(', ')}</p>}
-                          {score.categoriesB.length > 0 && <p className="break-words">B categories: {score.categoriesB.map(([value, count]) => `${value} (${count})`).join(', ')}</p>}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
+            </div>
+          </details>
 
           {(runA?.meta.truncated || runB?.meta.truncated) && (
             <p role="status" className="rounded-lg border border-primary/10 p-3 text-[10px] text-muted">
@@ -580,32 +552,123 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
               {runBError && <ErrorPanel message={`Variant B: ${runBError}`} onRetry={() => setDetailRetry((current) => current + 1)} />}
             </div>
           ) : itemIds.length > 0 ? (
-            <div className="space-y-3">
-              <div className="text-[10px] text-muted">{itemIds.length} paired or one-sided dataset items</div>
-              {itemIds.map((id, index) => {
-                const itemA = detailBySide(id, 'A')
-                const itemB = detailBySide(id, 'B')
-                const exemplar = itemA || itemB
-                return (
-                  <article key={id} className="min-w-0 space-y-3 rounded-xl border border-primary/10 p-3 sm:p-4">
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="min-w-0 rounded-xl border border-border bg-card p-4">
+                  <p className="text-xs font-semibold text-muted">Paired cases</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold">{pairedItemCount} / {itemIds.length}</p>
+                  <p className="mt-1 text-xs text-muted">Matched by dataset item ID</p>
+                </div>
+                <div className="min-w-0 rounded-xl border border-border bg-card p-4">
+                  <p className="text-xs font-semibold text-muted [overflow-wrap:anywhere]">{scoreName || 'Scores'}</p>
+                  <p className="mt-1 font-mono text-xl font-semibold">
+                    {score.meanA === null || score.meanB === null ? '—' : `${formatScore(score.meanA)} → ${formatScore(score.meanB)}`}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    {score.count > 0 ? `A → B mean · ${score.count} numeric pairs` : 'No comparable numeric scores'}
+                  </p>
+                </div>
+                <div className="min-w-0 rounded-xl border border-border bg-card p-4">
+                  <p className="text-xs font-semibold text-muted">Regressions</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold">
+                    {score.count > 0 && ['finding_correct', 'outcome_correct'].includes(scoreName) ? regressions : '—'}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">Comparable correctness scores</p>
+                </div>
+              </div>
+              {(score.categoriesA.length > 0 || score.categoriesB.length > 0) && (
+                <div className="space-y-1 rounded-xl border border-border bg-card p-4 text-xs text-muted">
+                  <h3 className="text-sm font-semibold text-primary">Category distribution</h3>
+                  {(['A', 'B'] as const).map((side) => {
+                    const distribution = side === 'A' ? score.categoriesA : score.categoriesB
+                    const count = distribution.reduce((sum, [, occurrences]) => sum + occurrences, 0)
+                    return <p key={side} className="[overflow-wrap:anywhere]">{side} ({count} values) · {distribution.map(([category, occurrences]) => `${category} (${occurrences})`).join(', ') || 'None'}</p>
+                  })}
+                </div>
+              )}
+              <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+                <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border px-4 py-3">
+                  <h3 className="text-base font-semibold text-primary">Case comparison</h3>
+                  <div className="flex flex-wrap gap-3">
+                    {scoreNames.length > 0 && (
+                      <label className="grid min-w-0 gap-1 text-xs text-muted">
+                        Score
+                        <select value={scoreName} onChange={(event) => void setScoreQuery(event.target.value)} className="w-full min-w-0 max-w-48 rounded-md border border-input bg-card px-2 py-1.5 text-xs">
+                          {scoreNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <label className="grid gap-1 text-xs text-muted">
+                      Show cases
+                      <select value={caseFilter} onChange={(event) => void setCaseFilter(event.target.value as typeof caseFilter)} className="rounded-md border border-input bg-card px-2 py-1.5 text-xs">
+                        {CASE_FILTERS.map((filter) => <option key={filter} value={filter}>{filter === 'all' ? 'All cases' : CASE_CHANGES[filter]}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                {visibleCases.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-muted">No cases match this filter.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-background text-muted">
+                        <tr>{['Case', 'Baseline A', 'Candidate B', 'Change'].map((label) => (
+                          <th key={label} scope="col" className="px-4 py-2.5 font-semibold">{label}</th>
+                        ))}</tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {visibleCases.map(({ pair, name, result }) => (
+                          <tr key={pair.id} className={currentCase?.pair.id === pair.id ? 'bg-accent/70' : 'hover:bg-background'}>
+                            <td className="px-4 py-2.5">
+                              <button
+                                type="button"
+                                aria-pressed={currentCase?.pair.id === pair.id}
+                                onClick={() => void setCaseQuery(pair.id)}
+                                className="text-left text-sm font-semibold text-brand underline-offset-2 hover:underline [overflow-wrap:anywhere]"
+                              >
+                                {name}
+                              </button>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{formatScore(result.a)}</td>
+                            <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{formatScore(result.b)}</td>
+                            <td className="px-4 py-2.5">
+                              <ChangeBadge change={result.change} reason={result.reason} />
+                              {result.delta !== undefined && result.delta !== 0 && (
+                                <span className="ml-2 whitespace-nowrap font-mono text-muted">{result.delta > 0 ? '+' : ''}{formatScore(result.delta)}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+              {currentCase && (
+                <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
                     <div className="min-w-0">
-                      <h3 className="break-words text-xs font-medium text-primary">{exemplar ? getCaseLabel(exemplar, index) : `Dataset item ${index + 1}`}</h3>
-                      <p className="mt-1 break-all font-mono text-[9px] text-muted">{id}</p>
+                      <h3 className="text-base font-semibold text-primary [overflow-wrap:anywhere]">{currentCase.name}</h3>
+                      <p className="mt-1 break-all font-mono text-[11px] text-muted">{currentCase.pair.id}</p>
                     </div>
-                    {exemplar && (
+                    <ChangeBadge change={currentCase.result.change} reason={currentCase.result.reason} />
+                  </div>
+                  <div className="space-y-3 p-4">
+                    {currentCase.result.reason && <p className="text-xs text-muted">{currentCase.result.reason}</p>}
+                    {currentCase.exemplar && (
                       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-                        <JsonDisclosure label="Dataset input" value={exemplar.input} />
-                        <JsonDisclosure label="Expected output / evaluation reference" value={exemplar.expected_output} />
+                        <JsonDisclosure label="Dataset input" value={currentCase.exemplar.input} />
+                        <JsonDisclosure label="Expected output" value={currentCase.exemplar.expected_output} />
                       </div>
                     )}
-                    <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2">
-                      <RunSide label="A" run={selectedRunA} item={itemA} error={runAError} onRetry={() => setDetailRetry((current) => current + 1)} />
-                      <RunSide label="B" run={selectedRunB} item={itemB} error={runBError} onRetry={() => setDetailRetry((current) => current + 1)} />
+                    <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
+                      <RunSide label="A" run={selectedRunA} item={currentCase.pair.a} error={runAError} onRetry={() => setDetailRetry((current) => current + 1)} />
+                      <RunSide label="B" run={selectedRunB} item={currentCase.pair.b} error={runBError} onRetry={() => setDetailRetry((current) => current + 1)} />
                     </div>
-                  </article>
-                )
-              })}
-            </div>
+                  </div>
+                </article>
+              )}
+            </>
           ) : runAError || runBError ? (
             <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
               {runAError && <ErrorPanel message={`Variant A: ${runAError}`} onRetry={() => setDetailRetry((current) => current + 1)} />}

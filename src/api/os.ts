@@ -1500,6 +1500,167 @@ export const getWorkflowsAPI = async (
   return response.json()
 }
 
+export type WorkflowRunSubmission = {
+  message: string
+  stream: boolean
+  background: boolean
+  workId?: string
+  scenarioId?: string
+  sessionId?: string
+  userId?: string
+  version?: number
+  factoryInput?: string
+}
+
+export type WorkflowRunContinuation = {
+  stepRequirements?: string
+  sessionId?: string
+  userId?: string
+  stream: boolean
+  background: boolean
+  factoryInput?: string
+}
+
+export type WorkflowRunResume = {
+  sessionId?: string
+  lastEventIndex?: number
+}
+
+const formBody = (values: Record<string, string | undefined>) => {
+  const body = new URLSearchParams()
+  Object.entries(values).forEach(([key, value]) => {
+    if (value !== undefined) body.set(key, value)
+  })
+  return body
+}
+
+const workflowRunHeaders = (authToken: string | undefined, stream: boolean) => {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Accept: stream ? 'text/event-stream' : 'application/json'
+  }
+  if (authToken) headers['Authorization'] = `Bearer ${authToken}`
+  return headers
+}
+
+export const createWorkflowRunAPI = (
+  endpoint: string,
+  workflowId: string,
+  input: WorkflowRunSubmission,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<Response> => {
+  const body = formBody({
+    message: input.message,
+    stream: String(input.stream),
+    background: String(input.background),
+    session_id: input.sessionId,
+    user_id: input.userId,
+    version: input.version === undefined ? undefined : String(input.version),
+    factory_input: input.factoryInput
+  })
+  const headers = workflowRunHeaders(authToken, input.stream)
+  if (input.workId) headers['X-Agno-Work-Id'] = input.workId
+  if (input.scenarioId) headers['X-Agno-Scenario-Id'] = input.scenarioId
+
+  return fetch(APIRoutes.CreateWorkflowRun(endpoint, workflowId), {
+    method: 'POST',
+    headers,
+    body,
+    signal
+  })
+}
+
+export const continueWorkflowRunAPI = (
+  endpoint: string,
+  workflowId: string,
+  runId: string,
+  input: WorkflowRunContinuation,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<Response> =>
+  fetch(APIRoutes.ContinueWorkflowRun(endpoint, workflowId, runId), {
+    method: 'POST',
+    signal,
+    headers: workflowRunHeaders(authToken, input.stream),
+    body: formBody({
+      step_requirements: input.stepRequirements,
+      session_id: input.sessionId,
+      user_id: input.userId,
+      stream: String(input.stream),
+      background: String(input.background),
+      factory_input: input.factoryInput
+    })
+  })
+
+export const cancelWorkflowRunAPI = (
+  endpoint: string,
+  workflowId: string,
+  runId: string,
+  sessionId?: string,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<Response> => {
+  const url = new URL(
+    APIRoutes.CancelWorkflowRun(endpoint, workflowId, runId),
+    typeof window === 'undefined' ? 'http://localhost' : window.location.origin
+  )
+  if (sessionId) url.searchParams.set('session_id', sessionId)
+  return fetch(url.toString(), {
+    method: 'POST',
+    signal,
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined
+  })
+}
+
+export const resumeWorkflowRunAPI = (
+  endpoint: string,
+  workflowId: string,
+  runId: string,
+  input: WorkflowRunResume,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<Response> =>
+  fetch(APIRoutes.ResumeWorkflowRun(endpoint, workflowId, runId), {
+    method: 'POST',
+    signal,
+    headers: workflowRunHeaders(authToken, true),
+    body: formBody({
+      session_id: input.sessionId,
+      last_event_index:
+        input.lastEventIndex === undefined ? undefined : String(input.lastEventIndex)
+    })
+  })
+
+export type FactoryWorkItem = {
+  id: string
+  title: string
+  problem: string
+  acceptance_criteria: string[]
+  scenarios: Array<{
+    id: string
+    recommendation: string
+    reason: string
+  }>
+}
+
+export type FactoryWorkItemCatalog = {
+  scope: string
+  work_items: FactoryWorkItem[]
+}
+
+export const getFactoryWorkItemsAPI = (
+  endpoint: string,
+  authToken?: string,
+  signal?: AbortSignal
+): Promise<FactoryWorkItemCatalog> =>
+  fetchDetails(
+    APIRoutes.GetFactoryWorkItems(endpoint),
+    authToken,
+    signal,
+    'Factory work items'
+  )
+
 export const getWorkflowRuntimeDetailsAPI = async (
   endpoint: string,
   workflowId: string,
@@ -1563,6 +1724,7 @@ export const getWorkflowRuntimeDetailsAPI = async (
     id: workflow.id,
     name: workflow.name,
     description: workflow.description,
+    db_id: workflow.db_id,
     steps: normalizeSteps(workflow.steps),
     source: 'AgentOS runtime'
   }

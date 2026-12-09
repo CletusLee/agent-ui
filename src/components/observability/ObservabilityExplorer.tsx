@@ -10,9 +10,12 @@ import {
 import {
   Activity,
   CalendarDays,
+  ChartNoAxesCombined,
   ChevronLeft,
   ChevronRight,
   Database,
+  GitCompareArrows,
+  ListChecks,
   RefreshCw,
   Search
 } from 'lucide-react'
@@ -26,6 +29,8 @@ import {
   getTraceSessionStatsAPI
 } from '@/api/os'
 import EvaluationPanel from '@/components/observability/EvaluationPanel'
+import ExperimentComparePanel from '@/components/observability/ExperimentComparePanel'
+import { ObserveTabPanel, ObserveTabs } from '@/components/observability/ObserveTabs'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 import {
@@ -38,8 +43,15 @@ import {
   TraceSummary
 } from '@/types/os'
 
-const OBSERVABILITY_VIEWS = ['traces', 'metrics', 'evals'] as const
-type ObservabilityView = (typeof OBSERVABILITY_VIEWS)[number]
+const OBSERVABILITY_TABS = [
+  { id: 'traces', label: 'Traces', Icon: Activity },
+  { id: 'metrics', label: 'Metrics', Icon: ChartNoAxesCombined },
+  { id: 'evals', label: 'Evaluations', Icon: ListChecks }
+] as const
+const EVALUATION_TABS = [
+  { id: 'native', label: 'AgentOS Evaluations', Icon: ListChecks },
+  { id: 'experiments', label: 'Langfuse A/B Comparison', Icon: GitCompareArrows }
+] as const
 const PAGE_SIZE = 10
 const OS_METRIC_NAMES = ['latency', 'models', 'runs', 'sessions', 'tokens', 'users'] as const
 type OSMetricName = (typeof OS_METRIC_NAMES)[number]
@@ -208,10 +220,10 @@ const isTraceDetail = (value: TraceDetail | TraceNode): value is TraceDetail =>
   'trace_id' in value && 'tree' in value
 
 const MetricCard = ({ label, value, detail }: { label: string; value: number | string; detail?: string }) => (
-  <article className="min-w-0 rounded-xl border border-primary/10 bg-background p-4">
-    <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label}</p>
-    <p className="mt-2 break-words text-xl font-semibold text-primary">{typeof value === 'number' ? formatNumber(value) : value}</p>
-    {detail && <p className="mt-1 break-words text-[10px] text-muted">{detail}</p>}
+  <article className="min-w-0 rounded-xl border border-border bg-card p-4">
+    <p className="text-xs font-semibold text-muted">{label}</p>
+    <p className="mt-1 break-words font-mono text-2xl font-semibold text-primary">{typeof value === 'number' ? formatNumber(value) : value}</p>
+    {detail && <p className="mt-1 break-words text-xs text-muted">{detail}</p>}
   </article>
 )
 
@@ -228,15 +240,15 @@ const TraceDetails = ({
   error: string | null
   onRetry: () => void
 }) => (
-  <section className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-primaryAccent/10 p-4">
+  <aside aria-label="Trace detail" className="min-w-0 space-y-3 rounded-xl border border-border border-t-[3px] border-t-brand bg-card p-4">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Trace detail</h2>
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted">Trace inspector</h2>
         <p className="mt-1 break-all font-mono text-[10px] text-muted">
-          {trace?.trace_id || ('id' in (detail || {}) ? (detail as TraceNode).id : 'Select a trace')}
+          {trace?.trace_id || (detail && (isTraceDetail(detail) ? detail.trace_id : detail.id)) || 'Select a trace'}
         </p>
       </div>
-      {trace && <StatusBadge status={trace.status} />}
+      {(trace || detail) && <StatusBadge status={trace?.status || detail?.status} />}
     </div>
     {loading ? (
       <div className="py-8 text-center text-sm text-muted">Loading trace detail…</div>
@@ -289,7 +301,7 @@ const TraceDetails = ({
     ) : (
       <div className="rounded-lg border border-primary/10 p-4 text-sm text-muted">Trace details will appear here when a trace is selected.</div>
     )}
-  </section>
+  </aside>
 )
 
 const TracePanel = ({
@@ -349,7 +361,7 @@ const TracePanel = ({
   return (
     <div className="min-w-0 space-y-4">
       <form
-        className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-primaryAccent/20 p-4"
+        className="min-w-0 rounded-xl border border-border bg-card p-4"
         onSubmit={(event) => {
           event.preventDefault()
           onApplyFilters()
@@ -397,9 +409,6 @@ const TracePanel = ({
             </Button>
           </div>
         </div>
-        <p className="break-words text-[10px] leading-4 text-muted">
-          Read-only GET /traces. Filters use AgentOS run_id, session_id and status. The selected DB is applied to every request.
-        </p>
       </form>
 
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -407,11 +416,11 @@ const TracePanel = ({
         <MetricCard label="Sessions with traces" value={sessionCount} detail={`${sampleTraceCount} traces across the first ${sessionStats?.data.length || 0} session rows`} />
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <section className="min-w-0 space-y-3 rounded-xl border border-primary/10 p-4">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 min-[1000px]:grid-cols-[minmax(0,1fr)_minmax(260px,0.85fr)]">
+        <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Native AgentOS traces</h2>
+              <h2 className="text-base font-semibold text-primary">AgentOS traces</h2>
               <p className="mt-1 break-words text-[10px] text-muted">Page {page?.meta.page ?? 1} · {page?.meta.limit ?? PAGE_SIZE} per page</p>
             </div>
             <Button type="button" variant="ghost" size="icon" aria-label="Refresh traces" onClick={onRetry}>
@@ -646,8 +655,11 @@ const MetricsPanel = ({
   operationalResults,
   loading,
   error,
+  rangeError,
   startDate,
   endDate,
+  appliedStartDate,
+  appliedEndDate,
   tableInput,
   tableName,
   onStartDateChange,
@@ -660,8 +672,11 @@ const MetricsPanel = ({
   operationalResults: OSMetricResults
   loading: boolean
   error: string | null
+  rangeError: string | null
   startDate: string
   endDate: string
+  appliedStartDate: string
+  appliedEndDate: string
   tableInput: string
   tableName: string
   onStartDateChange: (value: string) => void
@@ -692,7 +707,7 @@ const MetricsPanel = ({
   return (
     <div className="min-w-0 space-y-4">
       <form
-        className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-primary/10 bg-primaryAccent/20 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+        className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault()
           onApplyRange()
@@ -709,15 +724,15 @@ const MetricsPanel = ({
         <label className="block min-w-0 text-[11px] font-medium text-muted">
           Database table (optional)
           <input type="text" value={tableInput} onChange={(event) => onTableInputChange(event.target.value)} placeholder="Leave blank for default" className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring" />
-          <span className="mt-1 block text-[10px] font-normal">Enter a table configured for the selected database.</span>
         </label>
         <Button type="submit" variant="outline" className="h-10"><CalendarDays className="size-3.5" />Load metrics</Button>
+        {rangeError && <p role="alert" className="text-xs text-destructive sm:col-span-full">{rangeError}</p>}
       </form>
 
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Daily AgentOS metrics</h2>
-          <p className="mt-1 break-words text-[10px] text-muted">GET /metrics · {startDate} through {endDate} · selected database · table: {tableName || 'AgentOS default'} · no cost estimate is available from this API</p>
+          <h2 className="text-base font-semibold text-primary">Daily AgentOS metrics</h2>
+          <p className="mt-1 break-words text-xs text-muted">{appliedStartDate} to {appliedEndDate} · UTC days, inclusive · Table: {tableName || 'AgentOS default'}</p>
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Refresh metrics" onClick={onRetry}><RefreshCw className="size-4" /></Button>
       </div>
@@ -729,8 +744,8 @@ const MetricsPanel = ({
       ) : result ? (
         <div className="min-w-0 space-y-4">
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
-            <MetricCard label="AgentOS runs" value={totals.runs} detail="Agent + Team + Workflow runs in range" />
-            <MetricCard label="AgentOS sessions" value={totals.sessions} detail="Agent + Team + Workflow sessions in range" />
+            <MetricCard label="AgentOS runs" value={rows.length > 0 ? totals.runs : 'No data'} detail="Agent + Team + Workflow runs in range" />
+            <MetricCard label="AgentOS sessions" value={rows.length > 0 ? totals.sessions : 'No data'} detail="Agent + Team + Workflow sessions in range" />
             <MetricCard label="Total tokens" value={reportedTokenTotal} detail={tokenTotalDetail} />
           </div>
           {rows.length === 0 ? (
@@ -786,10 +801,17 @@ const MetricDay = ({ row }: { row: DayAggregatedMetrics }) => (
 const ObservabilityExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
   const [dbId, setDbId] = useQueryState('db_id')
-  const [viewQuery, setViewQuery] = useQueryState(
+  const [view, setView] = useQueryState(
     'observability_view',
-    parseAsStringEnum([...OBSERVABILITY_VIEWS]).withDefault('traces')
+    parseAsStringEnum(OBSERVABILITY_TABS.map((tab) => tab.id)).withDefault('traces').withOptions({ history: 'push' })
   )
+  const [evaluationSource, setEvaluationSource] = useQueryState(
+    'eval_source',
+    parseAsStringEnum(EVALUATION_TABS.map((tab) => tab.id)).withOptions({ history: 'push' })
+  )
+  const [experimentA] = useQueryState('experiment_a')
+  const [experimentB] = useQueryState('experiment_b')
+  const source = evaluationSource || (experimentA || experimentB ? 'experiments' : 'native')
   const [pageQuery, setPageQuery] = useQueryState('trace_page', parseAsInteger.withDefault(1))
   const [evaluationPageQuery, setEvaluationPageQuery] = useQueryState('eval_page', parseAsInteger.withDefault(1))
   const [evaluationRunQuery, setEvaluationRunQuery] = useQueryState('eval_run_id', parseAsString)
@@ -802,7 +824,6 @@ const ObservabilityExplorer = () => {
   const [metricsEndQuery, setMetricsEndQuery] = useQueryState('metrics_end', parseAsString)
   const [metricsTableQuery, setMetricsTableQuery] = useQueryState('metrics_table', parseAsString)
   const page = Math.max(1, pageQuery || 1)
-  const view = (viewQuery || 'traces') as ObservabilityView
 
   const [runFilter, setRunFilter] = useState(runQuery || '')
   const [sessionFilter, setSessionFilter] = useState(sessionQuery || '')
@@ -824,12 +845,16 @@ const ObservabilityExplorer = () => {
   const [metrics, setMetrics] = useState<MetricsResponse | null>(null)
   const [metricsLoading, setMetricsLoading] = useState(false)
   const [metricsError, setMetricsError] = useState<string | null>(null)
+  const [metricsRangeError, setMetricsRangeError] = useState<string | null>(null)
   const [operationalMetrics, setOperationalMetrics] = useState<OSMetricResults>(createEmptyOSMetricResults)
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     setMetricsTableInput(metricsTableQuery || '')
   }, [metricsTableQuery])
+
+  const appliedStartDate = metricsStartQuery || defaultRange.start
+  const appliedEndDate = metricsEndQuery || defaultRange.end
 
   useEffect(() => {
     if (!isEndpointActive) {
@@ -967,7 +992,6 @@ const ObservabilityExplorer = () => {
       setMetricsLoading(false)
       return
     }
-    const range = getDefaultRange()
     const controller = new AbortController()
     setMetricsLoading(true)
     setMetricsError(null)
@@ -977,8 +1001,8 @@ const ObservabilityExplorer = () => {
       {
         dbId: dbId || undefined,
         table: metricsTableQuery || undefined,
-        startingDate: metricsStartQuery || range.start,
-        endingDate: metricsEndQuery || range.end
+        startingDate: appliedStartDate,
+        endingDate: appliedEndDate
       },
       authToken,
       controller.signal
@@ -995,7 +1019,7 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setMetricsLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, metricsStartQuery, metricsEndQuery, metricsTableQuery, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, refreshKey])
 
   useEffect(() => {
     if (!isEndpointActive || view !== 'metrics') {
@@ -1005,7 +1029,6 @@ const ObservabilityExplorer = () => {
       return
     }
 
-    const range = getDefaultRange()
     const controller = new AbortController()
     setOperationalMetrics((current) => Object.fromEntries(
       OS_METRIC_NAMES.map((name) => [name, { ...current[name], loading: true, error: null }])
@@ -1017,8 +1040,8 @@ const ObservabilityExplorer = () => {
         name,
         {
           dbId: dbId || undefined,
-          startingDate: metricsStartQuery || range.start,
-          endingDate: metricsEndQuery || range.end
+          startingDate: appliedStartDate,
+          endingDate: appliedEndDate
         },
         authToken,
         controller.signal
@@ -1046,7 +1069,7 @@ const ObservabilityExplorer = () => {
     })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, metricsStartQuery, metricsEndQuery, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, refreshKey])
 
   const retryCurrentView = () => setRefreshKey((value) => value + 1)
   const applyTraceFilters = () => {
@@ -1069,15 +1092,14 @@ const ObservabilityExplorer = () => {
   const applyMetricsRange = () => {
     const table = metricsTableInput.trim()
     if (table && !dbId) {
-      setMetricsError('Select a specific database before choosing a table.')
-      setMetrics(null)
+      setMetricsRangeError('Select a specific database before choosing a table.')
       return
     }
     if (!metricsStartInput || !metricsEndInput || metricsStartInput > metricsEndInput) {
-      setMetricsError('Choose a valid date range. The ending date must be on or after the starting date.')
-      setMetrics(null)
+      setMetricsRangeError('Choose a valid date range. The ending date must be on or after the starting date.')
       return
     }
+    setMetricsRangeError(null)
     void setMetricsStartQuery(metricsStartInput)
     void setMetricsEndQuery(metricsEndInput)
     void setMetricsTableQuery(table || null)
@@ -1094,115 +1116,138 @@ const ObservabilityExplorer = () => {
     void setEvaluationRunQuery(null)
     void setTraceQuery(null)
     void setMetricsTableQuery(null)
+    setMetricsRangeError(null)
     setMetricsTableInput('')
   }
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background p-3 sm:p-5 lg:p-6">
-      <header className="mb-5 flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-primary/10 pb-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 rounded-lg bg-accent p-2 text-primary"><Activity className="size-4" /></span>
-          <div className="min-w-0">
-            <h1 className="break-words text-base font-medium text-primary sm:text-lg">Observability</h1>
-            <p className="mt-1 break-words text-xs text-muted">Read native AgentOS traces, evaluation runs, and daily metrics. Database scope: {activeDbLabel}</p>
+    <main className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] bg-background">
+      <div className="mx-auto w-full max-w-[1660px] min-w-0 px-3 pt-4 sm:px-5 lg:px-6 lg:pt-6">
+        <header className="mb-4 flex min-w-0 flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-56">
+            <h1 className="text-primary">Observability</h1>
+            <p className="mt-1.5 text-sm text-muted">Inspect traces, review metrics, and compare evaluation results.</p>
           </div>
+          <div className="flex w-full min-w-0 items-end gap-2 sm:w-auto">
+            <label className="block min-w-0 flex-1 text-xs font-medium text-muted sm:w-52">
+              <span className="flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" />AgentOS Database</span>
+              <select
+                value={dbId || ''}
+                disabled={databaseLoading}
+                onChange={(event) => chooseDatabase(event.target.value)}
+                className="mt-1 h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs text-primary"
+              >
+                <option value="">AgentOS default</option>
+                {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
+              </select>
+            </label>
+            <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
+              <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
+            </Button>
+          </div>
+        </header>
+        <ObserveTabs
+          id="observe"
+          label="Observability views"
+          tabs={OBSERVABILITY_TABS}
+          selected={view}
+          onSelect={(next) => { if (next !== view) void setView(next) }}
+        />
+        {view === 'evals' && (
+          <ObserveTabs
+            id="evaluation"
+            label="Evaluation sources"
+            tabs={EVALUATION_TABS}
+            selected={source}
+            onSelect={(next) => { if (next !== source) void setEvaluationSource(next) }}
+          />
+        )}
+      </div>
+
+      <div
+        key={view === 'evals' ? `evals-${source}` : view}
+        className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
+      >
+        <div className="mx-auto w-full max-w-[1660px] min-w-0 space-y-3 px-3 pb-6 pt-4 sm:px-5 lg:px-6">
+          {databaseError && (
+            <p role="status" className="break-words text-xs text-muted">
+              Database list unavailable. Current scope: {activeDbLabel}. {databaseError}
+            </p>
+          )}
+          {!isEndpointActive && (
+            <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted">Connect to AgentOS to load observability data.</p>
+          )}
+          <ObserveTabPanel id="observe" value="traces" active={view === 'traces'}>
+            {isEndpointActive && (
+              <TracePanel
+                page={traces}
+                loading={tracesLoading}
+                error={tracesError}
+                selectedTraceId={traceQuery || ''}
+                onSelectTrace={(traceId) => void setTraceQuery(traceId)}
+                runFilter={runFilter}
+                onRunFilterChange={setRunFilter}
+                sessionFilter={sessionFilter}
+                onSessionFilterChange={setSessionFilter}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                onApplyFilters={applyTraceFilters}
+                onClearFilters={clearTraceFilters}
+                onPageChange={(nextPage) => void setPageQuery(nextPage)}
+                onRetry={retryCurrentView}
+                sessionStats={sessionStats}
+                statsError={sessionStatsError}
+                onRetryStats={retryCurrentView}
+                detail={traceDetail}
+                detailLoading={traceDetailLoading}
+                detailError={traceDetailError}
+                onRetryDetail={retryCurrentView}
+              />
+            )}
+          </ObserveTabPanel>
+          <ObserveTabPanel id="observe" value="metrics" active={view === 'metrics'}>
+            {isEndpointActive && (
+              <MetricsPanel
+                result={metrics}
+                operationalResults={operationalMetrics}
+                loading={metricsLoading}
+                error={metricsError}
+                rangeError={metricsRangeError}
+                startDate={metricsStartInput}
+                endDate={metricsEndInput}
+                appliedStartDate={appliedStartDate}
+                appliedEndDate={appliedEndDate}
+                tableInput={metricsTableInput}
+                tableName={metricsTableQuery || ''}
+                onStartDateChange={setMetricsStartInput}
+                onEndDateChange={setMetricsEndInput}
+                onTableInputChange={setMetricsTableInput}
+                onApplyRange={applyMetricsRange}
+                onRetry={retryCurrentView}
+              />
+            )}
+          </ObserveTabPanel>
+          <ObserveTabPanel id="observe" value="evals" active={view === 'evals'}>
+            <ObserveTabPanel id="evaluation" value="native" active={source === 'native'}>
+              {isEndpointActive && (
+                <EvaluationPanel
+                  dbId={dbId}
+                  refreshKey={refreshKey}
+                  isEndpointActive={isEndpointActive}
+                  pageQuery={Math.max(1, evaluationPageQuery || 1)}
+                  setPageQuery={setEvaluationPageQuery}
+                  runIdQuery={evaluationRunQuery}
+                  setRunIdQuery={setEvaluationRunQuery}
+                  onRetry={retryCurrentView}
+                />
+              )}
+            </ObserveTabPanel>
+            <ObserveTabPanel id="evaluation" value="experiments" active={source === 'experiments'}>
+              {isEndpointActive && <ExperimentComparePanel refreshKey={refreshKey} />}
+            </ObserveTabPanel>
+          </ObserveTabPanel>
         </div>
-        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
-          <label className="block min-w-0 text-[10px] font-medium uppercase tracking-wide text-muted sm:w-64">
-            <span className="flex items-center gap-1"><Database className="size-3" />Database</span>
-            <select
-              value={dbId || ''}
-              disabled={databaseLoading}
-              onChange={(event) => chooseDatabase(event.target.value)}
-              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <option value="">AgentOS default</option>
-              {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
-            </select>
-          </label>
-          <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
-            <RefreshCw className="size-3.5" /> Refresh
-          </Button>
-        </div>
-      </header>
-
-      {databaseError && (
-        <p role="status" className="-mt-3 mb-4 break-words text-[10px] text-muted">
-          Database list unavailable; AgentOS default remains usable. {databaseError}
-        </p>
-      )}
-
-      <nav aria-label="Observability views" className="mb-4 flex max-w-full gap-5 overflow-x-auto border-b border-primary/10">
-        {OBSERVABILITY_VIEWS.map((item) => (
-          <Button
-            key={item}
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-pressed={view === item}
-            onClick={() => void setViewQuery(item)}
-            className={`h-10 shrink-0 rounded-none border-b-2 border-transparent px-1 text-xs font-semibold uppercase transition-colors hover:bg-transparent ${view === item ? 'border-primary text-primary' : 'text-muted hover:text-primary'}`}
-          >
-            {item === 'evals' ? 'Evaluations' : item}
-          </Button>
-        ))}
-      </nav>
-
-      {!isEndpointActive ? (
-        <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">Connect to AgentOS to load observability data.</div>
-      ) : view === 'traces' ? (
-        <TracePanel
-          page={traces}
-          loading={tracesLoading}
-          error={tracesError}
-          selectedTraceId={traceQuery || ''}
-          onSelectTrace={(traceId) => void setTraceQuery(traceId)}
-          runFilter={runFilter}
-          onRunFilterChange={setRunFilter}
-          sessionFilter={sessionFilter}
-          onSessionFilterChange={setSessionFilter}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-          onApplyFilters={applyTraceFilters}
-          onClearFilters={clearTraceFilters}
-          onPageChange={(nextPage) => void setPageQuery(nextPage)}
-          onRetry={retryCurrentView}
-          sessionStats={sessionStats}
-          statsError={sessionStatsError}
-          onRetryStats={retryCurrentView}
-          detail={traceDetail}
-          detailLoading={traceDetailLoading}
-          detailError={traceDetailError}
-          onRetryDetail={retryCurrentView}
-        />
-      ) : view === 'evals' ? (
-        <EvaluationPanel
-          dbId={dbId}
-          refreshKey={refreshKey}
-          isEndpointActive={isEndpointActive}
-          pageQuery={Math.max(1, evaluationPageQuery || 1)}
-          setPageQuery={setEvaluationPageQuery}
-          runIdQuery={evaluationRunQuery}
-          setRunIdQuery={setEvaluationRunQuery}
-          onRetry={retryCurrentView}
-        />
-      ) : (
-        <MetricsPanel
-          result={metrics}
-          operationalResults={operationalMetrics}
-          loading={metricsLoading}
-          error={metricsError}
-          startDate={metricsStartInput}
-          endDate={metricsEndInput}
-          tableInput={metricsTableInput}
-          tableName={metricsTableQuery || ''}
-          onStartDateChange={setMetricsStartInput}
-          onEndDateChange={setMetricsEndInput}
-          onTableInputChange={setMetricsTableInput}
-          onApplyRange={applyMetricsRange}
-          onRetry={retryCurrentView}
-        />
-      )}
+      </div>
     </main>
   )
 }

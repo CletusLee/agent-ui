@@ -92,9 +92,9 @@ const ROUTE_QUERY_KEYS = [
   'component_id', 'session_id', 'run_id', 'runs_page', 'runs_created_after', 'runs_created_before', 'runs_status', 'catalog', 'factory_kind',
   'factory_id', 'factory_return_team', 'trace_page', 'trace_run_id', 'trace_session_id', 'trace_status',
   'trace_id', 'metrics_start', 'metrics_end', 'metrics_table', 'data_type',
-  'data_page', 'knowledge_view', 'observability_view', 'eval_page', 'eval_type',
+  'data_page', 'knowledge_view', 'observability_view', 'eval_source', 'eval_page', 'eval_type',
   'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
-  'experiment_a', 'experiment_b',
+  'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case',
   'registry_page', 'registry_type', 'registry_name'
 ] as const
 type RouteQueryKey = (typeof ROUTE_QUERY_KEYS)[number]
@@ -118,8 +118,8 @@ const VIEW_QUERY_ALLOWLIST: Record<WorkspaceView, readonly RouteQueryKey[]> = {
   observability: [
     'db_id', 'trace_page', 'trace_run_id', 'trace_session_id', 'trace_status',
     'trace_id', 'metrics_start', 'metrics_end', 'metrics_table', 'observability_view',
-    'eval_page', 'eval_type', 'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
-    'experiment_a', 'experiment_b'
+    'eval_source', 'eval_page', 'eval_type', 'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
+    'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case'
   ],
   system: ['registry_page', 'registry_type', 'registry_name']
 }

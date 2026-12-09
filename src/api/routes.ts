@@ -72,6 +72,15 @@ export const APIRoutes = {
   GetWorkflows: (agentOSUrl: string) => api(agentOSUrl, '/workflows'),
   GetWorkflowDetails: (agentOSUrl: string, workflowId: string) =>
     api(agentOSUrl, `/workflows/${encodeURIComponent(workflowId)}`),
+  CreateWorkflowRun: (agentOSUrl: string, workflowId: string) =>
+    api(agentOSUrl, `/workflows/${encodeURIComponent(workflowId)}/runs`),
+  ContinueWorkflowRun: (agentOSUrl: string, workflowId: string, runId: string) =>
+    api(agentOSUrl, `/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/continue`),
+  CancelWorkflowRun: (agentOSUrl: string, workflowId: string, runId: string) =>
+    api(agentOSUrl, `/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/cancel`),
+  ResumeWorkflowRun: (agentOSUrl: string, workflowId: string, runId: string) =>
+    api(agentOSUrl, `/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/resume`),
+  GetFactoryWorkItems: (agentOSUrl: string) => api(agentOSUrl, '/factory/work-items'),
   GetFactoryWorkflowDefinition: (agentOSUrl: string, workflowId: string) =>
     api(agentOSUrl, `/factory/workflows/${encodeURIComponent(workflowId)}`),
   GetFactoryRevision: (agentOSUrl: string) => api(agentOSUrl, '/factory/revision'),

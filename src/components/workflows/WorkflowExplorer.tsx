@@ -1,23 +1,25 @@
 'use client'
 
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   AlertCircle,
   Bot,
   Braces,
   ChevronDown,
-  ChevronRight,
   GitBranch,
   Layers,
   LoaderCircle,
+  Play,
   RefreshCw,
   Users,
   Workflow as WorkflowIcon
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { useQueryState } from 'nuqs'
-import { useWorkflowExecution, WorkflowRunSelector, WorkflowTimeline, WorkflowNodeResult, WorkflowResultContext } from './WorkflowExecution'
+import { parseAsString, useQueryStates } from 'nuqs'
+import { useWorkflowExecution, WorkflowRunSelector, WorkflowRunContext, WorkflowTimeline, WorkflowNodeResult, WorkflowResultContext } from './WorkflowExecution'
+import WorkflowGraph from './WorkflowGraph'
+import WorkflowRunLauncher from './WorkflowRunLauncher'
 import ComponentDetails from '@/components/factory/ComponentDetails'
 import {
   getFactoryWorkflowDefinitionAPI,
@@ -34,6 +36,12 @@ import {
 } from '@/types/os'
 
 const EMPTY_STEPS: WorkflowStepDefinition[] = []
+type LauncherState = {
+  endpoint: string
+  workflowId: string
+  dbId: string | null
+  initialRun?: ComponentProps<typeof WorkflowRunLauncher>['initialRun']
+}
 
 const STEP_TYPE_LABELS: Record<WorkflowStepType, string> = {
   agent: 'Agent',
@@ -377,93 +385,6 @@ const WorkflowSteps = ({
   </div>
 )
 
-const GraphConnector = () => (
-  <div aria-hidden="true" className="flex w-8 shrink-0 items-center justify-center text-muted/70">
-    <span className="h-px w-6 bg-primary/25" />
-    <ChevronRight className="-ml-2 size-4 bg-background" />
-  </div>
-)
-
-const WorkflowGraph = ({
-  steps,
-  prefix,
-  selectedPath,
-  onSelect,
-  sequenceConnectors = true,
-  compact = false
-}: {
-  steps: WorkflowStepDefinition[]
-  prefix: string
-  selectedPath: string
-  onSelect: (step: WorkflowStepDefinition, path: string) => void
-  sequenceConnectors?: boolean
-  compact?: boolean
-}) => (
-  <div role="group" aria-label="Workflow graph sequence" className={compact ? 'min-w-0 space-y-2' : 'flex min-w-max items-center gap-3'}>
-    {steps.map((step, index) => {
-      const path = `${prefix}.${index}`
-      const nestedSteps = step.steps || []
-      const alternateSteps = step.else_steps || []
-      return (
-        <div key={path} className={compact ? 'min-w-0' : 'flex shrink-0 items-center gap-3'}>
-          <div className={compact ? 'w-full' : 'w-52 sm:w-60'}>
-            <StepCard
-              step={step}
-              path={path}
-              selected={selectedPath === path}
-              onSelect={onSelect}
-            />
-          </div>
-
-          {step.type === 'condition' && (
-            <div className={compact ? 'mt-2' : 'flex shrink-0 items-center gap-3'}>
-              {!compact && <GraphConnector />}
-              <section aria-label={`${step.name} branches and join`} className={`relative ${compact ? 'w-full' : 'w-[56rem] shrink-0'} overflow-hidden rounded-xl border border-primary/15 bg-background p-3`}>
-                <h4 className="relative z-10 mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">
-                  Branch paths · rejoin before next step
-                </h4>
-                <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 top-7 h-[calc(100%-1.75rem)] w-full fill-none stroke-primary/25 stroke-[1.5]">
-                  <path d="M0 50 C12 50 12 25 28 25 H72 C88 25 88 50 100 50 M0 50 C12 50 12 75 28 75 H72 C88 75 88 50 100 50" />
-                </svg>
-                <div className="relative z-10 grid grid-cols-2 gap-3">
-                  <section aria-label={`${step.name} true branch`} className="min-w-0 rounded-lg border border-positive/20 bg-positive/5 p-2">
-                    <h5 className="mb-2 text-[10px] font-medium uppercase tracking-wide text-positive">True branch</h5>
-                    {nestedSteps.length > 0 ? (
-                      <WorkflowGraph steps={nestedSteps} prefix={`${path}.then`} selectedPath={selectedPath} onSelect={onSelect} compact />
-                    ) : <p className="text-xs text-muted">No steps in this branch.</p>}
-                  </section>
-                  <section aria-label={`${step.name} false branch`} className="min-w-0 rounded-lg border border-destructive/20 bg-destructive/5 p-2">
-                    <h5 className="mb-2 text-[10px] font-medium uppercase tracking-wide text-destructive">False branch</h5>
-                    {alternateSteps.length > 0 ? (
-                      <WorkflowGraph steps={alternateSteps} prefix={`${path}.else`} selectedPath={selectedPath} onSelect={onSelect} compact />
-                    ) : <p className="text-xs text-muted">No steps in this branch.</p>}
-                  </section>
-                </div>
-              </section>
-            </div>
-          )}
-
-          {step.type === 'parallel' && (
-            <div className={compact ? 'mt-2' : 'flex shrink-0 items-center gap-3'}>
-              {!compact && <GraphConnector />}
-              <section aria-label={`${step.name} parallel group`} className={`relative ${compact ? 'w-full' : 'min-w-[30rem] shrink-0'} rounded-xl border border-dashed border-primary/30 bg-primaryAccent/60 p-3`}>
-                <h4 className="mb-3 text-[11px] font-medium uppercase tracking-wide text-primary">
-                  Run in parallel · {nestedSteps.length} steps
-                </h4>
-                {nestedSteps.length > 0 ? (
-                  <WorkflowGraph steps={nestedSteps} prefix={`${path}.parallel`} selectedPath={selectedPath} onSelect={onSelect} sequenceConnectors={false} compact />
-                ) : <p className="text-xs text-muted">No parallel steps.</p>}
-              </section>
-            </div>
-          )}
-
-          {!compact && sequenceConnectors && index < steps.length - 1 && <GraphConnector />}
-        </div>
-      )
-    })}
-  </div>
-)
-
 const StepRelationshipsPanel = ({
   relationships,
   onSelectStep
@@ -537,8 +458,12 @@ const StepRelationshipsPanel = ({
 
 const WorkflowExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
-  const [workflowKindQuery, setWorkflowKindQuery] = useQueryState('factory_kind')
-  const [workflowIdQuery, setWorkflowIdQuery] = useQueryState('factory_id')
+  const [{ factory_kind: workflowKindQuery, factory_id: workflowIdQuery }, setWorkflowQuery] = useQueryStates({
+    factory_kind: parseAsString,
+    factory_id: parseAsString,
+    session_id: parseAsString,
+    run_id: parseAsString
+  })
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([])
   const [selectedWorkflowId, setSelectedWorkflowId] = useState('')
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null)
@@ -560,15 +485,34 @@ const WorkflowExplorer = () => {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [workflowView, setWorkflowView] = useState<'tree' | 'graph'>('graph')
-  const [zoom, setZoom] = useState(100)
-  const execution = useWorkflowExecution(selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, definition?.steps || EMPTY_STEPS)
+  const [launcher, setLauncher] = useState<LauncherState | null>(null)
+  const execution = useWorkflowExecution(selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, definition?.steps || EMPTY_STEPS, definition?.revision)
   const [isWideViewport, setIsWideViewport] = useState(false)
   const detailsPanelRef = useRef<HTMLElement>(null)
   const closeDetailsButtonRef = useRef<HTMLButtonElement>(null)
   const stepTriggerRef = useRef<HTMLElement | null>(null)
+  const launcherTriggerRef = useRef<HTMLButtonElement>(null)
+  const launcherOpen = Boolean(launcher && launcher.endpoint === selectedEndpoint && launcher.workflowId === selectedWorkflowId)
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 1280px)')
+    if (window.matchMedia('(max-width: 639px)').matches) setWorkflowView('tree')
+  }, [])
+
+  useEffect(() => {
+    setLauncher(null)
+  }, [selectedWorkflowId, selectedEndpoint, authToken, isEndpointActive])
+
+  const closeLauncher = () => {
+    setLauncher(null)
+    window.requestAnimationFrame(() => {
+      const trigger = launcherTriggerRef.current
+      if (trigger?.isConnected) trigger.focus()
+      else document.getElementById('start-workflow-run')?.focus()
+    })
+  }
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(min-width: 1024px)')
     const syncViewport = () => setIsWideViewport(mediaQuery.matches)
 
     syncViewport()
@@ -709,10 +653,7 @@ const WorkflowExplorer = () => {
       nextWorkflowId &&
       (workflowKindQuery !== 'workflow' || workflowIdQuery !== nextWorkflowId)
     ) {
-      void Promise.all([
-        setWorkflowKindQuery('workflow'),
-        setWorkflowIdQuery(nextWorkflowId)
-      ])
+      void setWorkflowQuery({ factory_kind: 'workflow', factory_id: nextWorkflowId })
     }
   }, [
     listLoading,
@@ -722,8 +663,7 @@ const WorkflowExplorer = () => {
     selectedWorkflowId,
     workflowKindQuery,
     workflowIdQuery,
-    setWorkflowKindQuery,
-    setWorkflowIdQuery
+    setWorkflowQuery
   ])
 
   useEffect(() => {
@@ -767,7 +707,7 @@ const WorkflowExplorer = () => {
         )
           .then((factoryWorkflow) => {
             if (controller.signal.aborted) return
-            setDefinition(factoryWorkflow)
+            setDefinition({ ...factoryWorkflow, db_id: runtimeWorkflow.db_id ?? factoryWorkflow.db_id })
             setSelectedStep(factoryWorkflow.steps[0] || null)
             setSelectedPath(factoryWorkflow.steps.length ? 'root.0' : '')
             setDefinitionNotice('')
@@ -842,6 +782,15 @@ const WorkflowExplorer = () => {
   const selectedSummary = workflows.find(
     (workflow) => workflow.id === selectedWorkflowId
   )
+  const managedRun = execution.run && execution.runId && execution.sessionId &&
+    /^(paused|running|pending)$/i.test(execution.run.status || '')
+    ? {
+        runId: execution.runId,
+        sessionId: execution.sessionId,
+        status: execution.run.status,
+        stepRequirements: execution.run.step_requirements
+      }
+    : undefined
   const requestedWorkflowId =
     workflowIdQuery && (!workflowKindQuery || workflowKindQuery === 'workflow')
       ? workflowIdQuery
@@ -853,7 +802,6 @@ const WorkflowExplorer = () => {
       isEndpointActive &&
       !workflows.some((workflow) => workflow.id === requestedWorkflowId)
   )
-  const selectedReference = selectedStep?.ref || 'No executor reference'
   const counts = definition ? workflowCounts(definition.steps) : null
   const selectedRelationships =
     definition && selectedPath
@@ -911,7 +859,7 @@ const WorkflowExplorer = () => {
             <h1 className="text-lg font-medium text-primary">Workflows</h1>
           </div>
           <p className="mt-1 text-xs text-muted">
-            View the workflow definitions currently loaded by AgentOS.
+            Inspect workflow definitions and their saved executions.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -938,58 +886,35 @@ const WorkflowExplorer = () => {
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[12rem_minmax(0,1fr)_15rem]">
-        <aside className="overflow-y-auto border-b border-primary/10 p-4 xl:border-b-0 xl:border-r">
-          <div className="mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">
-            Available workflows
+          <div className="border-b border-primary/10 px-6 py-3">
+            <label className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-primary">
+              Workflow
+              <select
+                className="min-w-0 max-w-full rounded-lg border border-primary/15 bg-background px-3 py-2 text-sm text-primary"
+                value={requestedWorkflowId ?? selectedWorkflowId}
+                disabled={!isEndpointActive || listLoading || workflows.length === 0}
+                onChange={(event) => {
+                  void setWorkflowQuery({
+                    factory_kind: 'workflow',
+                    factory_id: event.target.value,
+                    session_id: null,
+                    run_id: null
+                  }, { history: 'push' })
+                }}
+              >
+                {requestedWorkflowNotFound && <option value={requestedWorkflowId!} disabled>{requestedWorkflowId} · Not found</option>}
+                {!requestedWorkflowId && !selectedWorkflowId && <option value="">Select a workflow</option>}
+                {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{workflow.name || workflow.id}</option>)}
+              </select>
+            </label>
+            {listLoading && <p role="status" className="mt-2 text-xs text-muted">Loading workflows…</p>}
+            {listError && <p role="alert" className="mt-2 text-xs text-destructive">{listError}</p>}
+            {!isEndpointActive && !listLoading && <p className="mt-2 text-xs text-muted">Connect to AgentOS to view its workflows.</p>}
+            {isEndpointActive && !listLoading && !listError && workflows.length === 0 && <p className="mt-2 text-xs text-muted">AgentOS has no registered workflows.</p>}
           </div>
-          {listLoading ? (
-            <div className="flex items-center gap-2 py-4 text-xs text-muted">
-              <LoaderCircle className="size-4 animate-spin" />
-              Loading workflows
-            </div>
-          ) : listError ? (
-            <div className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{listError}</span>
-            </div>
-          ) : !isEndpointActive ? (
-            <p className="text-xs leading-5 text-muted">
-              Connect to AgentOS to view its workflows.
-            </p>
-          ) : workflows.length === 0 ? (
-            <p className="text-xs leading-5 text-muted">
-              AgentOS has no registered workflows.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {workflows.map((workflow) => (
-                <button
-                  key={workflow.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedWorkflowId(workflow.id)
-                    void Promise.all([
-                      setWorkflowKindQuery('workflow'),
-                      setWorkflowIdQuery(workflow.id)
-                    ])
-                  }}
-                  aria-pressed={selectedWorkflowId === workflow.id}
-                  className={`w-full rounded-xl border p-3 text-left transition-colors ${selectedWorkflowId === workflow.id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
-                >
-                  <span className="block text-sm font-medium text-primary">
-                    {workflow.name || workflow.id}
-                  </span>
-                  <span className="mt-1 block truncate font-mono text-[11px] text-muted">
-                    {workflow.id}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </aside>
 
-        <section className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-4 sm:p-5 lg:p-7">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[minmax(0,1fr)_clamp(14rem,23%,19rem)]">
+        <section className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden bg-accent/35 p-4 [scrollbar-gutter:stable] sm:p-5">
           {definitionLoading ? (
             <div className="flex h-full min-h-48 items-center justify-center gap-2 text-sm text-muted">
               <LoaderCircle className="size-4 animate-spin" />
@@ -1023,7 +948,8 @@ const WorkflowExplorer = () => {
                   {definitionNotice}
                 </div>
               )}
-              <div className="mb-7">
+              <div className="mb-7 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 basis-64">
                 <h2 className="text-xl font-medium text-primary">
                   {definition.name || selectedSummary?.name || definition.id}
                 </h2>
@@ -1045,66 +971,120 @@ const WorkflowExplorer = () => {
                     )}
                   </div>
                 )}
-              </div>
-              <WorkflowRunSelector execution={execution} />
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                  Workflow view
-                </span>
-                <div
-                  role="group"
-                  aria-label="Workflow view"
-                  className="flex items-center gap-1 rounded-lg border border-primary/10 bg-accent p-1"
-                >
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
+                    id="start-workflow-run"
                     type="button"
                     size="sm"
-                    variant={workflowView === 'tree' ? 'outline' : 'ghost'}
-                    aria-pressed={workflowView === 'tree'}
-                    onClick={() => setWorkflowView('tree')}
-                    className="h-8 px-3 text-xs"
+                    aria-expanded={launcherOpen && !launcher?.initialRun}
+                    aria-controls={launcherOpen ? 'workflow-run-launcher' : undefined}
+                    disabled={!isEndpointActive || launcherOpen}
+                    onClick={event => {
+                      launcherTriggerRef.current = event.currentTarget
+                      setLauncher({
+                        endpoint: selectedEndpoint,
+                        workflowId: definition.id,
+                        dbId: definition.db_id ?? selectedSummary?.db_id ?? null
+                      })
+                    }}
                   >
-                    Tree
+                    <Play aria-hidden="true" className="size-3.5" />
+                    Run workflow
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={workflowView === 'graph' ? 'outline' : 'ghost'}
-                    aria-pressed={workflowView === 'graph'}
-                    onClick={() => setWorkflowView('graph')}
-                    className="h-8 px-3 text-xs"
-                  >
-                    Graph
-                  </Button>
+                  {managedRun && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      aria-expanded={launcherOpen && Boolean(launcher?.initialRun)}
+                      aria-controls={launcherOpen ? 'workflow-run-launcher' : undefined}
+                      disabled={!isEndpointActive || launcherOpen}
+                      onClick={event => {
+                        launcherTriggerRef.current = event.currentTarget
+                        setLauncher({
+                          endpoint: selectedEndpoint,
+                          workflowId: definition.id,
+                          dbId: execution.dbId,
+                          initialRun: managedRun
+                        })
+                      }}
+                    >
+                      Manage selected run
+                    </Button>
+                  )}
                 </div>
               </div>
-              <div className="rounded-xl border border-primary/10 bg-primaryAccent/20 p-4">
-              <div className="mb-4 flex items-center justify-between gap-3"><h3 className="text-sm font-medium text-primary">Workflow canvas</h3>{workflowView === 'graph' && <div className="flex items-center gap-2 text-xs text-muted"><button aria-label="Zoom out" className="rounded border border-primary/15 px-2 py-1 disabled:opacity-40" disabled={zoom === 100} onClick={() => setZoom(value => value - 25)}>−</button><output>{zoom}%</output><button aria-label="Zoom in" className="rounded border border-primary/15 px-2 py-1 disabled:opacity-40" disabled={zoom === 175} onClick={() => setZoom(value => value + 25)}>+</button></div>}</div>
-              <div className="overflow-x-auto" tabIndex={0} aria-label="Workflow canvas scroll area"><div style={{ width: workflowView === 'graph' ? `${zoom}%` : '100%' }}>
-              <WorkflowResultContext.Provider value={{ statuses: execution.statuses, hasResults: execution.results.length > 0 }}>
-              {definition.steps.length > 0 ? (
-                workflowView === 'tree' ? (
-                  <WorkflowSteps
-                    steps={definition.steps}
-                    prefix="root"
-                    selectedPath={selectedPath}
-                    onSelect={handleSelectStep}
-                  />
-                ) : (
-                  <WorkflowGraph
-                    steps={definition.steps}
-                    prefix="root"
-                    selectedPath={selectedPath}
-                    onSelect={handleSelectStep}
-                  />
-                )
-              ) : (
-                <p className="rounded-xl border border-primary/10 bg-accent p-4 text-sm text-muted">
-                  This workflow has no steps.
-                </p>
+              {launcher && launcherOpen && (
+                <WorkflowRunLauncher
+                  workflowId={definition.id}
+                  workflowName={definition.name || selectedSummary?.name || definition.id}
+                  endpoint={selectedEndpoint}
+                  authToken={authToken}
+                  initialRun={launcher.initialRun}
+                  onClose={closeLauncher}
+                  onRunIdentified={({ sessionId, runId }) => {
+                    execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
+                  }}
+                  onViewGraph={({ sessionId, runId }) => {
+                    execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
+                    setWorkflowView('graph')
+                    setLauncher(null)
+                    requestAnimationFrame(() => {
+                      const canvas = document.getElementById('workflow-canvas-heading')
+                      canvas?.focus()
+                      canvas?.scrollIntoView({ block: 'nearest' })
+                    })
+                  }}
+                />
               )}
-              </WorkflowResultContext.Provider>
-              </div></div></div>
+              <WorkflowRunSelector execution={execution} />
+              <section className="overflow-hidden rounded-xl border border-primary/10 bg-card">
+                <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <h3 id="workflow-canvas-heading" tabIndex={-1} className="text-sm font-semibold text-primary">Workflow canvas</h3>
+                  <div
+                    role="group"
+                    aria-label="Workflow view"
+                    className="flex items-center gap-0.5 rounded-lg bg-primaryAccent p-1"
+                  >
+                    {(['graph', 'tree'] as const).map(view => (
+                      <button
+                        key={view}
+                        type="button"
+                        aria-pressed={workflowView === view}
+                        onClick={() => setWorkflowView(view)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${workflowView === view ? 'bg-card text-primary shadow-sm' : 'text-muted hover:bg-card/60'}`}
+                      >
+                        {view === 'graph' ? 'Graph' : 'Step list'}
+                      </button>
+                    ))}
+                  </div>
+                </header>
+                <WorkflowResultContext.Provider value={{ statuses: execution.statuses, hasResults: execution.results.length > 0 }}>
+                  {definition.steps.length === 0 ? (
+                    <p className="border-t border-primary/10 p-4 text-sm text-muted">
+                      This workflow has no steps.
+                    </p>
+                  ) : workflowView === 'graph' ? (
+                    <WorkflowGraph
+                      key={definition.id}
+                      steps={definition.steps}
+                      selectedPath={selectedPath}
+                      onSelect={handleSelectStep}
+                    />
+                  ) : (
+                    <div className="border-t border-primary/10 p-4">
+                      <WorkflowSteps
+                        steps={definition.steps}
+                        prefix="root"
+                        selectedPath={selectedPath}
+                        onSelect={handleSelectStep}
+                      />
+                    </div>
+                  )}
+                </WorkflowResultContext.Provider>
+              </section>
+              <WorkflowRunContext execution={execution} stepCount={counts?.count ?? 0} />
               <WorkflowTimeline execution={execution} onSelect={handleSelectStep} />
               <details className="mt-5 rounded-xl border border-primary/10 bg-accent p-4">
                 <summary className="cursor-pointer text-xs font-medium text-primary">
@@ -1123,7 +1103,7 @@ const WorkflowExplorer = () => {
             type="button"
             aria-label="Close step details"
             onClick={closeStepDetails}
-            className="fixed inset-0 z-40 bg-background/65 xl:hidden"
+            className="fixed inset-0 z-40 bg-background/65 lg:hidden"
           />
         )}
         <aside
@@ -1132,7 +1112,7 @@ const WorkflowExplorer = () => {
           aria-modal={detailsOpen && !isWideViewport ? true : undefined}
           aria-labelledby="workflow-step-details-title"
           tabIndex={detailsOpen && !isWideViewport ? -1 : undefined}
-          className={`${detailsOpen ? 'fixed inset-y-3 right-3 z-50 w-[min(94vw,30rem)] rounded-xl border border-primary/15 bg-background shadow-2xl' : 'hidden'} min-h-0 overflow-y-auto p-4 sm:p-5 xl:static xl:z-auto xl:block xl:w-auto xl:rounded-none xl:border-y-0 xl:border-l xl:border-r-0 xl:bg-background xl:shadow-none`}
+          className={`${detailsOpen ? 'fixed inset-y-3 right-3 z-50 w-[min(94vw,30rem)] rounded-xl border border-primary/15 bg-background shadow-2xl' : 'hidden'} min-h-0 overflow-y-auto p-4 sm:p-5 lg:static lg:z-auto lg:block lg:w-auto lg:rounded-none lg:border-y-0 lg:border-l lg:border-r-0 lg:bg-background lg:shadow-none`}
         >
           <div className="mb-5 flex items-center justify-between gap-3">
             <div
@@ -1148,7 +1128,7 @@ const WorkflowExplorer = () => {
               onClick={closeStepDetails}
               ref={closeDetailsButtonRef}
               data-inspector-close
-              className="h-8 border-primary/15 text-xs text-muted xl:hidden"
+              className="h-8 border-primary/15 text-xs text-muted lg:hidden"
             >
               Close
             </Button>
@@ -1156,7 +1136,7 @@ const WorkflowExplorer = () => {
           {selectedStep && <div className="mb-4 rounded-xl border border-primary/10 bg-accent p-3 text-xs leading-5 text-muted">
             <div className="break-words font-medium text-primary">{selectedStep.name} · {stepTypeLabel(selectedStep.type)}</div>
             <div className="mt-1 break-all">Path: {selectedPath}</div>
-            <div className="break-all">Executor: {selectedStep.ref || 'Not provided'}</div>
+            <div className="break-all">Reference: {selectedStep.ref || 'Not provided'}</div>
           </div>}
           {selectedStep && <WorkflowNodeResult execution={execution} selectedPath={selectedPath} />}
           {selectedStep && selectedRelationships && (
@@ -1194,29 +1174,6 @@ const WorkflowExplorer = () => {
             />
           ) : selectedStep && definition ? (
             <div className="space-y-5">
-              <div>
-                <div className="flex items-center gap-2 text-primary">
-                  <StepIcon type={selectedStep.type} />
-                  <h3 className="text-sm font-medium">{selectedStep.name}</h3>
-                </div>
-                <p className="mt-2 pl-6 text-xs text-muted">
-                  {stepTypeLabel(selectedStep.type)}
-                </p>
-              </div>
-              <div className="space-y-2 rounded-xl border border-primary/10 bg-accent p-3">
-                <div className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                  Reference
-                </div>
-                <div className="break-all font-mono text-xs text-primary">
-                  {selectedReference}
-                </div>
-                <div className="mt-3 border-t border-primary/10 pt-3 text-[10px] font-medium uppercase tracking-wide text-muted">
-                  Workflow path
-                </div>
-                <div className="mt-1 break-all font-mono text-[11px] text-muted">
-                  {selectedPath}
-                </div>
-              </div>
               {selectedStep.type === 'executor' && selectedStep.ref && (
                 <p className="text-xs leading-5 text-muted">
                   {EXECUTOR_DESCRIPTIONS[selectedStep.ref] ||
@@ -1225,14 +1182,6 @@ const WorkflowExplorer = () => {
               )}
               {selectedStep.type === 'condition' && (
                 <div className="space-y-2 text-xs leading-5 text-muted">
-                  <p>
-                    <span className="text-positive">True</span> follows the
-                    green branch.
-                  </p>
-                  <p>
-                    <span className="text-destructive">False</span> follows the
-                    red branch.
-                  </p>
                   {selectedStep.ref &&
                     EXECUTOR_DESCRIPTIONS[selectedStep.ref] && (
                       <p>{EXECUTOR_DESCRIPTIONS[selectedStep.ref]}</p>

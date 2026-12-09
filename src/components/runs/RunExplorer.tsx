@@ -45,6 +45,14 @@ const normalizeRunStatus = (value: string) => {
 const formatPayload = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? 'Not returned'
 
+const workItemForRun = (run?: SessionRunRecord | null) => {
+  const input = run?.run_input
+  if (typeof input !== 'object' || input === null || !('work_item' in input)) return null
+  return typeof input.work_item === 'string' && input.work_item.trim()
+    ? input.work_item
+    : null
+}
+
 const formatTimestamp = (timestamp?: number) => {
   if (!timestamp) return 'Time not recorded'
   const milliseconds = timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp
@@ -197,7 +205,6 @@ const summarizeStepOutcomes = (steps?: WorkflowStepResult[] | null) => {
 
 const RunExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
-  const [, setViewQuery] = useQueryState('view')
   const [dbId, setDbId] = useQueryState('db_id')
   const [sessionTypeQuery, setSessionTypeQuery] = useQueryState('session_type')
   const componentType: SessionComponentType =
@@ -217,12 +224,19 @@ const RunExplorer = () => {
   const [createdAfterQuery, setCreatedAfterQuery] = useQueryState('runs_created_after', parseAsString)
   const [createdBeforeQuery, setCreatedBeforeQuery] = useQueryState('runs_created_before', parseAsString)
   const [runStatusQuery, setRunStatusQuery] = useQueryState('runs_status', parseAsString)
-  const [, setObservabilityViewQuery] = useQueryState('observability_view')
-  const [, setTracePageQuery] = useQueryState('trace_page', parseAsInteger.withDefault(1))
-  const [, setTraceRunQuery] = useQueryState('trace_run_id')
-  const [, setTraceSessionQuery] = useQueryState('trace_session_id')
-  const [, setTraceStatusQuery] = useQueryState('trace_status')
-  const [, setTraceIdQuery] = useQueryState('trace_id')
+  const [, setTraceQuery] = useQueryStates(
+    {
+      view: parseAsString,
+      observability_view: parseAsString,
+      db_id: parseAsString,
+      trace_page: parseAsInteger.withDefault(1),
+      trace_run_id: parseAsString,
+      trace_session_id: parseAsString,
+      trace_status: parseAsString,
+      trace_id: parseAsString
+    },
+    { history: 'push' }
+  )
   const [, setWorkflowRunQuery] = useQueryStates(
     {
       view: parseAsString,
@@ -240,20 +254,28 @@ const RunExplorer = () => {
   const [pagination, setPagination] = useState<Pagination | null>(null)
   const [runs, setRuns] = useState<SessionRunRecord[]>([])
   const [compactions, setCompactions] = useState<SessionCompactionRecord[]>([])
-  const [runDetails, setRunDetails] = useState<SessionRunRecord | null>(null)
+  const [runDetailsResult, setRunDetailsResult] = useState<{
+    key: string
+    run: SessionRunRecord
+  } | null>(null)
   const [componentsLoading, setComponentsLoading] = useState(true)
   const [databasesLoading, setDatabasesLoading] = useState(false)
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [runsLoading, setRunsLoading] = useState(false)
   const [compactionsLoading, setCompactionsLoading] = useState(false)
-  const [runDetailsLoading, setRunDetailsLoading] = useState(false)
   const [componentsError, setComponentsError] = useState('')
   const [databasesError, setDatabasesError] = useState('')
   const [sessionsError, setSessionsError] = useState('')
   const [runsError, setRunsError] = useState('')
   const [compactionsError, setCompactionsError] = useState('')
-  const [runDetailsError, setRunDetailsError] = useState('')
+  const [runDetailsFailure, setRunDetailsFailure] = useState<{
+    key: string
+    message: string
+  } | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [runsRetry, setRunsRetry] = useState(0)
+  const [runDetailsRetry, setRunDetailsRetry] = useState(0)
+  const [compactionsRetry, setCompactionsRetry] = useState(0)
   const [createdAfterInput, setCreatedAfterInput] = useState('')
   const [createdBeforeInput, setCreatedBeforeInput] = useState('')
   const [runStatusInput, setRunStatusInput] = useState('')
@@ -269,7 +291,15 @@ const RunExplorer = () => {
     priorSessionsQueryKey.current = sessionsQueryKey
     workflowSessionLookupId.current = selectedSessionId
   }
-  const runsQueryKey = `${componentsRequestKey}|${selectedSessionId || ''}|${dbId || ''}|${createdAfterQuery || ''}|${createdBeforeQuery || ''}|${runStatusQuery || ''}`
+  const runDetailsKey = JSON.stringify([
+    componentsRequestKey, selectedComponentId, dbId, selectedSessionId, selectedRunId, authToken
+  ])
+  const runDetails = runDetailsResult?.key === runDetailsKey ? runDetailsResult.run : null
+  const runDetailsError = runDetailsFailure?.key === runDetailsKey ? runDetailsFailure.message : ''
+  const runsQueryKey = JSON.stringify([
+    componentsRequestKey, selectedComponentId, dbId, selectedSessionId,
+    createdAfterQuery, createdBeforeQuery, runStatusQuery
+  ])
   const hasActiveRunFilters = Boolean(createdAfterQuery || createdBeforeQuery || runStatusQuery)
   const invalidCreatedAfterQuery = Boolean(
     createdAfterQuery && !toDateTimeInputValue(createdAfterQuery)
@@ -281,14 +311,14 @@ const RunExplorer = () => {
   const selectedComponent = components.find(
     (component) => component.id === selectedComponentId
   )
-  const selectedSession = sessions.find(
-    (session) => session.session_id === selectedSessionId
-  )
+  const selectedSession = sessionsLoadedKey === sessionsQueryKey
+    ? sessions.find((session) => session.session_id === selectedSessionId)
+    : undefined
   const selectedSessionType: SessionComponentType =
     selectedSession?.session_type === 'agent' || selectedSession?.session_type === 'team'
       ? selectedSession.session_type
       : componentType
-  const selectedRun = runs.find((run) => run.run_id === selectedRunId)
+  const currentRuns = runsLoadedKey === runsQueryKey ? runs : []
   const componentNotFound =
     Boolean(selectedComponentId) &&
     componentsLoadedKey === componentsRequestKey &&
@@ -300,11 +330,12 @@ const RunExplorer = () => {
     !sessionsError &&
     !selectedSession
   const directRunLookup = Boolean(
+    selectedComponent &&
     selectedSessionId &&
     selectedRunId &&
     !selectedSession &&
     !sessionsLoading &&
-    (sessionsLoadedKey === sessionsQueryKey || sessionsError)
+    sessionsLoadedKey === sessionsQueryKey
   )
   const runDetailLookupReady = Boolean(selectedSession) || directRunLookup
 
@@ -324,9 +355,8 @@ const RunExplorer = () => {
       setRunFilterError('An invalid run date filter was removed from the URL.')
       if (invalidCreatedAfterQuery) void setCreatedAfterQuery(null)
       if (invalidCreatedBeforeQuery) void setCreatedBeforeQuery(null)
-      void setSelectedRunId(null)
     }
-  }, [createdAfterQuery, createdBeforeQuery, runStatusQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, setCreatedAfterQuery, setCreatedBeforeQuery, setRunStatusQuery, setSelectedRunId])
+  }, [createdAfterQuery, createdBeforeQuery, runStatusQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, setCreatedAfterQuery, setCreatedBeforeQuery])
 
   useEffect(() => {
     if (!runStatusQuery) return
@@ -458,6 +488,7 @@ const RunExplorer = () => {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
+          setSessionsLoadedKey(sessionsQueryKey)
           setSessionsError(
             error instanceof Error
               ? error.message
@@ -490,7 +521,6 @@ const RunExplorer = () => {
     const controller = new AbortController()
     setRuns([])
     setRunsLoadedKey('')
-    setRunDetails(null)
     setRunsError('')
     setRunsLoading(true)
 
@@ -509,7 +539,7 @@ const RunExplorer = () => {
 
     getSessionRunsAPI(
       selectedEndpoint,
-      selectedSessionType,
+      componentType,
       selectedSessionId,
       dbId || undefined,
       authToken,
@@ -539,7 +569,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, createdAfterQuery, createdBeforeQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, runStatusQuery, unsupportedRunStatusQuery, refreshKey, runsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, sessionsLoading, createdAfterQuery, createdBeforeQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, runStatusQuery, unsupportedRunStatusQuery, refreshKey, runsRetry, runsQueryKey])
 
   const applyRunFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -616,7 +646,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, refreshKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, refreshKey, compactionsRetry])
 
   useEffect(() => {
     if (
@@ -634,18 +664,16 @@ const RunExplorer = () => {
 
   useEffect(() => {
     const controller = new AbortController()
-    setRunDetails(null)
-    setRunDetailsError('')
-    setRunDetailsLoading(true)
+    setRunDetailsResult(null)
+    setRunDetailsFailure(null)
 
     if (!isEndpointActive || !selectedSessionId || !selectedRunId || !runDetailLookupReady) {
-      setRunDetailsLoading(false)
       return () => controller.abort()
     }
 
     getSessionRunAPI(
       selectedEndpoint,
-      selectedSessionType,
+      componentType,
       selectedSessionId,
       selectedRunId,
       dbId || undefined,
@@ -669,21 +697,18 @@ const RunExplorer = () => {
         if (selectedComponentId && runComponentId && runComponentId !== selectedComponentId) {
           throw new Error('AgentOS returned a run for a different component.')
         }
-        setRunDetails(run)
+        setRunDetailsResult({ key: runDetailsKey, run })
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setRunDetailsError(
-            error instanceof Error ? error.message : 'Unable to load run details.'
-          )
+          setRunDetailsFailure({
+            key: runDetailsKey,
+            message: error instanceof Error ? error.message : 'Unable to load run details.'
+          })
         }
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setRunDetailsLoading(false)
-      })
-
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, refreshKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, refreshKey, runDetailsRetry, runDetailsKey])
 
   const databaseIds = Array.from(
     new Set([
@@ -694,14 +719,16 @@ const RunExplorer = () => {
   ).sort((left, right) => left.localeCompare(right))
   const pageCount = Math.max(1, pagination?.total_pages || 1)
   const openRunTraces = (runId: string) => {
-    setActiveView('observability')
-    void setViewQuery('observability')
-    void setObservabilityViewQuery('traces')
-    void setTracePageQuery(1)
-    void setTraceRunQuery(runId)
-    void setTraceSessionQuery(null)
-    void setTraceStatusQuery(null)
-    void setTraceIdQuery(null)
+    void setTraceQuery({
+      view: 'observability',
+      observability_view: 'traces',
+      db_id: dbId,
+      trace_page: 1,
+      trace_run_id: runId,
+      trace_session_id: null,
+      trace_status: null,
+      trace_id: null
+    }).then(() => setActiveView('observability'))
   }
   const openWorkflowRun = (runId: string) => {
     if (componentType !== 'workflow' || !selectedComponentId || !selectedSessionId) return
@@ -767,8 +794,8 @@ const RunExplorer = () => {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="grid min-w-0 grid-cols-1 gap-4 p-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
-            <aside className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/30 p-4">
+          <div className="grid min-w-0 grid-cols-1 items-start gap-4 p-4 xl:grid-cols-[16rem_minmax(0,1fr)]">
+            <aside className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/30 p-4" aria-label="Session history">
               <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
                 Session type
                 <select
@@ -846,9 +873,6 @@ const RunExplorer = () => {
                     </option>
                   ))}
                 </select>
-                <span className="mt-1 block text-[10px] normal-case leading-4 text-muted">
-                  Filters sessions and run details by the selected DB.
-                </span>
               </label>
 
               {databasesError && (
@@ -914,8 +938,9 @@ const RunExplorer = () => {
                       key={session.session_id}
                       type="button"
                       onClick={() => {
-                        void setSelectedSessionId(session.session_id)
-                        void setSelectedRunId(null)
+                        if (selectedSessionId === session.session_id) return
+                        void setSelectedSessionId(session.session_id, { history: 'push' })
+                        void setSelectedRunId(null, { history: 'push' })
                       }}
                       aria-pressed={selectedSessionId === session.session_id}
                       className={`w-full min-w-0 rounded-xl border p-3 text-left transition-colors ${selectedSessionId === session.session_id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
@@ -1018,209 +1043,146 @@ const RunExplorer = () => {
                 </div>
               )}
 
-              {selectedSessionId && selectedSession && (
-                <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5" aria-labelledby="session-compactions-heading">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 id="session-compactions-heading" className="text-sm font-medium text-primary">
-                        Session compactions
-                      </h2>
-                      <p className="mt-1 text-[11px] text-muted">
-                        Context history compaction metadata returned by AgentOS 3.2.1.
-                      </p>
-                    </div>
-                    <span className="rounded-full border border-primary/20 bg-primary/5 px-2 py-1 text-[10px] text-muted">
-                      {compactionsLoading ? 'Loading' : compactionsError ? 'Error' : `${compactions.length} recorded`}
-                    </span>
-                  </div>
-                  {compactionsLoading ? (
-                    <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
-                      Loading session compactions…
-                    </p>
-                  ) : compactionsError ? (
-                    <div className="mt-3">
-                      <ErrorState
-                        message={compactionsError}
-                        onRetry={() => setRefreshKey((current) => current + 1)}
-                      />
-                    </div>
-                  ) : compactions.length === 0 ? (
-                    <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
-                      No compactions are recorded for this session.
-                    </p>
-                  ) : (
-                    <ul className="mt-3 grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
-                      {compactions.map((compaction, index) => (
-                        <li key={compaction.id || `${compaction.run_id || 'compaction'}-${index}`} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-primary">Compaction {index + 1}</span>
-                            <span className="text-[10px] text-muted">{compaction.archived ? 'Archived history available' : 'Archived history unavailable'}</span>
-                          </div>
-                          <dl className="mt-2 grid min-w-0 grid-cols-2 gap-2 text-[10px]">
-                            <div className="min-w-0"><dt className="text-muted">Messages compacted</dt><dd className="mt-0.5 break-words text-primary">{compaction.messages_compacted ?? 'Not returned'}</dd></div>
-                            <div className="min-w-0"><dt className="text-muted">Tokens before → after</dt><dd className="mt-0.5 break-words text-primary">{compaction.tokens_before ?? '—'} → {compaction.tokens_after ?? '—'}</dd></div>
-                            <div className="col-span-2 min-w-0"><dt className="text-muted">Created</dt><dd className="mt-0.5 break-words text-primary">{compaction.created_at ? new Date(compaction.created_at).toLocaleString() : 'Time not recorded'}</dd></div>
-                            {compaction.run_id && <div className="col-span-2 min-w-0"><dt className="text-muted">Run ID</dt><dd className="mt-0.5 break-all font-mono text-primary">{compaction.run_id}</dd></div>}
-                          </dl>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p className="mt-2 text-[10px] text-muted">
-                    This API returns compaction metadata only; it does not expose summary text or archived messages.
-                  </p>
-                </section>
-              )}
-
               {selectedSessionId && (selectedSession || directRunLookup) && (
-                <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
-                  <aside className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20 p-4">
-                    {selectedSession ? (
-                      <>
-                        <div className="flex items-center justify-between gap-2">
-                          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
-                            Runs
-                          </h2>
-                          <span className="text-[10px] text-muted">{runs.length}</span>
-                        </div>
-                    <form className="mt-3 space-y-2 border-b border-primary/10 pb-3" onSubmit={applyRunFilters}>
-                      <label className="block text-[10px] font-medium text-muted">
-                        Status
-                        <input
-                          type="text"
-                          value={runStatusInput}
-                          onChange={(event) => setRunStatusInput(event.target.value)}
-                          placeholder="Exact AgentOS status"
-                          aria-label="Filter runs by exact status"
-                          className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        />
-                      </label>
-                      <label className="block text-[10px] font-medium text-muted">
-                        Created after
-                        <input
-                          type="datetime-local"
-                          value={createdAfterInput}
-                          onChange={(event) => setCreatedAfterInput(event.target.value)}
-                          aria-label="Filter runs created after this local date and time"
-                          className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        />
-                      </label>
-                      <label className="block text-[10px] font-medium text-muted">
-                        Created before
-                        <input
-                          type="datetime-local"
-                          value={createdBeforeInput}
-                          onChange={(event) => setCreatedBeforeInput(event.target.value)}
-                          aria-label="Filter runs created before this local date and time"
-                          className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        />
-                      </label>
-                      <p className="text-[9px] leading-4 text-muted">
-                        AgentOS statuses: {RUN_STATUS_VALUES.join(', ')}.
-                      </p>
-                      <p className="text-[9px] leading-4 text-muted">
-                        Local times are sent to AgentOS as UTC. Filters apply to this session’s runs.
-                      </p>
-                      {runFilterError && (
-                        <p role="alert" className="text-[10px] leading-4 text-destructive">
-                          {runFilterError}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="submit" variant="outline" size="sm" disabled={runsLoading}>
-                          Apply filters
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={!hasActiveRunFilters && !createdAfterInput && !createdBeforeInput && !runStatusInput}
-                          onClick={clearRunFilters}
-                        >
-                          Clear
-                        </Button>
-                      </div>
-                    </form>
-                    {runsLoading ? (
-                      <p className="py-5 text-xs text-muted">Loading runs…</p>
-                    ) : unsupportedRunStatusQuery ? (
-                      <p role="alert" className="py-5 text-xs text-destructive">
-                        Unsupported AgentOS status. Use: {RUN_STATUS_VALUES.join(', ')}.
-                      </p>
-                    ) : runsError ? (
-                      <div className="mt-3">
-                        <ErrorState
-                          message={runsError}
-                          onRetry={() => setRefreshKey((current) => current + 1)}
-                        />
-                      </div>
-                    ) : runs.length === 0 ? (
-                      <p className="py-5 text-xs text-muted">
-                        {hasActiveRunFilters
-                          ? 'No runs match the selected status and date filters.'
-                          : 'No runs are recorded for this session.'}
-                      </p>
-                    ) : (
-                      <div className="mt-3 space-y-2">
-                        {runs.map((run) => (
-                          <button
-                            key={run.run_id}
-                            type="button"
-                            onClick={() => void setSelectedRunId(run.run_id)}
-                            aria-pressed={selectedRunId === run.run_id}
-                            className={`w-full min-w-0 rounded-xl border p-3 text-left transition-colors ${selectedRunId === run.run_id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-primary">
-                                {componentTypeLabel[componentType]} run
-                              </span>
-                              <StatusBadge status={run.status} />
-                            </div>
-                            <span className="mt-2 block break-all font-mono text-[10px] text-muted">
-                              {run.run_id}
-                            </span>
-                            <span className="mt-2 block text-[10px] text-muted">
-                              {formatTimestamp(run.created_at)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                      </>
-                    ) : (
-                      <div role="status" className="space-y-3">
-                        <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
-                          Direct run lookup
+                <div className="min-w-0 space-y-4">
+                  {selectedSession && (
+                    <section className="min-w-0 rounded-xl border border-primary/10" aria-labelledby="run-history-heading">
+                      <div className="flex items-center justify-between gap-3 border-b border-primary/10 px-4 py-3 sm:px-5">
+                        <h2 id="run-history-heading" className="text-sm font-semibold text-primary">
+                          Run history
                         </h2>
-                        <p className="text-xs leading-5 text-muted">
-                          Session metadata is unavailable from the current Sessions response. The selected run is fetched by its exact ID using the current session type and database. Other runs and session metadata remain unavailable until the session is listed.
-                        </p>
-                        {runDetails && (
-                          <div className="rounded-lg border border-primary/10 bg-background p-3">
-                            <span className="block text-xs font-medium text-primary">
-                              {componentTypeLabel[componentType]} run
-                            </span>
-                            <span className="mt-1 block break-all font-mono text-[10px] text-muted">
-                              {runDetails.run_id}
-                            </span>
-                            <span className="mt-2 block text-[10px] text-muted">
-                              {runDetails.status || 'Status not returned'} · {formatTimestamp(runDetails.created_at)}
-                            </span>
-                          </div>
-                        )}
+                        <span className="text-xs text-muted">
+                          {runsLoading ? 'Loading' : runsLoadedKey === runsQueryKey ? `${currentRuns.length} shown` : null}
+                        </span>
                       </div>
-                    )}
-                  </aside>
+                      <form className="flex flex-wrap items-end gap-3 border-b border-primary/10 px-4 py-3 sm:px-5" onSubmit={applyRunFilters}>
+                          <label className="block text-[10px] font-medium text-muted">
+                            Status
+                            <input
+                              type="text"
+                              value={runStatusInput}
+                              onChange={(event) => setRunStatusInput(event.target.value)}
+                              placeholder="Any status"
+                              list="run-status-options"
+                              aria-label="Filter runs by exact status"
+                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                            <datalist id="run-status-options">
+                              {RUN_STATUS_VALUES.map((status) => <option key={status} value={status} />)}
+                            </datalist>
+                          </label>
+                          <label className="block text-[10px] font-medium text-muted">
+                            Created after
+                            <input
+                              type="datetime-local"
+                              value={createdAfterInput}
+                              onChange={(event) => setCreatedAfterInput(event.target.value)}
+                              aria-label="Filter runs created after this local date and time"
+                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </label>
+                          <label className="block text-[10px] font-medium text-muted">
+                            Created before
+                            <input
+                              type="datetime-local"
+                              value={createdBeforeInput}
+                              onChange={(event) => setCreatedBeforeInput(event.target.value)}
+                              aria-label="Filter runs created before this local date and time"
+                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="submit" variant="outline" size="sm" disabled={runsLoading}>
+                              Apply filters
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={!hasActiveRunFilters && !createdAfterInput && !createdBeforeInput && !runStatusInput}
+                              onClick={clearRunFilters}
+                            >
+                              Clear
+                            </Button>
+                          </div>
+                          {runFilterError && (
+                            <p role="alert" className="basis-full text-xs leading-4 text-destructive">
+                              {runFilterError}
+                            </p>
+                          )}
+                      </form>
+                      {runsLoading ? (
+                        <p className="px-5 py-4 text-xs text-muted">Loading runs…</p>
+                      ) : unsupportedRunStatusQuery ? (
+                        <p role="alert" className="px-5 py-4 text-xs text-destructive">
+                          Unsupported AgentOS status. Use: {RUN_STATUS_VALUES.join(', ')}.
+                        </p>
+                      ) : runsError ? (
+                        <div className="px-5 py-4">
+                          <ErrorState
+                            message={runsError}
+                            onRetry={() => setRunsRetry((current) => current + 1)}
+                          />
+                        </div>
+                      ) : currentRuns.length === 0 ? (
+                        <p className="px-5 py-4 text-xs text-muted">
+                          {hasActiveRunFilters
+                            ? 'No runs match the selected status and date filters.'
+                            : 'No runs are recorded for this session.'}
+                        </p>
+                      ) : (
+                        <div className="max-h-64 overflow-auto rounded-b-xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" tabIndex={0} role="region" aria-label="Run history table">
+                          <table className="w-full min-w-[26rem] table-fixed text-left text-xs">
+                            <thead className="sticky top-0 bg-background text-muted">
+                              <tr>
+                                <th scope="col" className="w-[36%] px-4 py-2.5 font-medium">Run</th>
+                                {componentType === 'workflow' && <th scope="col" className="px-3 py-2.5 font-medium">Work item</th>}
+                                <th scope="col" className="w-36 px-3 py-2.5 font-medium">Created</th>
+                                <th scope="col" className="w-28 px-3 py-2.5 font-medium">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-primary/10">
+                              {currentRuns.map((run) => {
+                                const selected = selectedRunId === run.run_id
+                                return (
+                                  <tr key={run.run_id} className={selected ? 'bg-accent' : 'hover:bg-primaryAccent/40'}>
+                                    <th scope="row" className="px-4 py-3 font-normal">
+                                      <button
+                                        type="button"
+                                        aria-pressed={selected}
+                                        aria-controls="selected-run-details"
+                                        onClick={() => void setSelectedRunId(run.run_id, { history: 'push' })}
+                                        className="break-all rounded text-left font-mono font-medium text-primary underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                                      >
+                                        {run.run_id}
+                                      </button>
+                                    </th>
+                                    {componentType === 'workflow' && (
+                                      <td className="break-words px-3 py-3 text-muted">
+                                        {workItemForRun(run) || <span aria-label="Not returned">—</span>}
+                                      </td>
+                                    )}
+                                    <td className="px-3 py-3 text-muted">{formatTimestamp(run.created_at)}</td>
+                                    <td className="px-3 py-3"><StatusBadge status={run.status} /></td>
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+                  )}
 
-                  <div className="min-w-0 space-y-4">
+                  <div id="selected-run-details" className="min-w-0 space-y-4" key={selectedRunId}>
                     {runDetailsError && (
                       <ErrorState
                         message={runDetailsError}
-                        onRetry={() => setRefreshKey((current) => current + 1)}
+                        onRetry={() => setRunDetailsRetry((current) => current + 1)}
                       />
                     )}
-                    {runDetailsLoading ? (
-                      <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
+                    {selectedRunId && !runDetails && !runDetailsError ? (
+                      <div role="status" className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
                         Loading run details…
                       </div>
                     ) : runDetails ? (
@@ -1264,7 +1226,7 @@ const RunExplorer = () => {
                             )}
                           </div>
 
-                          <div className="mt-4 grid grid-cols-2 gap-2 2xl:grid-cols-5">
+                          <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
                             {runSummary.map(([label, value]) => (
                               <div
                                 key={label}
@@ -1336,14 +1298,14 @@ const RunExplorer = () => {
                               Workflow step results
                             </h3>
                             <span className="text-[10px] text-muted">
-                              {selectedRun?.status || runDetails.status || 'Status unavailable'}
+                              {runDetails.status || 'Status unavailable'}
                             </span>
                           </div>
                           {workflowStepResults.length ? (
                             <div className="mt-3 space-y-2">
                               {workflowStepResults.map(({ step, path, depth }) => (
                                 <details
-                                  key={`${step.step_run_id || step.step_id || path}`}
+                                  key={path}
                                   className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20"
                                   style={{ marginInlineStart: `${Math.min(depth, 4) * 12}px` }}
                                 >
@@ -1459,15 +1421,64 @@ const RunExplorer = () => {
                           value={runDetails}
                         />
                       </>
-                    ) : !runsLoading && !runsError ? (
+                    ) : !selectedRunId && !runsLoading && !runsError ? (
                       <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-                        {runs.length === 0
+                        {currentRuns.length === 0
                           ? 'Select another session to inspect its runs.'
                           : 'Select a run to inspect its details.'}
                       </div>
                     ) : null}
                   </div>
                 </div>
+              )}
+
+              {selectedSessionId && selectedSession && (
+                <details key={selectedSessionId} className="min-w-0 rounded-xl border border-primary/10" aria-labelledby="session-compactions-heading">
+                  <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:px-5">
+                    <span id="session-compactions-heading">Session compactions</span>
+                    <span className="ml-2 text-xs font-normal text-muted">
+                      {compactionsLoading ? 'Loading' : compactionsError ? 'Error' : `${compactions.length} recorded`}
+                    </span>
+                  </summary>
+                  <div className="border-t border-primary/10 px-4 pb-4 sm:px-5">
+                    {compactionsLoading ? (
+                      <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                        Loading session compactions…
+                      </p>
+                    ) : compactionsError ? (
+                      <div className="mt-3">
+                        <ErrorState
+                          message={compactionsError}
+                          onRetry={() => setCompactionsRetry((current) => current + 1)}
+                        />
+                      </div>
+                    ) : compactions.length === 0 ? (
+                      <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                        No compactions are recorded for this session.
+                      </p>
+                    ) : (
+                      <ul className="mt-3 grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
+                        {compactions.map((compaction, index) => (
+                          <li key={compaction.id || `${compaction.run_id || 'compaction'}-${index}`} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-primary">Compaction {index + 1}</span>
+                              <span className="text-[10px] text-muted">{compaction.archived ? 'Archived history available' : 'Archived history unavailable'}</span>
+                            </div>
+                            <dl className="mt-2 grid min-w-0 grid-cols-2 gap-2 text-[10px]">
+                              <div className="min-w-0"><dt className="text-muted">Messages compacted</dt><dd className="mt-0.5 break-words text-primary">{compaction.messages_compacted ?? 'Not returned'}</dd></div>
+                              <div className="min-w-0"><dt className="text-muted">Tokens before → after</dt><dd className="mt-0.5 break-words text-primary">{compaction.tokens_before ?? '—'} → {compaction.tokens_after ?? '—'}</dd></div>
+                              <div className="col-span-2 min-w-0"><dt className="text-muted">Created</dt><dd className="mt-0.5 break-words text-primary">{compaction.created_at ? new Date(compaction.created_at).toLocaleString() : 'Time not recorded'}</dd></div>
+                              {compaction.run_id && <div className="col-span-2 min-w-0"><dt className="text-muted">Run ID</dt><dd className="mt-0.5 break-all font-mono text-primary">{compaction.run_id}</dd></div>}
+                            </dl>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="mt-2 text-[10px] text-muted">
+                      This API returns compaction metadata only; it does not expose summary text or archived messages.
+                    </p>
+                  </div>
+                </details>
               )}
             </section>
           </div>

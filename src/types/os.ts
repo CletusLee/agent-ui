@@ -250,6 +250,7 @@ export interface WorkflowSummary {
   id: string
   name?: string
   description?: string
+  db_id?: string
 }
 
 export interface WorkflowDefinition extends WorkflowSummary {

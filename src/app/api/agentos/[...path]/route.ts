@@ -42,13 +42,17 @@ const forward = async (request: Request, context: RouteContext) => {
   endpoint.pathname = `${basePath}/${encodedPath}`
   endpoint.search = incomingUrl.search
 
+  const method = request.method.toUpperCase()
+  const forwardedHeaders = ['accept', 'authorization', 'content-type']
+  if (method === 'POST' && path.length === 3 && path[0] === 'workflows' && path[2] === 'runs') {
+    forwardedHeaders.push('x-agno-work-id', 'x-agno-scenario-id')
+  }
   const headers = new Headers()
-  for (const name of ['accept', 'authorization', 'content-type']) {
+  for (const name of forwardedHeaders) {
     const value = request.headers.get(name)
     if (value) headers.set(name, value)
   }
 
-  const method = request.method.toUpperCase()
   const body = method === 'POST' ? await request.arrayBuffer() : undefined
 
   try {

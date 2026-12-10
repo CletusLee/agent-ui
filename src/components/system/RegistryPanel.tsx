@@ -8,6 +8,7 @@ import { getRegistryAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 import { RegistryPage, RegistryRecord } from '@/types/os'
+import { systemRequestSignal } from './systemReads'
 
 const REGISTRY_TYPES = ['agent', 'team', 'workflow', 'tool', 'function', 'model', 'db'] as const
 const PAGE_SIZE = 10
@@ -42,7 +43,7 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
   const [typeInput, setTypeInput] = useState(typeQuery || '')
   const [nameInput, setNameInput] = useState(nameQuery || '')
   const [pageData, setPageData] = useState<RegistryPage | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const page = Math.max(1, pageQuery || 1)
@@ -60,9 +61,9 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
       selectedEndpoint,
       { page, limit: PAGE_SIZE, resourceType: typeQuery || undefined, name: nameQuery || undefined },
       authToken,
-      controller.signal
+      systemRequestSignal(controller.signal)
     ).then((result) => {
-      setPageData(result)
+      if (!controller.signal.aborted) setPageData(result)
     }).catch((reason) => {
       if (!controller.signal.aborted) {
         setPageData(null)
@@ -98,9 +99,9 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
     <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-card p-4">
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-medium text-primary">AgentOS registry records</h2>
-          <p className="mt-1 break-words text-[11px] text-muted">
-            Read-only GET /registry · {totalCount} records · global scope (the endpoint has no db_id filter).
+          <h3 className="text-base font-semibold text-primary">AgentOS registry records</h3>
+          <p className="mt-1 break-words text-xs text-muted">
+            GET /registry · Global scope{pageData && !loading && ` · ${totalCount} records`}
           </p>
         </div>
         <Button type="button" variant="outline" size="sm" aria-label="Refresh registry records" onClick={() => setRefreshNonce((value) => value + 1)}>
@@ -133,10 +134,6 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
         <Button type="button" variant="outline" className="h-10 self-end" onClick={clearFilters}>Clear</Button>
       </form>
 
-      <p className="break-words text-[10px] text-muted">
-        Only identity fields and approved metadata summaries (description, provider, model/database ID, toolkit and entrypoint flags) are shown. Other registry metadata is omitted.
-      </p>
-
       {loading ? (
         <div className="rounded-lg border border-primary/10 p-6 text-center text-xs text-muted">Loading registry records…</div>
       ) : error ? (
@@ -148,10 +145,10 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
         </div>
       ) : records.length === 0 ? (
         <div className="rounded-lg border border-primary/10 p-5 text-center text-xs text-muted">
-          {totalCount === 0 && !typeQuery && !nameQuery ? 'AgentOS returned a successful empty registry.' : 'No registry records match these filters.'}
+          {page > 1 ? 'No registry records on this page.' : typeQuery || nameQuery ? 'No registry records match these filters.' : 'AgentOS returned an empty registry.'}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
           {records.map((record) => (
             <article key={`${record.type}:${record.id}`} className="min-w-0 rounded-xl border border-primary/10 bg-background p-3">
               <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">

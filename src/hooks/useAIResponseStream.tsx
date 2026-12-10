@@ -180,7 +180,7 @@ export default function useAIResponseStream() {
     async (options: {
       apiUrl: string
       headers?: Record<string, string>
-      requestBody: FormData | Record<string, unknown>
+      requestBody: FormData | URLSearchParams | Record<string, unknown>
       signal?: AbortSignal
       onChunk: (chunk: RunResponseContent) => void
       onError: (error: Error) => void
@@ -203,22 +203,54 @@ export default function useAIResponseStream() {
         const response = await fetch(apiUrl, {
           method: 'POST',
           headers: {
-            // Set content-type only for non-FormData requests.
-            ...(!(requestBody instanceof FormData) && {
+            // Set JSON content-type only for plain object requests.
+            ...(!(requestBody instanceof FormData) &&
+              !(requestBody instanceof URLSearchParams) && {
               'Content-Type': 'application/json'
             }),
             ...headers
           },
           body:
-            requestBody instanceof FormData
+            requestBody instanceof FormData ||
+            requestBody instanceof URLSearchParams
               ? requestBody
               : JSON.stringify(requestBody),
           signal
         })
 
         if (!response.ok) {
-          const errorData = await response.json()
-          throw errorData
+          const responseText = (await response.text()).trim()
+          let detail = responseText
+
+          if (responseText) {
+            try {
+              const payload: unknown = JSON.parse(responseText)
+              if (typeof payload === 'object' && payload !== null) {
+                const errorPayload = payload as Record<string, unknown>
+                const value =
+                  errorPayload.detail ??
+                  errorPayload.message ??
+                  errorPayload.error
+                if (value !== undefined) {
+                  detail =
+                    typeof value === 'string' ? value : JSON.stringify(value)
+                }
+              } else if (typeof payload === 'string') {
+                detail = payload
+              }
+            } catch {
+              // Proxies and gateways may return plain text instead of JSON.
+            }
+          }
+
+          const statusText = response.statusText
+            ? ` ${response.statusText}`
+            : ''
+          throw new Error(
+            `AgentOS returned ${response.status}${statusText}${
+              detail ? `: ${detail.slice(0, 500)}` : ''
+            }`
+          )
         }
         if (!response.body) {
           throw new Error('No response body')
@@ -246,7 +278,13 @@ export default function useAIResponseStream() {
         await processStream()
       } catch (error) {
         if (signal?.aborted) return
-        if (typeof error === 'object' && error !== null && 'detail' in error) {
+        if (error instanceof Error) {
+          onError(error)
+        } else if (
+          typeof error === 'object' &&
+          error !== null &&
+          'detail' in error
+        ) {
           onError(new Error(String(error.detail)))
         } else {
           onError(new Error(String(error)))

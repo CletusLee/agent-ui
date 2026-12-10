@@ -13,11 +13,13 @@ import { useQueryState } from 'nuqs'
 import Icon from '@/components/ui/icon'
 import { useEffect } from 'react'
 import useChatActions from '@/hooks/useChatActions'
+import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 
 export function EntitySelector() {
   const { mode, agents, teams, setMessages, setSelectedModel } = useStore()
 
   const { focusChatInput } = useChatActions()
+  const { prepareForTransition, isStopping } = usePrepareChatTransition()
   const [agentId, setAgentId] = useQueryState('agent', {
     parse: (value) => value || undefined,
     history: 'push'
@@ -27,6 +29,8 @@ export function EntitySelector() {
     history: 'push'
   })
   const [, setSessionId] = useQueryState('session')
+  const [, setRunId] = useQueryState('run_id')
+  const [, setDbId] = useQueryState('db_id')
 
   const currentEntities = mode === 'team' ? teams : agents
   const currentValue = mode === 'team' ? teamId : agentId
@@ -48,7 +52,9 @@ export function EntitySelector() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentValue, currentEntities, setSelectedModel, mode])
 
-  const handleOnValueChange = (value: string) => {
+  const handleOnValueChange = async (value: string) => {
+    if (!(await prepareForTransition('switching the selected component'))) return
+
     const newValue = value === currentValue ? null : value
     const selectedEntity = currentEntities.find((item) => item.id === newValue)
 
@@ -61,9 +67,11 @@ export function EntitySelector() {
       setAgentId(newValue)
       setTeamId(null)
     }
+    setDbId(selectedEntity?.db_id || null)
 
     setMessages([])
     setSessionId(null)
+    setRunId(null)
 
     if (selectedEntity?.model?.provider) {
       focusChatInput()
@@ -82,6 +90,7 @@ export function EntitySelector() {
 
   return (
     <Select
+      disabled={isStopping}
       value={currentValue || ''}
       onValueChange={(value) => handleOnValueChange(value)}
     >

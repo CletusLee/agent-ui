@@ -57,6 +57,7 @@ const AuthToken = () => {
           <input
             type="password"
             value={tokenValue}
+            aria-label="AgentOS authentication token"
             onChange={(e) => setTokenValue(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Enter authentication token..."
@@ -67,6 +68,7 @@ const AuthToken = () => {
             variant="ghost"
             size="icon"
             onClick={handleSave}
+            aria-label="Save authentication token"
             className="hover:cursor-pointer hover:bg-transparent"
           >
             <Icon type="save" size="xs" />
@@ -74,7 +76,9 @@ const AuthToken = () => {
         </div>
       ) : (
         <div className="flex w-full items-center gap-1">
-          <motion.div
+          <motion.button
+            type="button"
+            aria-label="Edit authentication token"
             className="relative flex h-9 w-full cursor-pointer items-center justify-between rounded-xl border border-primary/15 bg-accent p-3 uppercase"
             onMouseEnter={() => setIsHovering(true)}
             onMouseLeave={() => setIsHovering(false)}
@@ -91,9 +95,9 @@ const AuthToken = () => {
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.2 }}
                 >
-                  <p className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-primary">
+                  <span className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-primary">
                     <Icon type="edit" size="xxs" /> EDIT TOKEN
-                  </p>
+                  </span>
                 </motion.div>
               ) : (
                 <motion.div
@@ -104,13 +108,13 @@ const AuthToken = () => {
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.2 }}
                 >
-                  <p className="text-xs font-medium text-muted">
+                  <span className="text-xs font-medium text-muted">
                     {isMounted ? displayValue : 'NO TOKEN SET'}
-                  </p>
+                  </span>
                 </motion.div>
               )}
             </AnimatePresence>
-          </motion.div>
+          </motion.button>
           {authToken && (
             <Button
               variant="ghost"

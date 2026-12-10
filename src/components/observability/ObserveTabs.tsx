@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import styles from './observe.module.css'
 
 type ObserveTab<T extends string> = { id: T; label: string; Icon: LucideIcon }
 
@@ -39,7 +40,7 @@ export function ObserveTabs<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={move}
-      className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-5 border-b border-border"
+      className={`${styles.workspaceTabs} flex min-w-0 flex-wrap items-center border-b border-border`}
     >
       {tabs.map(({ id: value, label: tabLabel, Icon }) => (
         <button
@@ -51,9 +52,9 @@ export function ObserveTabs<T extends string>({
           aria-selected={selected === value}
           tabIndex={selected === value ? 0 : -1}
           onClick={() => onSelect(value)}
-          className="inline-flex min-h-10 items-center gap-2 border-b-2 border-transparent px-1 text-sm font-semibold text-muted hover:text-brand aria-selected:border-brand aria-selected:text-brand"
+          className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-0.5 text-[13px] font-semibold text-muted hover:text-brand aria-selected:border-brand aria-selected:text-brand sm:px-1 sm:text-sm"
         >
-          <Icon className="size-4" aria-hidden="true" />
+          <Icon className="size-4 shrink-0" aria-hidden="true" />
           {tabLabel}
         </button>
       ))}
@@ -73,6 +74,7 @@ export function ObserveTabPanel({ id, value, active, children }: {
       role="tabpanel"
       aria-labelledby={`${id}-${value}-tab`}
       hidden={!active}
+      className={styles.panel}
     >
       {active && children}
     </div>

@@ -1,8 +1,21 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Bot, Database, RefreshCw, Search, Sparkles, Wrench } from 'lucide-react'
-import { useQueryState } from 'nuqs'
+import {
+  Bot,
+  ChevronRight,
+  Database,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Wrench
+} from 'lucide-react'
+import {
+  parseAsString,
+  parseAsStringEnum,
+  useQueryState,
+  useQueryStates
+} from 'nuqs'
 
 import {
   getAgentOSConfigSummaryAPI,
@@ -47,15 +60,59 @@ type SourceState = {
 }
 
 type ComponentFailure = ComponentReference & { error: string }
+type DirectorySkill = Omit<FactoryCatalogSkill, 'agents'> & {
+  agents?: FactoryCatalogSkill['agents']
+}
+
+const directoryTabs = [
+  { id: 'tools', label: 'Tools', icon: Wrench },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'models', label: 'Models', icon: Database }
+] as const
+
+const modelName = (model: AgentOSModelSummary) =>
+  model.name || model.model || model.id || 'Unnamed model'
+
+const modelLabel = (value: unknown) =>
+  typeof value === 'string' ? value.trim().toLowerCase() : ''
 
 const getErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'AgentOS request failed.'
 
+const readSkill = (skill: FactoryCatalogSkill): DirectorySkill => {
+  if (!skill || typeof skill.id !== 'string' || !skill.id.trim()) {
+    throw new Error('Factory returned a skill without an ID.')
+  }
+  const agents =
+    Array.isArray(skill.agents) &&
+    skill.agents.every(
+      (agent) => agent && typeof agent.id === 'string' && agent.id.trim()
+    )
+      ? skill.agents.map((agent) => ({
+          id: agent.id,
+          name:
+            typeof agent.name === 'string' && agent.name.trim()
+              ? agent.name
+              : agent.id
+        }))
+      : undefined
+
+  return {
+    id: skill.id,
+    description: typeof skill.description === 'string' ? skill.description : '',
+    instructions:
+      typeof skill.instructions === 'string' ? skill.instructions : '',
+    agents
+  }
+}
+
 const readRuntimeTools = (
   value: AgentRuntimeDetails['tools'] | TeamRuntimeDetails['tools']
 ): RuntimeTool[] => {
-  if (Array.isArray(value)) return value
-  return value && Array.isArray(value.tools) ? value.tools : []
+  const tools = Array.isArray(value) ? value : value?.tools
+  return Array.isArray(tools)
+    ? tools.filter((tool) => tool && typeof tool === 'object')
+    : []
 }
 
 const componentEndpoint = (kind: ComponentKind, id: string) =>
@@ -66,17 +123,21 @@ const modelsMatch = (
   runtimeModel?: AgentRuntimeDetails['model']
 ) => {
   if (!runtimeModel) return false
-  const catalogProvider = catalogModel.provider?.trim().toLowerCase()
-  const runtimeProvider = runtimeModel.provider?.trim().toLowerCase()
-  if (catalogProvider && runtimeProvider && catalogProvider !== runtimeProvider) {
+  const catalogProvider = modelLabel(catalogModel.provider)
+  const runtimeProvider = modelLabel(runtimeModel.provider)
+  if (
+    catalogProvider &&
+    runtimeProvider &&
+    catalogProvider !== runtimeProvider
+  ) {
     return false
   }
   const catalogNames = [catalogModel.id, catalogModel.name, catalogModel.model]
-    .filter((value): value is string => Boolean(value?.trim()))
-    .map((value) => value.trim().toLowerCase())
+    .map(modelLabel)
+    .filter(Boolean)
   const runtimeNames = [runtimeModel.name, runtimeModel.model]
-    .filter((value): value is string => Boolean(value?.trim()))
-    .map((value) => value.trim().toLowerCase())
+    .map(modelLabel)
+    .filter(Boolean)
   return catalogNames.some((name) => runtimeNames.includes(name))
 }
 
@@ -87,7 +148,10 @@ const SourceError = ({
   message: string
   onRetry: () => void
 }) => (
-  <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-3">
+  <div
+    role="status"
+    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-3"
+  >
     <p className="min-w-0 break-words text-xs text-destructive">{message}</p>
     <Button type="button" variant="outline" size="sm" onClick={onRetry}>
       <RefreshCw className="size-3.5" /> Retry
@@ -96,358 +160,776 @@ const SourceError = ({
 )
 
 const ToolsExplorer = () => {
-  const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
-  const [, setViewQuery] = useQueryState('view')
-  const [, setFactoryKindQuery] = useQueryState('factory_kind')
-  const [, setFactoryIdQuery] = useQueryState('factory_id')
-  const [tabQuery, setTabQuery] = useQueryState('catalog')
-  const [activeTab, setActiveTab] = useState<DirectoryTab>('tools')
-  const [search, setSearch] = useState('')
-  const [skills, setSkills] = useState<FactoryCatalogSkill[]>([])
+  const { selectedEndpoint, authToken, isEndpointActive, setActiveView } =
+    useStore()
+  const [, setComponentQuery] = useQueryStates(
+    {
+      view: parseAsString,
+      factory_kind: parseAsString,
+      factory_id: parseAsString
+    },
+    { history: 'push' }
+  )
+  const [activeTab, setTab] = useQueryState(
+    'catalog',
+    parseAsStringEnum<DirectoryTab>(['tools', 'skills', 'models']).withDefault(
+      'tools'
+    )
+  )
+  const [searches, setSearches] = useState<
+    Partial<Record<DirectoryTab, string>>
+  >({})
+  const [selections, setSelections] = useState<
+    Partial<Record<DirectoryTab, string>>
+  >({})
+  const [skillRetry, setSkillRetry] = useState(0)
+  const [runtimeRetry, setRuntimeRetry] = useState(0)
+  const [skills, setSkills] = useState<DirectorySkill[]>([])
   const [skillRevision, setSkillRevision] = useState('')
-  const [skillState, setSkillState] = useState<SourceState>({ status: 'loading' })
+  const [skillState, setSkillState] = useState<SourceState>({
+    status: 'loading'
+  })
   const [tools, setTools] = useState<CatalogTool[]>([])
-  const [runtimeState, setRuntimeState] = useState<SourceState>({ status: 'loading' })
-  const [runtimeCoverage, setRuntimeCoverage] = useState({ checked: 0, total: 0 })
+  const [runtimeState, setRuntimeState] = useState<SourceState>({
+    status: 'loading'
+  })
+  const [runtimeCoverage, setRuntimeCoverage] = useState({
+    checked: 0,
+    total: 0
+  })
   const [runtimeFailures, setRuntimeFailures] = useState<ComponentFailure[]>([])
   const [models, setModels] = useState<AgentOSModelSummary[]>([])
-  const [modelUsers, setModelUsers] = useState<Record<string, ComponentReference[]>>({})
-  const [modelState, setModelState] = useState<SourceState>({ status: 'loading' })
+  const [modelUsers, setModelUsers] = useState<
+    Record<string, ComponentReference[]>
+  >({})
+  const [modelState, setModelState] = useState<SourceState>({
+    status: 'loading'
+  })
 
-  useEffect(() => {
-    if (tabQuery === 'tools' || tabQuery === 'skills' || tabQuery === 'models') {
-      setActiveTab(tabQuery)
-    }
-  }, [tabQuery])
-
-  const loadSkills = useCallback(async (signal?: AbortSignal) => {
-    setSkillState({ status: 'loading' })
-    try {
-      const catalog = await getFactorySkillCatalogAPI(selectedEndpoint, authToken, signal)
-      if (signal?.aborted) return
-      setSkills(catalog.skills)
-      setSkillRevision(catalog.revision)
-      setSkillState({
-        status: 'success',
-        message: `${catalog.skills.length} skills · ${catalog.scope}`
-      })
-    } catch (error) {
-      if (signal?.aborted) return
-      setSkillState({ status: 'error', message: getErrorMessage(error) })
-    }
-  }, [authToken, selectedEndpoint])
-
-  const loadRuntimeCatalog = useCallback(async (signal?: AbortSignal) => {
-    setRuntimeState({ status: 'loading' })
-    setModelState({ status: 'loading' })
-    setTools([])
-    setRuntimeFailures([])
-    setRuntimeCoverage({ checked: 0, total: 0 })
-    setModelUsers({})
-
-    try {
-      const config = await getAgentOSConfigSummaryAPI(selectedEndpoint, authToken, signal)
-      if (signal?.aborted) return
-      const availableModels = config.available_models ?? []
-      setModels(availableModels)
-      setModelState({
-        status: 'success',
-        message: config.available_models === undefined
-          ? 'GET /config did not return available_models.'
-          : `${availableModels.length} model summaries from GET /config.available_models`
-      })
-
-      const components: ComponentReference[] = [
-        ...config.agents.map((component) => ({
-          kind: 'agent' as const,
-          id: component.id,
-          name: component.name || component.id
-        })),
-        ...config.teams.map((component) => ({
-          kind: 'team' as const,
-          id: component.id,
-          name: component.name || component.id
-        }))
-      ]
-      setRuntimeCoverage({ checked: 0, total: components.length })
-
-      const settled = await Promise.allSettled(components.map(async (component) => {
-        const runtime = component.kind === 'agent'
-          ? await getAgentRuntimeDetailsAPI(selectedEndpoint, component.id, authToken, signal)
-          : await getTeamRuntimeDetailsAPI(selectedEndpoint, component.id, authToken, signal)
-        return { component, runtime }
-      }))
-      if (signal?.aborted) return
-
-      const nextTools: CatalogTool[] = []
-      const nextFailures: ComponentFailure[] = []
-      const loadedModels: Array<{ component: ComponentReference; model?: AgentRuntimeDetails['model'] }> = []
-      let checked = 0
-
-      settled.forEach((result, index) => {
-        const component = components[index]
-        if (result.status === 'rejected') {
-          nextFailures.push({ ...component, error: getErrorMessage(result.reason) })
-          return
+  const loadSkills = useCallback(
+    async (signal?: AbortSignal) => {
+      setSkillState({ status: 'loading' })
+      try {
+        const catalog = await getFactorySkillCatalogAPI(
+          selectedEndpoint,
+          authToken,
+          signal
+        )
+        if (signal?.aborted) return
+        if (!Array.isArray(catalog?.skills)) {
+          throw new Error('Factory did not return a skills list.')
         }
+        setSkills(catalog.skills.map(readSkill))
+        setSkillRevision(
+          typeof catalog.revision === 'string' ? catalog.revision : ''
+        )
+        setSkillState({ status: 'success' })
+      } catch (error) {
+        if (signal?.aborted) return
+        setSkillState({ status: 'error', message: getErrorMessage(error) })
+      }
+    },
+    [authToken, selectedEndpoint]
+  )
 
-        checked += 1
-        const { runtime } = result.value
-        loadedModels.push({ component: { ...component, name: runtime.name || component.name }, model: runtime.model })
-        readRuntimeTools(runtime.tools).forEach((tool, toolIndex) => {
-          const name = tool.name?.trim() || 'Unnamed tool'
-          nextTools.push({
-            key: `${component.kind}:${component.id}:${toolIndex}:${name}`,
-            kind: component.kind,
-            componentId: component.id,
-            componentName: runtime.name || component.name,
-            name,
-            description: tool.description,
-            parameters: tool.parameters,
-            source: componentEndpoint(component.kind, component.id)
+  const loadRuntimeCatalog = useCallback(
+    async (signal?: AbortSignal) => {
+      setRuntimeState({ status: 'loading' })
+      setModelState({ status: 'loading' })
+      setTools([])
+      setRuntimeFailures([])
+      setRuntimeCoverage({ checked: 0, total: 0 })
+      setModelUsers({})
+      setModels([])
+
+      try {
+        const config = await getAgentOSConfigSummaryAPI(
+          selectedEndpoint,
+          authToken,
+          signal
+        )
+        if (signal?.aborted) return
+        const availableModels = config.available_models ?? []
+        setModels(availableModels)
+        setModelState({
+          status: 'success',
+          message:
+            config.available_models === undefined
+              ? 'GET /config did not return available_models.'
+              : `${availableModels.length} model summaries from GET /config.available_models`
+        })
+
+        const components: ComponentReference[] = [
+          ...config.agents.map((component) => ({
+            kind: 'agent' as const,
+            id: component.id,
+            name: component.name || component.id
+          })),
+          ...config.teams.map((component) => ({
+            kind: 'team' as const,
+            id: component.id,
+            name: component.name || component.id
+          }))
+        ]
+        setRuntimeCoverage({ checked: 0, total: components.length })
+
+        const settled = await Promise.allSettled(
+          components.map(async (component) => {
+            const runtime =
+              component.kind === 'agent'
+                ? await getAgentRuntimeDetailsAPI(
+                    selectedEndpoint,
+                    component.id,
+                    authToken,
+                    signal
+                  )
+                : await getTeamRuntimeDetailsAPI(
+                    selectedEndpoint,
+                    component.id,
+                    authToken,
+                    signal
+                  )
+            return { component, runtime }
+          })
+        )
+        if (signal?.aborted) return
+
+        const nextTools: CatalogTool[] = []
+        const nextFailures: ComponentFailure[] = []
+        const loadedModels: Array<{
+          component: ComponentReference
+          model?: AgentRuntimeDetails['model']
+        }> = []
+        let checked = 0
+
+        settled.forEach((result, index) => {
+          const component = components[index]
+          if (result.status === 'rejected') {
+            nextFailures.push({
+              ...component,
+              error: getErrorMessage(result.reason)
+            })
+            return
+          }
+
+          const { runtime } = result.value
+          if (
+            !runtime ||
+            typeof runtime !== 'object' ||
+            Array.isArray(runtime)
+          ) {
+            nextFailures.push({
+              ...component,
+              error: 'AgentOS did not return runtime details.'
+            })
+            return
+          }
+          checked += 1
+          const componentName =
+            typeof runtime.name === 'string' && runtime.name.trim()
+              ? runtime.name
+              : component.name
+          loadedModels.push({
+            component: { ...component, name: componentName },
+            model: runtime.model
+          })
+          readRuntimeTools(runtime.tools).forEach((tool, toolIndex) => {
+            const name =
+              (typeof tool.name === 'string' && tool.name.trim()) ||
+              'Unnamed tool'
+            nextTools.push({
+              key: `${component.kind}:${component.id}:${toolIndex}:${name}`,
+              kind: component.kind,
+              componentId: component.id,
+              componentName,
+              name,
+              description:
+                typeof tool.description === 'string'
+                  ? tool.description
+                  : undefined,
+              parameters: tool.parameters,
+              source: componentEndpoint(component.kind, component.id)
+            })
           })
         })
-      })
 
-      const nextModelUsers: Record<string, ComponentReference[]> = {}
-      availableModels.forEach((model, index) => {
-        nextModelUsers[String(model.id || model.model || model.name || index)] = loadedModels
-          .filter(({ model: runtimeModel }) => modelsMatch(model, runtimeModel))
-          .map(({ component }) => component)
-      })
+        const nextModelUsers: Record<string, ComponentReference[]> = {}
+        availableModels.forEach((model, index) => {
+          nextModelUsers[String(index)] = loadedModels
+            .filter(({ model: runtimeModel }) =>
+              modelsMatch(model, runtimeModel)
+            )
+            .map(({ component }) => component)
+        })
 
-      setTools(nextTools)
-      setRuntimeCoverage({ checked, total: components.length })
-      setRuntimeFailures(nextFailures)
-      setModelUsers(nextModelUsers)
-      setRuntimeState({
-        status: nextFailures.length === 0 ? 'success' : checked === 0 ? 'error' : 'partial',
-        message: `${checked}/${components.length} AgentOS /config Agents and Teams were checked; tools came from their runtime detail endpoints.`
-      })
-    } catch (error) {
-      if (signal?.aborted) return
-      const message = getErrorMessage(error)
-      setRuntimeState({ status: 'error', message })
-      setModelState({ status: 'error', message })
-    }
-  }, [authToken, selectedEndpoint])
+        setTools(nextTools)
+        setRuntimeCoverage({ checked, total: components.length })
+        setRuntimeFailures(nextFailures)
+        setModelUsers(nextModelUsers)
+        setRuntimeState({
+          status:
+            nextFailures.length === 0
+              ? 'success'
+              : checked === 0
+                ? 'error'
+                : 'partial',
+          message: `${checked}/${components.length} AgentOS /config Agents and Teams were checked; tools came from their runtime detail endpoints.`
+        })
+      } catch (error) {
+        if (signal?.aborted) return
+        const message = getErrorMessage(error)
+        setRuntimeState({ status: 'error', message })
+        setModelState({ status: 'error', message })
+      }
+    },
+    [authToken, selectedEndpoint]
+  )
 
-  const reloadAll = useCallback(() => {
+  useEffect(() => {
+    if (!isEndpointActive) return
     const controller = new AbortController()
-    void Promise.all([
-      loadSkills(controller.signal),
-      loadRuntimeCatalog(controller.signal)
-    ])
+    void loadSkills(controller.signal)
     return () => controller.abort()
-  }, [loadRuntimeCatalog, loadSkills])
+  }, [isEndpointActive, loadSkills, skillRetry])
 
-  useEffect(() => reloadAll(), [reloadAll])
-
-  const selectTab = (tab: DirectoryTab) => {
-    setActiveTab(tab)
-    void setTabQuery(tab)
-  }
+  useEffect(() => {
+    if (!isEndpointActive) return
+    const controller = new AbortController()
+    void loadRuntimeCatalog(controller.signal)
+    return () => controller.abort()
+  }, [isEndpointActive, loadRuntimeCatalog, runtimeRetry])
 
   const openComponent = async (component: ComponentReference) => {
+    await setComponentQuery({
+      view: 'agents',
+      factory_kind: component.kind,
+      factory_id: component.id
+    })
     setActiveView('agents')
-    await setFactoryKindQuery(component.kind)
-    await setFactoryIdQuery(component.id)
-    await setViewQuery('agents', { history: 'push' })
   }
 
+  const search = searches[activeTab] || ''
   const normalizedSearch = search.trim().toLowerCase()
-  const filteredTools = useMemo(() => tools.filter((tool) =>
-    `${tool.name} ${tool.description || ''} ${tool.kind} ${tool.componentName} ${tool.componentId} ${tool.source}`
-      .toLowerCase().includes(normalizedSearch)
-  ), [normalizedSearch, tools])
-  const filteredSkills = useMemo(() => skills.filter((skill) =>
-    `${skill.id} ${skill.description} ${skill.instructions} ${skill.agents.map((agent) => `${agent.name} ${agent.id}`).join(' ')}`
-      .toLowerCase().includes(normalizedSearch)
-  ), [normalizedSearch, skills])
-  const filteredModels = useMemo(() => models.filter((model) =>
-    `${model.id || ''} ${model.name || ''} ${model.model || ''} ${model.provider || ''}`
-      .toLowerCase().includes(normalizedSearch)
-  ), [models, normalizedSearch])
+  const filteredTools = useMemo(
+    () =>
+      tools.filter((tool) =>
+        [
+          tool.name,
+          tool.description,
+          tool.kind,
+          tool.componentName,
+          tool.componentId,
+          tool.source
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(normalizedSearch)
+      ),
+    [normalizedSearch, tools]
+  )
+  const filteredSkills = useMemo(
+    () =>
+      skills.filter((skill) =>
+        [
+          skill.id,
+          skill.description,
+          skill.instructions,
+          ...(skill.agents ?? []).flatMap((agent) => [agent.name, agent.id])
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(normalizedSearch)
+      ),
+    [normalizedSearch, skills]
+  )
+  const filteredModels = useMemo(
+    () =>
+      models
+        .map((model, index) => ({
+          model,
+          index,
+          key: [model.id, model.provider, model.name, model.model, index].join(
+            ':'
+          )
+        }))
+        .filter(({ model, index }) =>
+          [
+            model.id,
+            model.name,
+            model.model,
+            model.provider,
+            ...(modelUsers[index] ?? []).flatMap((component) => [
+              component.name,
+              component.id
+            ])
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(normalizedSearch)
+        ),
+    [models, modelUsers, normalizedSearch]
+  )
 
-  const tabDescription = activeTab === 'tools'
-    ? 'Runtime tools returned by the AgentOS components listed in the current /config snapshot.'
-    : activeTab === 'skills'
-      ? 'Skills and Agent references from the complete Factory definition snapshot.'
-      : 'Model IDs and public labels returned by AgentOS /config.'
+  const rows =
+    activeTab === 'tools'
+      ? filteredTools.map((tool) => ({
+          key: tool.key,
+          name: tool.name,
+          source: tool.componentName,
+          description: tool.componentId,
+          category: tool.kind
+        }))
+      : activeTab === 'skills'
+        ? filteredSkills.map((skill) => ({
+            key: skill.id,
+            name: skill.id,
+            source: skill.description || 'Description unavailable',
+            description: '',
+            category: skill.agents
+              ? skill.agents.length + ' Agents'
+              : 'References unavailable'
+          }))
+        : filteredModels.map(({ model, key }) => ({
+            key,
+            name: modelName(model),
+            source: model.provider || 'Provider unavailable',
+            description: model.id || '',
+            category: ''
+          }))
+  const selectedRow =
+    rows.find((row) => row.key === selections[activeTab]) ?? rows[0]
+  const selectedTool =
+    activeTab === 'tools' &&
+    filteredTools.find((tool) => tool.key === selectedRow?.key)
+  const selectedSkill =
+    activeTab === 'skills' &&
+    filteredSkills.find((skill) => skill.id === selectedRow?.key)
+  const selectedModel =
+    activeTab === 'models' &&
+    filteredModels.find((entry) => entry.key === selectedRow?.key)
+  const activeDirectory =
+    directoryTabs.find((tab) => tab.id === activeTab) ?? directoryTabs[0]
+  const InspectorIcon = activeDirectory.icon
+  const status =
+    activeTab === 'skills'
+      ? skillState
+      : activeTab === 'tools'
+        ? runtimeState
+        : modelState
+  const retrySkills = () => setSkillRetry((value) => value + 1)
+  const retryRuntime = () => setRuntimeRetry((value) => value + 1)
+  const componentLinks = (components: ComponentReference[]) => (
+    <ul className="space-y-1">
+      {components.map((component) => (
+        <li key={component.kind + ':' + component.id}>
+          <button
+            type="button"
+            onClick={() => void openComponent(component)}
+            className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1.5 text-left text-xs font-medium text-brand hover:bg-accent"
+          >
+            <Bot className="size-4 shrink-0" aria-hidden="true" />
+            <span className="[overflow-wrap:anywhere]">
+              {component.name} · {component.id}
+            </span>
+            <ChevronRight
+              className="ml-auto size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
 
   return (
-    <main className="m-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background">
-      <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-primary/10 px-4 py-5 sm:px-6">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Wrench className="size-5 text-primary" />
-            <h1 className="text-lg font-medium text-primary">Tools, Skills and Models</h1>
+    <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+      <div className="mx-auto max-w-[100rem] space-y-4 px-3 py-4 sm:px-6 sm:py-6">
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-semibold tracking-tight text-primary sm:text-4xl">
+              Tools, Skills &amp; Models
+            </h1>
+            <p className="mt-1.5 text-sm text-muted">
+              Inspect capabilities and find the components that use them.
+            </p>
           </div>
-          <p className="mt-1 max-w-3xl break-words text-xs text-muted">{tabDescription}</p>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={reloadAll}>
-          <RefreshCw className="size-3.5" /> Refresh directory
-        </Button>
-      </header>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              retrySkills()
+              retryRuntime()
+            }}
+          >
+            <RefreshCw className="size-3.5" /> Refresh directory
+          </Button>
+        </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-6xl space-y-4">
-          <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="Catalog type">
-            {([
-              ['tools', 'Tools', Wrench, tools.length],
-              ['skills', 'Skills', Sparkles, skills.length],
-              ['models', 'Models', Database, models.length]
-            ] as const).map(([tab, label, Icon, count]) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab}
-                onClick={() => selectTab(tab)}
-                className={`min-w-0 rounded-lg border p-3 text-left text-xs transition-colors ${activeTab === tab ? 'border-[#6d8fc7] bg-[#eaf0fb] text-primary shadow-[inset_3px_0_0_#224fc4]' : 'border-[#d9e1e7] bg-white text-muted hover:border-[#aebdca] hover:bg-[#fbfcfe]'}`}
-              >
-                <span className="flex items-center gap-2"><Icon className="size-4 shrink-0" />{label}</span>
-                <span className="mt-2 block text-lg font-semibold">{count}</span>
-              </button>
-            ))}
-          </div>
+        <nav
+          className="flex flex-wrap gap-x-5 border-b border-primary/10"
+          aria-label="Catalog type"
+        >
+          {directoryTabs.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={activeTab === id}
+              onClick={() => {
+                if (id !== activeTab) void setTab(id, { history: 'push' })
+              }}
+              className={
+                'inline-flex items-center gap-2 border-b-2 px-0.5 pb-3 pt-2 text-sm font-semibold ' +
+                (activeTab === id
+                  ? 'border-brand text-brand'
+                  : 'border-transparent text-muted hover:text-primary')
+              }
+            >
+              <Icon className="size-4 shrink-0" aria-hidden="true" /> {label}
+            </button>
+          ))}
+        </nav>
 
-          <label className="flex min-w-0 items-center gap-2 rounded-lg border border-primary/10 bg-card px-3">
-            <Search className="size-4 shrink-0 text-muted" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={`Search ${activeTab}`}
-              aria-label={`Search ${activeTab}`}
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-primary outline-none placeholder:text-muted"
-            />
-          </label>
-
-          {!isEndpointActive && (
-            <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">Connect to AgentOS to inspect runtime tools and models.</p>
-          )}
-
-          {activeTab === 'tools' && isEndpointActive && (
-            <section className="space-y-3">
-              <p className="text-xs text-muted">Runtime coverage: {runtimeCoverage.checked}/{runtimeCoverage.total} components · source scope is current AgentOS GET /config.</p>
-              {runtimeState.status === 'loading' && <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">Loading runtime components listed by AgentOS /config…</p>}
-              {runtimeState.status === 'error' && <SourceError message={runtimeState.message || 'Runtime tools could not be loaded.'} onRetry={reloadAll} />}
-              {runtimeState.status === 'partial' && <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-muted">Partial runtime catalog: {runtimeState.message}</div>}
-              {runtimeFailures.length > 0 && (
-                <details className="rounded-lg border border-amber-500/30 p-3">
-                  <summary className="cursor-pointer text-xs font-medium text-primary">{runtimeFailures.length} component detail requests failed</summary>
-                  <ul className="mt-2 space-y-2 border-t border-primary/10 pt-2 text-xs">
-                    {runtimeFailures.map((failure) => (
-                      <li key={`${failure.kind}:${failure.id}`} className="break-words text-muted">
-                        <span className="font-mono text-primary">{failure.kind} · {failure.id}</span> — {failure.error}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+        {!isEndpointActive ? (
+          <p className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
+            Connect to AgentOS to browse this directory.
+          </p>
+        ) : (
+          <>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <label className="flex min-w-0 max-w-md flex-1 items-center gap-2 rounded-md border border-input bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
+                <Search
+                  className="size-4 shrink-0 text-muted"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) =>
+                    setSearches((current) => ({
+                      ...current,
+                      [activeTab]: event.target.value
+                    }))
+                  }
+                  placeholder={'Search ' + activeTab}
+                  aria-label={'Search ' + activeTab}
+                  className="h-10 min-w-0 flex-1 bg-transparent text-sm text-primary placeholder:text-muted"
+                />
+              </label>
+              {status.status !== 'loading' && status.status !== 'error' && (
+                <p className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">
+                  {activeTab === 'tools'
+                    ? runtimeCoverage.checked +
+                      '/' +
+                      runtimeCoverage.total +
+                      ' runtime components checked'
+                    : activeTab === 'skills'
+                      ? 'Factory snapshot' +
+                        (skillRevision ? ' · ' + skillRevision : '')
+                      : 'AgentOS model summaries'}
+                </p>
               )}
-              {runtimeState.status !== 'loading' && runtimeState.status !== 'error' && filteredTools.length === 0 && (
-                <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">{tools.length === 0 ? 'No runtime tools were returned by the checked components.' : 'No tools match this search.'}</p>
-              )}
-              <div className="space-y-3">
-                {filteredTools.map((tool) => (
-                  <article key={tool.key} className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-card p-4">
-                    <div className="min-w-0">
-                      <h2 className="break-all font-mono text-sm font-medium text-primary">{tool.name}</h2>
-                      {tool.description && <p className="mt-1 break-words text-xs leading-5 text-muted">{tool.description}</p>}
-                    </div>
-                    <div className="grid min-w-0 gap-2 text-xs sm:grid-cols-2">
-                      <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
-                        <div className="text-[10px] uppercase tracking-wide text-muted">Source component</div>
-                        <div className="mt-1 break-words text-primary">{tool.kind} · {tool.componentName}</div>
-                        <div className="mt-1 break-all font-mono text-[10px] text-muted">{tool.componentId}</div>
-                      </div>
-                      <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
-                        <div className="text-[10px] uppercase tracking-wide text-muted">Runtime endpoint and tool identity</div>
-                        <div className="mt-1 break-all font-mono text-[10px] text-primary">{tool.source}</div>
-                        <div className="mt-1 break-words text-[10px] text-muted">{tool.kind}:{tool.componentId}:{tool.name}</div>
-                      </div>
-                    </div>
-                    <Button type="button" variant="outline" size="sm" onClick={() => void openComponent({ kind: tool.kind, id: tool.componentId, name: tool.componentName })}>
-                      <Bot className="size-3.5" /> Open source component
+            </div>
+
+            {(activeTab === 'tools' || activeTab === 'models') &&
+              runtimeFailures.length > 0 && (
+                <div className="min-w-0 rounded-xl border border-amber-600/25 bg-amber-50/65 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p role="status" className="text-sm text-primary">
+                      {runtimeCoverage.checked > 0
+                        ? 'Partial runtime coverage'
+                        : 'Runtime component details unavailable'}
+                      {' · '}
+                      {runtimeCoverage.checked}/{runtimeCoverage.total}{' '}
+                      components loaded
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={retryRuntime}
+                    >
+                      Retry runtime details
                     </Button>
-                    {tool.parameters !== undefined ? (
-                      <details className="rounded-lg border border-primary/10 p-3">
-                        <summary className="cursor-pointer text-xs font-medium text-primary">Parameter schema</summary>
-                        <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 pt-3 font-mono text-[10px] leading-4 text-muted">{JSON.stringify(tool.parameters, null, 2)}</pre>
-                      </details>
-                    ) : <p className="text-[10px] text-muted">No parameter schema was returned by this runtime tool.</p>}
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {activeTab === 'skills' && isEndpointActive && (
-            <section className="space-y-3">
-              <p className="break-words text-xs text-muted">Source: GET /factory/catalog · complete Factory snapshot · revision {skillRevision || 'loading'}.</p>
-              {skillState.status === 'loading' && <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">Loading the Factory skill catalog…</p>}
-              {skillState.status === 'error' && <SourceError message={skillState.message || 'Factory skill catalog could not be loaded.'} onRetry={reloadAll} />}
-              {skillState.status === 'success' && filteredSkills.length === 0 && <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">{skills.length === 0 ? 'The Factory snapshot contains no skills.' : 'No skills match this search.'}</p>}
-              {filteredSkills.map((skill) => (
-                <article key={skill.id} className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-card p-4">
-                  <div>
-                    <h2 className="break-all font-mono text-sm font-medium text-primary">{skill.id}</h2>
-                    <p className="mt-1 break-words text-xs leading-5 text-muted">{skill.description || 'No description returned.'}</p>
                   </div>
-                  <details className="rounded-lg border border-primary/10 p-3">
-                    <summary className="cursor-pointer text-xs font-medium text-primary">Instructions</summary>
-                    <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 pt-3 font-sans text-xs leading-5 text-muted">{skill.instructions || 'No instructions returned.'}</pre>
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs font-medium text-muted">
+                      {runtimeFailures.length} failed component requests
+                    </summary>
+                    <ul className="mt-2 space-y-1 text-xs text-muted">
+                      {runtimeFailures.map((failure) => (
+                        <li
+                          key={failure.kind + ':' + failure.id}
+                          className="[overflow-wrap:anywhere]"
+                        >
+                          <span className="font-mono text-primary">
+                            {failure.kind} · {failure.id}
+                          </span>{' '}
+                          — {failure.error}
+                        </li>
+                      ))}
+                    </ul>
                   </details>
-                  <div className="space-y-2">
-                    <h3 className="text-[10px] font-medium uppercase tracking-wide text-muted">Used by {skill.agents.length} Agents in the complete Factory snapshot</h3>
-                    {skill.agents.length === 0 ? <p className="text-xs text-muted">No Agent references this skill in the current snapshot.</p> : (
-                      <div className="flex flex-wrap gap-2">
-                        {skill.agents.map((agent) => (
-                          <Button key={agent.id} type="button" variant="outline" size="sm" onClick={() => void openComponent({ kind: 'agent', id: agent.id, name: agent.name })}>
-                            <Bot className="size-3.5" /> {agent.name} · {agent.id}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </section>
-          )}
+                </div>
+              )}
 
-          {activeTab === 'models' && isEndpointActive && (
-            <section className="space-y-3">
-              <p className="break-words text-xs text-muted">Source: AgentOS GET /config.available_models. Agno 3.2.1 in this deployment does not expose GET /models.</p>
-              {modelState.status === 'loading' && <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">Loading model summaries from AgentOS /config…</p>}
-              {modelState.status === 'error' && <SourceError message={modelState.message || 'Model summaries could not be loaded.'} onRetry={reloadAll} />}
-              {modelState.status === 'success' && filteredModels.length === 0 && <p className="rounded-lg border border-primary/10 p-4 text-sm text-muted">{models.length === 0 ? modelState.message || 'No model summaries were returned.' : 'No models match this search.'}</p>}
-              {filteredModels.map((model, index) => {
-                const key = String(model.id || model.model || model.name || index)
-                const users = modelUsers[key] || []
-                return (
-                  <article key={key} className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-card p-4">
-                    <h2 className="break-words text-sm font-medium text-primary">{model.name || model.model || model.id || 'Unnamed model'}</h2>
-                    <dl className="grid min-w-0 gap-2 text-xs sm:grid-cols-2">
-                      <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3"><dt className="text-[10px] uppercase tracking-wide text-muted">ID</dt><dd className="mt-1 break-all font-mono text-primary">{model.id || 'Not returned'}</dd></div>
-                      <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3"><dt className="text-[10px] uppercase tracking-wide text-muted">Provider</dt><dd className="mt-1 break-words text-primary">{model.provider || 'Not returned'}</dd></div>
-                      <div className="min-w-0 rounded-lg border border-primary/10 bg-background p-3 sm:col-span-2"><dt className="text-[10px] uppercase tracking-wide text-muted">Model</dt><dd className="mt-1 break-all font-mono text-primary">{model.model || 'Not returned'}</dd></div>
-                    </dl>
-                    <p className="break-words text-[10px] text-muted">No additional public model parameters were returned by GET /config.available_models.</p>
-                    <div className="space-y-2">
-                      <h3 className="text-[10px] font-medium uppercase tracking-wide text-muted">Runtime components using this model</h3>
-                      {runtimeState.status === 'loading' ? <p className="text-xs text-muted">Checking runtime component references…</p> : users.length === 0 ? <p className="text-xs text-muted">No matching component model reference was returned in the checked runtime details.</p> : (
-                        <div className="flex flex-wrap gap-2">
-                          {users.map((component) => <Button key={`${component.kind}:${component.id}`} type="button" variant="outline" size="sm" onClick={() => void openComponent(component)}><Bot className="size-3.5" /> {component.name} · {component.id}</Button>)}
-                        </div>
+            {status.status === 'loading' ? (
+              <p
+                role="status"
+                className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted"
+              >
+                Loading {activeTab}…
+              </p>
+            ) : status.status === 'error' ? (
+              runtimeFailures.length === 0 || activeTab === 'skills' ? (
+                <SourceError
+                  message={
+                    status.message || 'The directory could not be loaded.'
+                  }
+                  onRetry={activeTab === 'skills' ? retrySkills : retryRuntime}
+                />
+              ) : null
+            ) : (
+              <div className="grid min-w-0 items-start gap-4 min-[980px]:grid-cols-[minmax(0,1fr)_minmax(17rem,0.6fr)]">
+                <section
+                  className="min-w-0 rounded-xl border border-primary/10 bg-card"
+                  aria-labelledby="catalog-list-title"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 px-4 py-3">
+                    <h2
+                      id="catalog-list-title"
+                      className="text-base font-semibold text-primary"
+                    >
+                      {activeDirectory.label}
+                    </h2>
+                    <span className="rounded bg-primaryAccent px-2 py-0.5 font-mono text-[11px] text-muted">
+                      {rows.length} {normalizedSearch ? 'matched' : 'total'}
+                    </span>
+                  </div>
+                  {rows.length === 0 ? (
+                    <p className="p-5 text-sm text-muted">
+                      {normalizedSearch
+                        ? 'No ' + activeTab + ' match this search.'
+                        : activeTab === 'models'
+                          ? modelState.message ||
+                            'No model summaries were returned.'
+                          : activeTab === 'tools'
+                            ? 'No runtime tools were returned by the checked components.'
+                            : 'The Factory snapshot contains no skills.'}
+                    </p>
+                  ) : (
+                    <ul className="max-h-[34rem] divide-y divide-primary/10 overflow-y-auto">
+                      {rows.map((row) => (
+                        <li key={row.key}>
+                          <button
+                            type="button"
+                            aria-controls="catalog-inspector"
+                            aria-pressed={selectedRow?.key === row.key}
+                            onClick={() =>
+                              setSelections((current) => ({
+                                ...current,
+                                [activeTab]: row.key
+                              }))
+                            }
+                            className={
+                              'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-l-2 px-3 py-2.5 text-left lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] ' +
+                              (selectedRow?.key === row.key
+                                ? 'border-brand bg-accent'
+                                : 'border-transparent hover:bg-primaryAccent/50')
+                            }
+                          >
+                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                              <span className="block text-sm font-semibold text-brand">
+                                {row.name}
+                              </span>
+                              <span className="mt-0.5 line-clamp-2 text-xs text-muted lg:hidden">
+                                {row.source}
+                              </span>
+                            </span>
+                            <span className="hidden min-w-0 lg:block">
+                              <span className="line-clamp-2 text-xs text-primary [overflow-wrap:anywhere]">
+                                {row.source}
+                              </span>
+                              {row.description && (
+                                <span className="mt-0.5 block break-all font-mono text-[10px] text-muted">
+                                  {row.description}
+                                </span>
+                              )}
+                            </span>
+                            <span className="inline-flex items-center gap-2">
+                              {row.category && (
+                                <span className="rounded bg-primaryAccent px-1.5 py-0.5 text-[11px] capitalize text-muted">
+                                  {row.category}
+                                </span>
+                              )}
+                              <ChevronRight
+                                className="size-4 shrink-0 text-muted"
+                                aria-hidden="true"
+                              />
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                {selectedRow && (
+                  <aside
+                    id="catalog-inspector"
+                    key={activeTab + ':' + selectedRow.key}
+                    className="min-w-0 rounded-xl border border-t-[3px] border-primary/10 border-t-brand bg-card"
+                    aria-labelledby="catalog-inspector-title"
+                  >
+                    <header className="flex items-center gap-3 border-b border-primary/10 p-4">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-brand">
+                        <InspectorIcon className="size-5" aria-hidden="true" />
+                      </span>
+                      <h2
+                        id="catalog-inspector-title"
+                        className="min-w-0 text-lg font-semibold text-primary [overflow-wrap:anywhere]"
+                      >
+                        {selectedRow.name}
+                      </h2>
+                    </header>
+                    <div className="space-y-4 p-4">
+                      {selectedTool && (
+                        <>
+                          <p className="text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                            {selectedTool.description ||
+                              'AgentOS did not return a tool description.'}
+                          </p>
+                          <div>
+                            <h3 className="mb-1 text-xs font-semibold text-primary">
+                              Source component
+                            </h3>
+                            {componentLinks([
+                              {
+                                kind: selectedTool.kind,
+                                id: selectedTool.componentId,
+                                name: selectedTool.componentName
+                              }
+                            ])}
+                            <p className="mt-1 font-mono text-xs text-muted [overflow-wrap:anywhere]">
+                              {selectedTool.source}
+                            </p>
+                          </div>
+                          {selectedTool.parameters != null ? (
+                            <details className="rounded-lg border border-primary/10 bg-background">
+                              <summary className="cursor-pointer p-3 text-sm font-semibold text-primary">
+                                Parameter schema
+                              </summary>
+                              <pre className="max-h-72 overflow-auto whitespace-pre-wrap border-t border-primary/10 p-3 font-mono text-xs leading-5 text-primary [overflow-wrap:anywhere]">
+                                {JSON.stringify(
+                                  selectedTool.parameters,
+                                  null,
+                                  2
+                                )}
+                              </pre>
+                            </details>
+                          ) : (
+                            <p className="text-xs text-muted">
+                              No parameter schema was returned by this runtime
+                              tool.
+                            </p>
+                          )}
+                        </>
+                      )}
+                      {selectedSkill && (
+                        <>
+                          <p className="text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                            {selectedSkill.description ||
+                              'No description returned.'}
+                          </p>
+                          <details className="rounded-lg border border-primary/10 bg-background">
+                            <summary className="cursor-pointer p-3 text-sm font-semibold text-primary">
+                              Instructions
+                            </summary>
+                            <pre className="max-h-96 overflow-auto whitespace-pre-wrap border-t border-primary/10 p-3 font-sans text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                              {selectedSkill.instructions ||
+                                'No instructions returned.'}
+                            </pre>
+                          </details>
+                          <div>
+                            <h3 className="mb-1 text-xs font-semibold text-primary">
+                              {selectedSkill.agents
+                                ? 'Used by ' +
+                                  selectedSkill.agents.length +
+                                  ' Agents'
+                                : 'Agent references'}
+                            </h3>
+                            {!selectedSkill.agents ? (
+                              <p className="text-xs text-muted">
+                                Factory did not return Agent references for this
+                                skill.
+                              </p>
+                            ) : selectedSkill.agents.length ? (
+                              componentLinks(
+                                selectedSkill.agents.map((agent) => ({
+                                  ...agent,
+                                  kind: 'agent'
+                                }))
+                              )
+                            ) : (
+                              <p className="text-xs text-muted">
+                                No Agents reference this skill in the Factory
+                                snapshot.
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                      {selectedModel && (
+                        <>
+                          <dl className="space-y-2 text-sm">
+                            {(
+                              [
+                                ['ID', selectedModel.model.id],
+                                ['Provider', selectedModel.model.provider],
+                                ['Model', selectedModel.model.model]
+                              ] as const
+                            ).map(([label, value]) => (
+                              <div
+                                key={label}
+                                className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2"
+                              >
+                                <dt className="text-muted">{label}</dt>
+                                <dd className="text-primary [overflow-wrap:anywhere]">
+                                  {value || 'Not returned'}
+                                </dd>
+                              </div>
+                            ))}
+                          </dl>
+                          <p className="text-xs text-muted">
+                            GET /config.available_models supplies these fields.
+                            Public model parameters are unavailable.
+                          </p>
+                          <div>
+                            <h3 className="mb-1 text-xs font-semibold text-primary">
+                              Runtime components using this model
+                            </h3>
+                            {runtimeState.status === 'loading' ? (
+                              <p role="status" className="text-xs text-muted">
+                                Checking runtime component references…
+                              </p>
+                            ) : (modelUsers[selectedModel.index] ?? []).length >
+                              0 ? (
+                              componentLinks(modelUsers[selectedModel.index])
+                            ) : (
+                              <p className="text-xs text-muted">
+                                No matching model reference from the checked
+                                runtime components.
+                              </p>
+                            )}
+                          </div>
+                        </>
                       )}
                     </div>
-                  </article>
-                )
-              })}
-              {runtimeFailures.length > 0 && <p className="break-words text-xs text-muted">Component references are partial: {runtimeCoverage.checked}/{runtimeCoverage.total} AgentOS runtime detail requests succeeded.</p>}
-            </section>
-          )}
-        </div>
+                  </aside>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </main>
   )

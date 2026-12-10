@@ -1,13 +1,71 @@
 'use client'
 
+import { useEffect } from 'react'
+import { Bot, Database, MessageSquare, Users } from 'lucide-react'
+import { parseAsString, useQueryStates } from 'nuqs'
+
+import { useStore } from '@/store'
 import ChatInput from './ChatInput'
 import MessageArea from './MessageArea'
+
 const ChatArea = () => {
+  const [{ agent, team, db_id: dbId, session }, setQuery] = useQueryStates({
+    agent: parseAsString,
+    team: parseAsString,
+    db_id: parseAsString,
+    session: parseAsString
+  })
+  const { agents, teams, isEndpointActive, isEndpointLoading, setMode, sessionsData } = useStore()
+  const componentId = team || agent
+  const component = (team ? teams : agents).find((item) => item.id === componentId)
+  const savedSession = sessionsData?.find((entry) => entry.session_id === session)
+  const model = [component?.model?.provider, component?.model?.model].filter(Boolean).join(' · ')
+  const ChatIcon = team ? Users : agent ? Bot : MessageSquare
+
+  useEffect(() => {
+    if (!componentId) return
+    setMode(team ? 'team' : 'agent')
+    if (!dbId && component?.db_id) {
+      void setQuery({ db_id: component.db_id })
+    }
+  }, [component?.db_id, componentId, dbId, setMode, setQuery, team])
+
   return (
-    <main className="relative m-1.5 flex min-w-0 flex-grow flex-col rounded-xl bg-background">
+    <main className="m-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-primary/10 bg-card px-4 py-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-brand/20 bg-accent text-brand">
+            <ChatIcon aria-hidden="true" className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="break-words !text-xl text-primary [overflow-wrap:anywhere]">{component?.name || componentId || 'Chat'}</h1>
+            {(componentId || model) && (
+              <p className="mt-1 break-words text-xs text-muted [overflow-wrap:anywhere]">
+                {[team ? 'Team' : 'Agent', model].filter(Boolean).join(' · ')}
+              </p>
+            )}
+          </div>
+        </div>
+        {componentId && (dbId || session) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
+            {dbId && (
+              <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-primary/10 bg-primaryAccent/60 px-2 py-1" title={'Database: ' + dbId}>
+                <Database aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="break-all">{dbId}</span>
+              </span>
+            )}
+            {session && (
+              <span className="min-w-0 break-all rounded-md border border-primary/10 bg-primaryAccent/60 px-2 py-1" title={'Session: ' + session}>
+                {savedSession?.session_name || session}
+              </span>
+            )}
+          </div>
+        )}
+      </header>
+
       <MessageArea />
-      <div className="sticky bottom-0 ml-0 w-full min-w-0 px-3 pb-2 sm:ml-9 sm:w-auto sm:px-4">
-        <ChatInput />
+      <div className="min-w-0 shrink-0 border-t border-primary/10 bg-card px-3 py-3 sm:px-6">
+        <ChatInput key={String(componentId || '')} canSend={Boolean(isEndpointActive && component) && !isEndpointLoading} />
       </div>
     </main>
   )

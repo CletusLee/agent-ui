@@ -23,6 +23,7 @@ const ScrollToBottom: React.FC = () => {
         >
           <Button
             onClick={() => scrollToBottom()}
+            aria-label="Scroll to latest message"
             type="button"
             size="icon"
             variant="secondary"

@@ -5,6 +5,7 @@ import { useQueryState } from 'nuqs'
 
 import { useStore } from '@/store'
 import useSessionLoader from '@/hooks/useSessionLoader'
+import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 
 import SessionItem from './SessionItem'
 import SessionBlankState from './SessionBlankState'
@@ -24,8 +25,8 @@ const SkeletonList: FC<SkeletonListProps> = ({ skeletonCount }) => {
     <Skeleton
       key={k}
       className={cn(
-        'mb-1 h-11 rounded-lg bg-[#263b4d] px-3 py-2',
-        idx > 0 && 'bg-[#263b4d]'
+        'mb-1 h-11 rounded-lg px-3 py-2',
+        idx > 0 && 'bg-background-secondary'
       )}
     />
   ))
@@ -46,6 +47,9 @@ const Sessions = () => {
     isEndpointActive,
     isEndpointLoading,
     hydrated,
+    activeChatRun,
+    isStreaming,
+    chatHistoryState,
     agents,
     teams,
     sessionsData,
@@ -60,7 +64,13 @@ const Sessions = () => {
     null
   )
 
-  const { getSessions, getSession } = useSessionLoader()
+  const {
+    getSessions,
+    getSession,
+    invalidateSessionRequest,
+    invalidateSessionsRequest
+  } = useSessionLoader()
+  const { prepareForTransition } = usePrepareChatTransition()
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout>>(null)
 
   const handleScroll = () => {
@@ -86,18 +96,29 @@ const Sessions = () => {
 
   useEffect(() => {
     if (hydrated && sessionId && selectedEndpoint && (agentId || teamId)) {
+      if (isStreaming && activeChatRun?.sessionId === sessionId) {
+        invalidateSessionRequest()
+        return () => invalidateSessionRequest()
+      }
       const entityType = agentId ? 'agent' : 'team'
       getSession({ entityType, agentId, teamId, dbId }, sessionId)
+    } else {
+      invalidateSessionRequest()
     }
+    return () => invalidateSessionRequest()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, sessionId, selectedEndpoint, agentId, teamId, dbId])
+  }, [hydrated, sessionId, selectedEndpoint, agentId, teamId, dbId, isStreaming, activeChatRun?.sessionId, invalidateSessionRequest])
 
   useEffect(() => {
-    if (!selectedEndpoint || isEndpointLoading) return
+    if (!selectedEndpoint || isEndpointLoading) {
+      invalidateSessionsRequest()
+      return () => invalidateSessionsRequest()
+    }
     if (!(agentId || teamId || dbId)) {
+      invalidateSessionsRequest()
       setSessionsData([])
       setSessionsError(null)
-      return
+      return () => invalidateSessionsRequest()
     }
     setSessionsData([])
     setSessionsError(null)
@@ -107,6 +128,7 @@ const Sessions = () => {
       teamId,
       dbId
     })
+    return () => invalidateSessionsRequest()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     selectedEndpoint,
@@ -115,12 +137,13 @@ const Sessions = () => {
     mode,
     isEndpointLoading,
     getSessions,
+    invalidateSessionsRequest,
     dbId,
     setSessionsError
   ])
 
   useEffect(() => {
-    if (sessionId) setSelectedSessionId(sessionId)
+    setSelectedSessionId(sessionId)
   }, [sessionId])
 
   const handleSessionClick = useCallback(
@@ -144,7 +167,7 @@ const Sessions = () => {
   if (isSessionsLoading || isEndpointLoading) {
     return (
       <div className="w-full">
-        <div className="mb-2 text-xs font-medium uppercase text-[#a4b6c6]">Sessions</div>
+        <div className="mb-2 text-xs font-medium uppercase">Sessions</div>
         <div className="mt-4 h-[calc(100vh-325px)] w-full overflow-y-auto">
           <SkeletonList skeletonCount={5} />
         </div>
@@ -154,7 +177,22 @@ const Sessions = () => {
 
   return (
     <div className="w-full">
-      <div className="mb-2 w-full text-xs font-medium uppercase text-[#a4b6c6]">Sessions</div>
+      <div className="mb-2 flex min-w-0 items-center justify-between gap-2 text-xs font-semibold text-[#dfe7f0]">
+        <span>Sessions</span>
+        {dbId && <span title={'Database: ' + dbId} className="min-w-0 truncate rounded bg-[#263b4d] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[#b8c8d8]">{dbId}</span>}
+      </div>
+      {sessionId && chatHistoryState?.sessionId === sessionId && chatHistoryState?.dbId === dbId && chatHistoryState.phase === 'error' && (
+        <div role="alert" className="mb-2 break-words rounded-md border border-[#835961] bg-[#442e3c] px-2.5 py-2 text-xs text-white">
+          <p>{chatHistoryState.message}</p>
+          <button
+            type="button"
+            className="mt-1.5 rounded-sm font-medium underline underline-offset-2"
+            onClick={() => void getSession({ entityType: agentId ? 'agent' : 'team', agentId, teamId, dbId }, sessionId)}
+          >
+            Retry conversation
+          </button>
+        </div>
+      )}
       <div
         className={`h-[calc(100vh-345px)] overflow-y-auto font-geist transition-all duration-300 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar]:transition-opacity [&::-webkit-scrollbar]:duration-300 ${
           isScrolling
@@ -179,6 +217,13 @@ const Sessions = () => {
                 currentSessionId={selectedSessionId}
                 isSelected={selectedSessionId === entry?.session_id}
                 onSessionClick={handleSessionClick(entry?.session_id)}
+                prepareForTransition={prepareForTransition}
+                loadSession={() =>
+                  getSession(
+                    { entityType: mode, agentId, teamId, dbId },
+                    entry.session_id
+                  )
+                }
                 session_name={entry?.session_name ?? '-'}
                 session_id={entry?.session_id}
                 created_at={entry?.created_at}

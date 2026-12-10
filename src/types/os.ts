@@ -106,6 +106,8 @@ export enum RunEvent {
   TeamRunCompleted = 'TeamRunCompleted',
   TeamRunError = 'TeamRunError',
   TeamRunCancelled = 'TeamRunCancelled',
+  TeamRunPaused = 'TeamRunPaused',
+  TeamRunContinued = 'TeamRunContinued',
   TeamToolCallStarted = 'TeamToolCallStarted',
   TeamToolCallCompleted = 'TeamToolCallCompleted',
   TeamReasoningStarted = 'TeamReasoningStarted',
@@ -137,6 +139,7 @@ export interface RunResponseContent {
   metrics?: object
   model?: string
   run_id?: string
+  event_index?: number
   agent_id?: string
   session_id?: string
   tool?: ToolCall
@@ -159,6 +162,7 @@ export interface RunResponse {
   metrics?: object
   model?: string
   run_id?: string
+  event_index?: number
   agent_id?: string
   session_id?: string
   tool?: ToolCall
@@ -197,6 +201,8 @@ export interface ReasoningMessage {
 export interface ChatMessage {
   role: 'user' | 'agent' | 'system' | 'tool'
   content: string
+  run_id?: string
+  run_status?: string
   streamingError?: boolean
   created_at: number
   tool_calls?: ToolCall[]
@@ -209,6 +215,16 @@ export interface ChatMessage {
   videos?: VideoData[]
   audio?: AudioData[]
   response_audio?: ResponseAudio
+  attachments?: InputMediaAttachment[]
+}
+
+export interface InputMediaAttachment {
+  kind: 'image' | 'video' | 'audio' | 'file'
+  name: string
+  mime_type?: string
+  size?: number
+  url?: string
+  content?: string
 }
 
 export interface AgentDetails {
@@ -390,17 +406,22 @@ export interface RuntimeToolCollection {
   tools?: RuntimeTool[]
 }
 
-export interface AgentRuntimeDetails extends AgentDetails {
+interface RuntimeComponentSettings {
+  role?: string
   is_factory?: boolean
-  model?: Model
   tools?: RuntimeToolCollection | RuntimeTool[]
+  sessions?: { session_table?: string }
+  system_message?: { instructions?: string | string[]; markdown?: boolean }
+  reasoning?: { reasoning?: boolean }
+  output_schema?: unknown
 }
 
-export interface TeamRuntimeDetails extends TeamDetails {
+export interface AgentRuntimeDetails extends AgentDetails, RuntimeComponentSettings {
+}
+
+export interface TeamRuntimeDetails extends TeamDetails, RuntimeComponentSettings {
   mode?: string
-  streaming?: boolean
-  is_factory?: boolean
-  tools?: RuntimeToolCollection | RuntimeTool[]
+  streaming?: boolean | { stream_member_events?: boolean }
   members?: AgentRuntimeDetails[]
 }
 
@@ -782,6 +803,7 @@ export interface SessionRunRecord {
   videos?: unknown[] | null
   audio?: unknown[] | null
   session_state?: Record<string, unknown> | null
+  input_media?: Record<string, unknown[]> | null
   step_results?: WorkflowStepResult[]
   step_executor_runs?: unknown[]
   step_requirements?: unknown

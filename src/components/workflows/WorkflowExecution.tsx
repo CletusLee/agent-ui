@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronRight, History } from 'lucide-react'
 import { parseAsString, useQueryStates } from 'nuqs'
 import { getSessionDatabaseOptionsAPI, getSessionRunAPI, getSessionRunsAPI, getWorkflowSessionsAPI } from '@/api/os'
 import { WorkflowStepDefinition, WorkflowStepResult } from '@/types/os'
@@ -48,8 +49,8 @@ const flattenResults = (steps: WorkflowStepResult[] = []): ResultNode[] => {
           return a.sourceIndex - b.sourceIndex
         })
       : sourceItems
-    orderedItems.forEach(({ item }, index) => {
-      const path = parentPath ? `${parentPath}.${index + 1}` : String(index + 1)
+    orderedItems.forEach(({ item, sourceIndex }) => {
+      const path = parentPath ? `${parentPath}.${sourceIndex + 1}` : String(sourceIndex + 1)
       result.push({ result: item, path, depth })
       const nested = Array.isArray(item.steps) ? item.steps as WorkflowStepResult[] : []
       const candidate = item as WorkflowStepResult & { step_type?: string; type?: string }
@@ -74,8 +75,8 @@ export const WorkflowResultContext = createContext<{
 }>({ statuses: {}, hasResults: false })
 const resultStatus = (result: WorkflowStepResult) => {
   if (result.is_paused) return 'Paused'
-  if (result.stop) return 'Stopped'
   if (result.success === false || result.error) return 'Failed'
+  if (result.stop) return 'Stopped'
   if (result.success === true) return 'Completed'
   return 'Recorded'
 }
@@ -123,7 +124,7 @@ const formatDuration = (result: WorkflowStepResult) => {
   }
   return returned.value
 }
-const control = 'max-w-full rounded-lg border border-primary/15 bg-background px-3 py-2 text-xs text-primary'
+const control = 'min-w-0 max-w-full rounded-lg border border-primary/15 bg-background px-3 py-2 text-xs text-primary'
 
 function useInspectionResource<T>(load: ((signal: AbortSignal) => Promise<T>) | null) {
   const [attempt, setAttempt] = useState(0)
@@ -183,14 +184,17 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
   const sessionIndex = allSessions.findIndex(item => item.session_id === sessionId)
   const page = sessionIndex >= 0 ? Math.floor(sessionIndex / sessionPageSize) + 1 : 1
   const sessions = allSessions.slice((page - 1) * sessionPageSize, page * sessionPageSize)
-  const selectionError = sessionList.data && sessionIndex === -1
-    ? linkedSessionId ? 'Session not found for this workflow and database.' :
-      linkedRunId ? 'This run link needs a session. Select a session to inspect its runs.' : ''
-    : ''
+  const directRunLookup = Boolean(linkedSessionId && linkedRunId && sessionIndex < 0 && !sessionList.loading)
 
   const loadRuns = useCallback(
-    (signal: AbortSignal) => getSessionRunsAPI(endpoint, 'workflow', sessionId!, dbId || undefined, token, signal),
-    [endpoint, sessionId, dbId, token]
+    async (signal: AbortSignal) => {
+      const items = await getSessionRunsAPI(endpoint, 'workflow', sessionId!, dbId || undefined, token, signal)
+      return items.filter((item) =>
+        (!item.workflow_id || item.workflow_id === workflowId) &&
+        (!item.session_id || item.session_id === sessionId)
+      )
+    },
+    [endpoint, sessionId, dbId, token, workflowId]
   )
   const runList = useInspectionResource(active && sessionIndex >= 0 ? loadRuns : null)
   const runs = runList.data ?? []
@@ -199,15 +203,20 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
     async (signal: AbortSignal) => {
       const item = await getSessionRunAPI(endpoint, 'workflow', sessionId!, runId!, dbId || undefined, token, signal)
       if (item.run_id !== runId || (item.session_id && item.session_id !== sessionId) ||
-          (item.workflow_id && item.workflow_id !== workflowId)) {
+          (item.workflow_id && item.workflow_id !== workflowId) ||
+          (directRunLookup && (item.workflow_id !== workflowId || item.session_id !== sessionId))) {
         throw new Error('The saved run does not belong to this workflow and session.')
       }
       return item
     },
-    [endpoint, sessionId, runId, dbId, token, workflowId]
+    [endpoint, sessionId, runId, dbId, token, workflowId, directRunLookup]
   )
-  const runDetail = useInspectionResource(active && sessionIndex >= 0 && runId ? loadRun : null)
+  const runDetail = useInspectionResource(active && workflowId && (sessionIndex >= 0 || directRunLookup) && runId ? loadRun : null)
   const run = runDetail.data
+  const selectionError = sessionList.data && sessionIndex < 0 && !directRunLookup
+    ? linkedSessionId ? 'Session not found for this workflow and database.' :
+      linkedRunId ? 'This run link needs a session. Select a session to inspect its runs.' : ''
+    : ''
   const savedRevision = typeof run?.workflow_revision === 'string' ? run.workflow_revision : undefined
   const revisionMismatch = Boolean(definitionRevision && savedRevision && definitionRevision !== savedRevision)
   const results = useMemo(() => flattenResults(run?.step_results || []), [run?.step_results])
@@ -227,6 +236,7 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
     const resultNameMatches = results.filter(item => resultName(item.result) === name)
     const nodeNameMatches = nodes.filter(node => node.step.name === name)
     if (resultNameMatches.length === 1 && nodeNameMatches.length === 1) {
+      if (stepId && stepIdentity(nodeNameMatches[0].step)) return {}
       return { node: nodeNameMatches[0], method: 'unique name' }
     }
     return nodeNameMatches.length ? { ambiguousNodes: nodeNameMatches } : {}
@@ -248,10 +258,11 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
   return {
     statuses, dbId, databases: databases.data ?? [], databaseError: databases.error,
     sessions, page, pages: sessionList.data?.meta?.total_pages ?? 1, sessionId, selectSession,
-    runs, runId, run, results, match, mappingForResult, revisionMismatch, savedRevision,
+    runs, runId, run, results, match, mappingForResult, revisionMismatch, savedRevision, definitionRevision,
+    hasLinkedSelection: Boolean(linkedSessionId || linkedRunId),
     loading: sessionList.loading || runList.loading || runDetail.loading,
-    error: sessionList.error || selectionError || runList.error || runDetail.error,
-    retry: sessionList.error || selectionError ? sessionList.retry : runList.error ? runList.retry : runDetail.retry,
+    error: runDetail.error || (!run ? sessionList.error || selectionError || runList.error : ''),
+    retry: runDetail.error ? runDetail.retry : sessionList.error || selectionError ? sessionList.retry : runList.error ? runList.retry : runDetail.retry,
     selectDatabase: (value: string | null) => void setQuery({ db_id: value, session_id: null, run_id: null }),
     setPage: (value: number) => selectSession(allSessions[(value - 1) * sessionPageSize]?.session_id ?? null),
     setRunId: (value: string) => void setQuery({ session_id: sessionId, run_id: value }),
@@ -308,9 +319,9 @@ export function WorkflowRunSelector({ execution: e }: { execution: Execution }) 
       <p role="alert">{e.error}</p>
       <div className="mt-2 flex gap-4">
         <button className="underline" onClick={e.retry}>Retry</button>
-        {e.sessionId && <button className="underline" onClick={e.clearSelection}>Return to available runs</button>}
+        {e.hasLinkedSelection && <button className="underline" onClick={e.clearSelection}>Return to available runs</button>}
       </div>
-    </div> : !e.loading && e.sessions.length === 0 ? <p className="mt-3 text-xs text-muted">No sessions for this workflow in the selected database.</p> : e.sessionId && !e.loading && e.runs.length === 0 && !e.run ? <p className="mt-3 text-xs text-muted">No runs in this session.</p> : null}
+    </div> : !e.loading && !e.run && e.sessions.length === 0 ? <p className="mt-3 text-xs text-muted">No sessions for this workflow in the selected database.</p> : e.sessionId && !e.loading && e.runs.length === 0 && !e.run ? <p className="mt-3 text-xs text-muted">No runs in this session.</p> : null}
   </section>
 }
 
@@ -319,13 +330,17 @@ const outcomeTone = (status: string) => {
     case 'completed': return 'bg-positive/10 text-positive'
     case 'failed':
     case 'error': return 'bg-destructive/10 text-destructive'
-    case 'paused': return 'bg-amber-100 text-amber-800'
+    case 'paused':
+    case 'stopped':
+    case 'cancelled': return 'bg-amber-100 text-amber-800'
+    case 'running':
+    case 'pending': return 'bg-accent text-brand'
     default: return 'bg-accent text-muted'
   }
 }
 
-function Outcome({ status }: { status: string }) {
-  return <span className={'inline-flex rounded-full px-2 py-0.5 text-xs font-medium ' + outcomeTone(status)}>{status}</span>
+export function WorkflowOutcome({ status }: { status: string }) {
+  return <span className={'inline-flex max-w-full break-words rounded-md px-2 py-0.5 text-[11px] font-semibold ' + outcomeTone(status)}>{status}</span>
 }
 
 function EvidenceValue({ label, value }: { label: string; value: unknown }) {
@@ -335,66 +350,99 @@ function EvidenceValue({ label, value }: { label: string; value: unknown }) {
   </details>
 }
 
-export function WorkflowRunContext({ execution: e, stepCount }: { execution: Execution; stepCount: number }) {
+export function WorkflowRunContext({ execution: e, stepCount, onOpenRun }: { execution: Execution; stepCount: number; onOpenRun: () => void }) {
   const run = e.run
   if (!run) return null
   const workId = run.work_id ?? run.session_state?.work_id
   const error = run.error ?? run.error_message
-  return <div className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs">
+  return <div className="bg-[#fbfcfe] px-4 py-3 text-xs">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Outcome status={run.status || 'Status unavailable'} />
+      <WorkflowOutcome status={run.status || 'Status unavailable'} />
       <span className="break-all font-mono font-medium text-primary">{run.run_id}</span>
       {isScalar(workId) && <span className="text-muted">Work item <strong className="text-primary">{workId}</strong></span>}
       <span className="text-muted">{Object.keys(e.statuses).length} / {stepCount} matched steps</span>
+      <button type="button" className="font-medium text-brand underline underline-offset-2" onClick={onOpenRun}>Open run details</button>
     </div>
     {e.revisionMismatch
       ? <p className="mt-2 text-muted">Saved revision {e.savedRevision} differs from the displayed definition. Step results and events remain available below.</p>
-      : <p className="mt-2 text-muted">Showing the current workflow definition. Name matches are inferred from this run.</p>}
+      : <p className="mt-2 text-muted">{e.savedRevision && e.savedRevision === e.definitionRevision ? `Workflow revision ${e.savedRevision}.` : 'Showing the current workflow definition.'} Unique-name matches are inferred.</p>}
     {typeof error === 'string' && error && <p className="mt-2 break-words text-destructive">{error}</p>}
     {error != null && typeof error !== 'string' && <EvidenceValue label="Run error" value={error} />}
     {run.paused_step_name && <p className="mt-2 text-muted">Paused at {run.paused_step_name}</p>}
   </div>
 }
 
-export function WorkflowTimeline({ execution: e, onSelect }: { execution: Execution; onSelect: (step: WorkflowStepDefinition, path: string) => void }) {
+export function WorkflowTimeline({ execution: e, selectedPath, onSelect }: {
+  execution: Execution
+  selectedPath: string
+  onSelect: (step: WorkflowStepDefinition, path: string) => void
+}) {
   if (!e.run) return null
-  return <section className="mt-5 rounded-xl border border-primary/10 bg-background p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="text-sm font-medium text-primary">Execution timeline</h3><span className="text-xs text-muted">{e.results.length} step results</span></div>
-    <p className="mt-2 text-xs text-muted">Parallel entries use returned event time when available. Entries without time retain AgentOS source order. Name matches require a unique name in the definition and this run.</p>
-    {e.results.length ? <div className="mt-3 divide-y divide-primary/10">{e.results.map(({ result, path, depth }) => {
-      const mapping = e.mappingForResult(result)
-      const node = mapping.node
-      return <div key={path} className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs" style={{ paddingInlineStart: `${Math.min(depth, 6) * 12}px` }}>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="min-w-0 break-words font-medium text-primary">{path}. {resultName(result) || 'Unnamed step'}</span>
-            <Outcome status={resultStatus(result)} />
-          </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
-            <time>{formatEventTime(result)}</time>
-            <span>{formatDuration(result)}</span>
-          </div>
-        </div>
-        {node ? <button className="shrink-0 text-primary underline" onClick={() => onSelect(node.step, node.path)}>Inspect</button> : <span className="shrink-0 text-muted">{mapping.ambiguousNodes?.length ? 'Ambiguous match' : 'Unmapped result'}</span>}
-        <details className="basis-full text-[11px] text-muted">
-          <summary className="cursor-pointer text-primary">Inspect raw step result</summary>
-          <pre className="mt-2 max-h-64 max-w-[min(36rem,75vw)] overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(result, null, 2)}</pre>
-        </details>
-      </div>
-    })}</div> : <p className="mt-3 text-xs text-muted">AgentOS did not return step results for this run.</p>}
-    {Boolean(e.run.events?.length) && <EvidenceValue label="Run events" value={e.run.events} />}
-  </section>
+  return (
+    <section className="mt-4 overflow-hidden rounded-xl border border-primary/10 bg-card">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 px-4 py-3">
+        <h3 className="text-sm font-semibold text-primary">Execution timeline</h3>
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <History aria-hidden="true" className="size-3.5" />
+          {e.results.length} {e.results.length === 1 ? 'step result' : 'step results'}
+        </span>
+      </header>
+      {e.results.length ? (
+        <ol className="divide-y divide-primary/10">
+          {e.results.map(({ result, path, depth }) => {
+            const mapping = e.mappingForResult(result)
+            const node = mapping.node
+            const selected = node?.path === selectedPath
+            const rowClass = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 pb-1.5 pt-2.5 text-left sm:grid-cols-[minmax(6.5rem,8rem)_minmax(0,1fr)_auto]'
+            const rowContents = <>
+              <span className="min-w-0 text-[11px] text-muted [overflow-wrap:anywhere]">
+                <span className="block font-mono">{formatEventTime(result)}</span>
+                <span className="block">{formatDuration(result)}</span>
+              </span>
+              <span className="col-span-2 row-start-2 min-w-0 break-words text-xs font-semibold text-primary [overflow-wrap:anywhere] sm:col-span-1 sm:row-start-auto" style={{ paddingInlineStart: `${Math.min(depth, 4) * 8}px` }}>
+                {resultName(result) || 'Unnamed step'}
+                {!node && <span className="block font-normal text-muted">{mapping.ambiguousNodes?.length ? 'Ambiguous match' : 'Unmapped result'}</span>}
+              </span>
+              <span className="col-start-2 row-start-1 inline-flex items-center gap-1.5 sm:col-start-auto sm:row-start-auto">
+                <WorkflowOutcome status={resultStatus(result)} />
+                {node && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted" />}
+              </span>
+            </>
+            return (
+              <li key={path} className={selected ? 'bg-accent/80' : undefined}>
+                {node ? (
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onSelect(node.step, node.path)}
+                    className={`${rowClass} hover:bg-accent/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}
+                  >{rowContents}</button>
+                ) : <div className={rowClass}>{rowContents}</div>}
+                <details className="mx-4 mb-2.5 text-[11px] text-muted">
+                  <summary className="cursor-pointer text-brand">Raw step result</summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(result, null, 2)}</pre>
+                </details>
+              </li>
+            )
+          })}
+        </ol>
+      ) : <p className="p-4 text-xs text-muted">AgentOS did not return step results for this run.</p>}
+      {Boolean(e.run.events?.length) && <div className="border-t border-primary/10 px-4 pb-3"><EvidenceValue label="Run events" value={e.run.events} /></div>}
+    </section>
+  )
 }
 export function WorkflowNodeResult({ execution: e, selectedPath }: { execution: Execution; selectedPath: string }) {
   if (!e.run) return null
   const matches = e.results.filter(({ result }) => e.match(result)?.path === selectedPath)
-  return <section className="mb-4 rounded-xl border border-primary/10 bg-background p-3">
-    <h3 className="text-xs font-semibold text-primary">Run evidence</h3>
-    {matches.length === 0 && <p className="mt-2 text-xs text-muted">No result matches this step in the selected run.</p>}
+  const ambiguous = e.results.some(({ result }) => e.mappingForResult(result).ambiguousNodes?.some((node) => node.path === selectedPath))
+  return <section className="mb-4 border-t border-primary/10 pt-3">
+    <h3 className="text-sm font-semibold text-primary">Run evidence</h3>
+    {matches.length === 0 && <p className="mt-2 text-xs text-muted">{e.revisionMismatch ? 'The saved revision differs from this definition. Review its step results in the timeline.' : ambiguous ? 'A result could match more than one step or attempt. Review the raw evidence in the timeline.' : 'No result matches this step in the selected run.'}</p>}
     {matches.map(({ result, path }, index) => (
       <div key={path} className="mt-3 border-t border-primary/10 pt-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {matches.length > 1 && <span className="font-medium text-primary">Attempt {index + 1}</span>}
-          <Outcome status={resultStatus(result)} />
+          <WorkflowOutcome status={resultStatus(result)} />
         </div>
         <dl className="mt-3 grid gap-2">
           <div><dt className="text-muted">Event time</dt><dd className="mt-0.5 break-words text-primary">{formatEventTime(result)}</dd></div>
@@ -403,7 +451,12 @@ export function WorkflowNodeResult({ execution: e, selectedPath }: { execution: 
         <p className="mt-2 text-[11px] text-muted">Matched by {e.mappingForResult(result).method}{result.step_id ? ' · Step ID ' + result.step_id : ''}</p>
         {result.error && <p className="mt-2 break-words text-destructive">{result.error}</p>}
         {(result.step_input ?? result.input) !== undefined && <EvidenceValue label="Step input" value={result.step_input ?? result.input} />}
-        {result.content !== undefined && <EvidenceValue label="Step output" value={result.content} />}
+        {result.content !== undefined ? (
+          <div className="mt-3">
+            <h4 className="font-semibold text-primary">Step output</h4>
+            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words border-l-2 border-brand/45 bg-accent px-3 py-2 text-xs leading-5 text-primary">{typeof result.content === 'string' ? result.content : JSON.stringify(result.content, null, 2)}</pre>
+          </div>
+        ) : <p className="mt-2 text-muted">Step output unavailable.</p>}
         <EvidenceValue label="Full step evidence" value={result} />
       </div>
     ))}

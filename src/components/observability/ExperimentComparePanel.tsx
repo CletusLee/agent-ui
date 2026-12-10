@@ -16,6 +16,7 @@ import {
   FactoryExperimentRun,
   FactoryExperimentRunDetail
 } from '@/types/os'
+import styles from './observe.module.css'
 
 type Variant = 'A' | 'B'
 const CASE_FILTERS = ['all', ...Object.keys(CASE_CHANGES)] as Array<'all' | keyof typeof CASE_CHANGES>
@@ -69,6 +70,15 @@ const JsonDisclosure = ({ label, value }: { label: string; value: unknown }) => 
       {formatValue(value)}
     </pre>
   </details>
+)
+
+const CaseValue = ({ label, value }: { label: string; value: unknown }) => (
+  <div className="min-w-0">
+    <h4 className="mb-1 text-xs font-semibold text-primary">{label}</h4>
+    <div className="max-h-48 min-w-0 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-card px-3 py-2 text-sm text-primary [overflow-wrap:anywhere]">
+      {formatValue(value)}
+    </div>
+  </div>
 )
 
 const ErrorPanel = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
@@ -151,7 +161,7 @@ const RunSide = ({
         ) : (
           <p className="text-[10px] text-muted">No score was returned for this item.</p>
         )}
-        <JsonDisclosure label={`${label} actual output`} value={item.actual_output} />
+        <CaseValue label="Actual output" value={item.actual_output} />
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           <AgnoRunLink item={item} />
           {item.trace_id && <span className="break-all font-mono text-[9px] text-muted">Trace {item.trace_id}</span>}
@@ -195,8 +205,8 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const [runsError, setRunsError] = useState<string | null>(null)
   const [runsRetry, setRunsRetry] = useState(0)
   const [selectedScopeKey, setSelectedScopeKey] = useState('')
-  const [runA, setRunA] = useState<FactoryExperimentRunDetail | null>(null)
-  const [runB, setRunB] = useState<FactoryExperimentRunDetail | null>(null)
+  const [loadedRunA, setRunA] = useState<FactoryExperimentRunDetail | null>(null)
+  const [loadedRunB, setRunB] = useState<FactoryExperimentRunDetail | null>(null)
   const [runAError, setRunAError] = useState<string | null>(null)
   const [runBError, setRunBError] = useState<string | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -255,14 +265,10 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
 
   const queriedRunA = runsPage.find((run) => run.id === selectedRunAQuery)
   const queriedRunB = runsPage.find((run) => run.id === selectedRunBQuery)
-  const inferredScopeKey =
-    (queriedRunA && getRunScope(queriedRunA).key) ||
-    (queriedRunB && getRunScope(queriedRunB).key) ||
-    scopes[0]?.key ||
-    ''
-  const scopeKey = selectedScopeKey && scopes.some((scope) => scope.key === selectedScopeKey)
-    ? selectedScopeKey
-    : inferredScopeKey
+  const scopeRun = queriedRunA || queriedRunB
+  const scopeKey = scopeRun
+    ? getRunScope(scopeRun).key
+    : scopes.find((scope) => scope.key === selectedScopeKey)?.key || scopes[0]?.key || ''
   const selectedRunA = queriedRunA && getRunScope(queriedRunA).key === scopeKey && runVariant(queriedRunA) === 'A'
     ? queriedRunA
     : undefined
@@ -277,6 +283,8 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
     () => runsPage.filter((run) => getRunScope(run).key === scopeKey && runVariant(run) === 'B'),
     [runsPage, scopeKey]
   )
+  const runA = loadedRunA?.id === selectedRunA?.id ? loadedRunA : null
+  const runB = loadedRunB?.id === selectedRunB?.id ? loadedRunB : null
 
   useEffect(() => {
     if (runsLoading || runsError || scopes.length === 0) return
@@ -433,7 +441,6 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-primary">Langfuse dataset runs</h2>
-          <p className="mt-0.5 text-xs text-muted">Compare the baseline and candidate on the same dataset items.</p>
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Refresh Langfuse experiments" onClick={retryRuns}>
           <RefreshCw className="size-4" />
@@ -458,9 +465,9 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
               Langfuse returned a bounded first-page sample. Older dataset runs may not be listed here.
             </p>
           )}
-          <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)]">
+          <div className={`${styles.experimentFilters} min-w-0 rounded-xl border border-border bg-card p-4`}>
             <label className="block min-w-0 text-[10px] font-medium text-muted">
-              Dataset, target, dimension and split
+              Dataset, target, dimension, split and agent
               <select
                 value={scopeKey}
                 onChange={(event) => chooseScope(event.target.value)}
@@ -482,8 +489,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
                     onChange={(event) => changeRun(variant, event.target.value)}
                     className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-xs text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
-                    <option value="">Select variant {variant}</option>
-                    {hasStaleSelection && <option value="" disabled>Previous selection is no longer listed</option>}
+                    <option value="">{hasStaleSelection ? 'Previous selection is no longer listed' : `Select variant ${variant}`}</option>
                     {options.map((run) => (
                       <option key={run.id} value={run.id}>
                         {run.name} · {formatTimestamp(run.created_at)}
@@ -657,8 +663,8 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
                     {currentCase.result.reason && <p className="text-xs text-muted">{currentCase.result.reason}</p>}
                     {currentCase.exemplar && (
                       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-                        <JsonDisclosure label="Dataset input" value={currentCase.exemplar.input} />
-                        <JsonDisclosure label="Expected output" value={currentCase.exemplar.expected_output} />
+                        <CaseValue label="Dataset input" value={currentCase.exemplar.input} />
+                        <CaseValue label="Expected output" value={currentCase.exemplar.expected_output} />
                       </div>
                     )}
                     <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">

@@ -673,18 +673,23 @@ const WorkflowRunLauncher = ({
     <section
       id="workflow-run-launcher"
       aria-labelledby="workflow-run-launcher-title"
-      className="mb-5 rounded-xl border border-primary/10 bg-card px-4 py-4 sm:px-5"
+      className="mb-5 min-w-0 overflow-hidden rounded-xl border border-primary/10 bg-card"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || busy) return
+        event.stopPropagation()
+        onClose()
+      }}
     >
-      <div className="mx-auto w-full max-w-5xl">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-primary/10 px-4 py-3 sm:px-5">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Play className="size-4 text-primary" />
-              <h2 ref={headingRef} id="workflow-run-launcher-title" tabIndex={-1} className="text-sm font-medium text-primary">
+              <h2 ref={headingRef} id="workflow-run-launcher-title" tabIndex={-1} className="text-base font-semibold text-primary">
                 {initialRun ? 'Manage selected run' : 'Run workflow'}
               </h2>
             </div>
-            <p className="mt-1 break-words text-xs text-muted">
+            <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">
               {workflowName} · {workflowId}
             </p>
           </div>
@@ -693,177 +698,177 @@ const WorkflowRunLauncher = ({
           </Button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <fieldset hidden={Boolean(initialRun)} disabled={!formEditable} className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-work-item">
-              Local work item (optional)
-              <select
-                id="workflow-run-work-item"
-                value={selectedWorkItemId}
-                onChange={(event) => {
-                  setSelectedWorkItemId(event.target.value)
-                  setSelectedScenarioId('')
-                }}
-                disabled={!formEditable || workItemsLoading || workItems.length === 0}
-                className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-              >
-                <option value="">No work item selected</option>
-                {workItems.map((item) => (
-                  <option key={item.id} value={item.id}>{item.id} · {item.title}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-scenario">
-              Scenario (optional)
-              <select
-                id="workflow-run-scenario"
-                value={selectedScenarioId}
-                onChange={(event) => setSelectedScenarioId(event.target.value)}
-                disabled={!formEditable || !selectedWorkItem?.scenarios.length}
-                className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-              >
-                <option value="">No scenario selected</option>
-                {selectedWorkItem?.scenarios.map((scenario) => (
-                  <option key={scenario.id} value={scenario.id}>{scenario.id}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {workItemsLoading && <p className="text-xs text-muted">Loading local work items…</p>}
-          {!workItemsLoading && !workItemsError && workItems.length === 0 && !initialRun?.runId && (
-            <p className="text-xs text-muted">No local work item fixtures are available. You can enter the context in the message.</p>
-          )}
-          {workItemsError && (
-            <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted">
-              <span>{workItemsError} You can continue with a manually entered message.</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => setWorkItemsRequest((n) => n + 1)}>
-                Retry
-              </Button>
-            </div>
-          )}
-          {selectedWorkItem && (
-            <div className="rounded-xl border border-primary/10 bg-background p-3 text-xs leading-5">
-              <p className="font-medium text-primary">{selectedWorkItem.title}</p>
-              <p className="mt-1 text-muted">{selectedWorkItem.problem}</p>
-              {selectedScenario?.reason && (
-                <p className="mt-2 text-muted">{selectedScenario.recommendation}: {selectedScenario.reason}</p>
-              )}
-            </div>
-          )}
-          <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-message">
-            Message <span className="text-destructive">*</span>
-            <textarea
-              id="workflow-run-message"
-              required
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              disabled={!formEditable}
-              rows={3}
-              className="mt-1 block w-full rounded-xl border border-primary/15 bg-background p-3 text-sm font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-              placeholder="Describe the work item, scenario, and task for this workflow."
-            />
-            <span className="mt-1 block font-normal leading-5 text-muted">
-              Selected work item/scenario details are appended to the request message below.
-            </span>
-          </label>
-          <div className="rounded-xl border border-primary/10 bg-background p-3">
-            <p className="text-xs font-medium text-primary">Exact message sent to AgentOS</p>
-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted">
-              {requestMessage || 'Enter a message to preview the request.'}
-            </pre>
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-session">
-              Existing session ID (optional)
-              <input
-                id="workflow-run-session"
-                value={sessionId}
-                onChange={(event) => setSessionId(event.target.value)}
-                disabled={!formEditable}
-                className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                placeholder="Blank creates a new session"
-              />
-            </label>
-            <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-user">
-              User ID (optional)
-              <input
-                id="workflow-run-user"
-                value={userId}
-                onChange={(event) => setUserId(event.target.value)}
-                disabled={!formEditable}
-                className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                placeholder="No user ID"
-              />
-            </label>
-          </div>
-
-          <details className="rounded-xl border border-primary/10 bg-background p-3">
-            <summary className="cursor-pointer text-xs font-medium text-primary">
-              Optional workflow version and factory parameters
-            </summary>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
-              <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-version">
-                Workflow version
-                <input
-                  id="workflow-run-version"
-                  type="number"
-                  step={1}
-                  value={version}
-                  onChange={(event) => setVersion(event.target.value)}
-                  disabled={!formEditable}
+        <form onSubmit={handleSubmit} className="space-y-4 px-4 py-4 sm:px-5">
+          <fieldset hidden={Boolean(initialRun)} disabled={!formEditable} className="min-w-0 space-y-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-work-item">
+                Local work item (optional)
+                <select
+                  id="workflow-run-work-item"
+                  value={selectedWorkItemId}
+                  onChange={(event) => {
+                    setSelectedWorkItemId(event.target.value)
+                    setSelectedScenarioId('')
+                  }}
+                  disabled={!formEditable || workItemsLoading || workItems.length === 0}
                   className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                  placeholder="AgentOS default"
-                />
+                >
+                  <option value="">No work item selected</option>
+                  {workItems.map((item) => (
+                    <option key={item.id} value={item.id}>{item.id} · {item.title}</option>
+                  ))}
+                </select>
               </label>
-              <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-factory-input">
-                Factory construction input (JSON object)
-                <textarea
-                  id="workflow-run-factory-input"
-                  value={factoryInput}
-                  onChange={(event) => setFactoryInput(event.target.value)}
-                  disabled={!formEditable}
-                  rows={3}
-                  className="mt-1 block w-full rounded-xl border border-primary/15 bg-background p-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                  placeholder={'{"parameter":"value"}'}
-                />
-                <span className="mt-1 block font-normal leading-5 text-muted">
-                  Sent as factory_input for dynamic workflow construction. Put task and scenario context in Message.
-                </span>
+              <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-scenario">
+                Scenario (optional)
+                <select
+                  id="workflow-run-scenario"
+                  value={selectedScenarioId}
+                  onChange={(event) => setSelectedScenarioId(event.target.value)}
+                  disabled={!formEditable || !selectedWorkItem?.scenarios.length}
+                  className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <option value="">No scenario selected</option>
+                  {selectedWorkItem?.scenarios.map((scenario) => (
+                    <option key={scenario.id} value={scenario.id}>{scenario.id}</option>
+                  ))}
+                </select>
               </label>
             </div>
-          </details>
+            {workItemsLoading && <p className="text-xs text-muted">Loading local work items…</p>}
+            {!workItemsLoading && !workItemsError && workItems.length === 0 && !initialRun?.runId && (
+              <p className="text-xs text-muted">No local work item fixtures are available. You can enter the context in the message.</p>
+            )}
+            {workItemsError && (
+              <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span>{workItemsError} You can continue with a manually entered message.</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => setWorkItemsRequest((n) => n + 1)}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {selectedWorkItem && (
+              <div className="rounded-xl border border-primary/10 bg-background p-3 text-xs leading-5">
+                <p className="font-medium text-primary">{selectedWorkItem.title}</p>
+                <p className="mt-1 text-muted">{selectedWorkItem.problem}</p>
+                {selectedScenario?.reason && (
+                  <p className="mt-2 text-muted">{selectedScenario.recommendation}: {selectedScenario.reason}</p>
+                )}
+              </div>
+            )}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <label className="block min-w-0 text-xs font-medium text-primary" htmlFor="workflow-run-message">
+                Message <span className="text-destructive">*</span>
+                <textarea
+                  id="workflow-run-message"
+                  required
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  disabled={!formEditable}
+                  rows={5}
+                  className="mt-1 block w-full rounded-xl border border-primary/15 bg-background p-3 text-sm font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                  placeholder="Describe the work item, scenario, and task for this workflow."
+                />
+              </label>
+              <section aria-labelledby="workflow-request-preview" className="min-w-0 rounded-lg border border-primary/10 bg-primaryAccent p-3">
+                <h3 id="workflow-request-preview" className="text-xs font-semibold text-primary">Request preview</h3>
+                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+                  {requestMessage || 'Enter a message to preview the request.'}
+                </pre>
+              </section>
+            </div>
 
-          <label className="flex items-start gap-2 text-xs text-primary">
-            <input
-              type="checkbox"
-              checked={stream}
-              onChange={(event) => setStream(event.target.checked)}
-              disabled={!formEditable}
-              className="mt-0.5 accent-primary"
-            />
-            <span>
-              Stream live events (SSE). When off, wait for one JSON response.
-            </span>
-          </label>
+            <details className="rounded-xl border border-primary/10 bg-background p-3">
+              <summary className="cursor-pointer py-0.5 text-xs font-medium text-primary">
+                Execution options
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-session">
+                    Existing session ID (optional)
+                    <input
+                      id="workflow-run-session"
+                      value={sessionId}
+                      onChange={(event) => setSessionId(event.target.value)}
+                      disabled={!formEditable}
+                      className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                      placeholder="Blank creates a new session"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-user">
+                    User ID (optional)
+                    <input
+                      id="workflow-run-user"
+                      value={userId}
+                      onChange={(event) => setUserId(event.target.value)}
+                      disabled={!formEditable}
+                      className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                      placeholder="No user ID"
+                    />
+                  </label>
+                </div>
 
-          <label className="flex items-start gap-2 text-xs text-primary">
-            <input
-              type="checkbox"
-              checked={background}
-              onChange={(event) => setBackground(event.target.checked)}
-              disabled={!formEditable}
-              className="mt-0.5 accent-primary"
-            />
-            <span>
-              Keep the run alive if this page disconnects (requires a configured database). Reconnect by run ID.
-            </span>
-          </label>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-version">
+                      Workflow version
+                      <input
+                        id="workflow-run-version"
+                        type="number"
+                        step={1}
+                        value={version}
+                        onChange={(event) => setVersion(event.target.value)}
+                        disabled={!formEditable}
+                        className="mt-1 block h-9 w-full rounded-xl border border-primary/15 bg-background px-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                        placeholder="AgentOS default"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-factory-input">
+                      Factory construction input (JSON object)
+                      <textarea
+                        id="workflow-run-factory-input"
+                        value={factoryInput}
+                        onChange={(event) => setFactoryInput(event.target.value)}
+                        disabled={!formEditable}
+                        rows={3}
+                        className="mt-1 block w-full rounded-xl border border-primary/15 bg-background p-3 text-xs font-normal text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                        placeholder={'{"parameter":"value"}'}
+                      />
+                      <span className="mt-1 block font-normal leading-5 text-muted">
+                        Sent as factory_input for dynamic workflow construction. Put task and scenario context in Message.
+                      </span>
+                    </label>
+                  </div>
+                <label className="flex items-start gap-2 text-xs text-primary">
+                  <input
+                    type="checkbox"
+                    checked={stream}
+                    onChange={(event) => setStream(event.target.checked)}
+                    disabled={!formEditable}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span>
+                    Stream live events (SSE). When off, wait for one JSON response.
+                  </span>
+                </label>
 
-          <div className="rounded-xl border border-primary/10 bg-primaryAccent p-3 text-xs leading-5 text-muted">
-            Run once starts one {background ? 'background' : 'foreground'} execution, which can call models and tools. AgentOS uses the workflow’s configured database. The history filter controls which saved runs you see. Leave the session ID blank to start a new session.
-          </div>
+                <label className="flex items-start gap-2 text-xs text-primary">
+                  <input
+                    type="checkbox"
+                    checked={background}
+                    onChange={(event) => setBackground(event.target.checked)}
+                    disabled={!formEditable}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span>
+                    Keep the run alive if this page disconnects (requires a configured database). Reconnect by run ID.
+                  </span>
+                </label>
+              </div>
+            </details>
+
+            <p className="text-xs leading-5 text-muted">
+              Run once starts one {background ? 'background' : 'foreground'} execution in the workflow’s configured database. The run can call models and tools.
+            </p>
           </fieldset>
 
           {formError && (
@@ -889,15 +894,16 @@ const WorkflowRunLauncher = ({
           )}
           {phase !== 'idle' && (
             <div className="rounded-xl border border-primary/10 bg-background p-3 text-xs">
-              <div className="font-medium text-primary">
+              <div role="status" className="font-semibold text-primary">
                 {receipt.status || (phase === 'uncertain' ? 'Outcome unconfirmed' : phase)}
               </div>
               {receipt.runId && <p className="mt-1 break-all font-mono text-muted">Run ID: {receipt.runId}</p>}
               {receipt.sessionId && <p className="mt-1 break-all font-mono text-muted">Session ID: {receipt.sessionId}</p>}
               {receipt.events.length > 0 && (
-                <p className="mt-2 break-words text-muted">
-                  Events received: {receipt.events.join(' · ')}
-                </p>
+                <details className="mt-2 text-muted">
+                  <summary className="cursor-pointer">Events received ({receipt.events.length})</summary>
+                  <p className="mt-1 break-words">{receipt.events.join(' · ')}</p>
+                </details>
               )}
               {phase === 'streaming' && receipt.runId && (
                 <Button

@@ -1,7 +1,6 @@
 import { useQueryState } from 'nuqs'
-import { SessionEntry } from '@/types/os'
+import { ChatMessage, SessionEntry } from '@/types/os'
 import { Button } from '../../../ui/button'
-import useSessionLoader from '@/hooks/useSessionLoader'
 import { deleteSessionAPI } from '@/api/os'
 import { useStore } from '@/store'
 import { toast } from 'sonner'
@@ -9,49 +8,70 @@ import Icon from '@/components/ui/icon'
 import { useState } from 'react'
 import DeleteSessionModal from './DeleteSessionModal'
 import useChatActions from '@/hooks/useChatActions'
-import { truncateText, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 type SessionItemProps = SessionEntry & {
   isSelected: boolean
   currentSessionId: string | null
   onSessionClick: () => void
+  prepareForTransition: (transition: string) => Promise<boolean>
+  loadSession: () => Promise<ChatMessage[] | null | undefined>
 }
 const SessionItem = ({
   session_name: title,
   session_id,
   isSelected,
   currentSessionId,
-  onSessionClick
+  onSessionClick,
+  prepareForTransition,
+  loadSession
 }: SessionItemProps) => {
   const [agentId] = useQueryState('agent')
   const [teamId] = useQueryState('team')
   const [dbId] = useQueryState('db_id')
   const [, setSessionId] = useQueryState('session')
+  const [, setRunId] = useQueryState('run_id')
   const authToken = useStore((state) => state.authToken)
-  const { getSession } = useSessionLoader()
-  const { selectedEndpoint, sessionsData, setSessionsData, mode } = useStore()
+  const { selectedEndpoint, sessionsData, setSessionsData } = useStore()
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const { clearChat } = useChatActions()
 
   const handleGetSession = async () => {
     if (!(agentId || teamId || dbId)) return
+    if (currentSessionId === session_id) return
+    if (!(await prepareForTransition('opening another session'))) return
 
+    const loadedMessages = await loadSession()
+    if (loadedMessages === undefined) return
+    if (loadedMessages === null) {
+      toast.error('Unable to load this session. The current conversation was kept.')
+      return
+    }
+
+    setRunId(null)
     onSessionClick()
-    await getSession(
-      {
-        entityType: mode,
-        agentId,
-        teamId,
-        dbId: dbId ?? ''
-      },
-      session_id
-    )
     setSessionId(session_id)
   }
 
   const handleDeleteSession = async () => {
     if (!(agentId || teamId || dbId)) return
+    const activeState = useStore.getState()
+    if (
+      currentSessionId === session_id &&
+      activeState.streamController &&
+      !activeState.activeChatRun?.runId
+    ) {
+      toast.error(
+        'Wait until AgentOS returns a run ID before deleting the active session.'
+      )
+      return
+    }
+    if (
+      currentSessionId === session_id &&
+      !(await prepareForTransition('deleting the active session'))
+    )
+      return
     setIsDeleting(true)
     try {
       const response = await deleteSessionAPI(
@@ -88,28 +108,28 @@ const SessionItem = ({
     <>
       <div
         className={cn(
-          'group flex h-11 w-full items-center justify-between rounded-lg border px-3 py-2 transition-colors duration-200',
+          'group flex min-h-10 w-full min-w-0 items-center gap-1 rounded-md border px-1 transition-colors duration-200',
           isSelected
-            ? 'cursor-default border-[#557086] bg-[#2a3d4e] text-white'
-            : 'cursor-pointer border-[#304658] bg-[#1b2d3d] text-[#dfe7f0] hover:border-[#526a7f] hover:bg-[#263d50]'
+            ? 'border-[#557086] bg-[#2a3d4e] text-white'
+            : 'border-[#304658] bg-[#1b2d3d] text-[#dfe7f0] hover:border-[#526a7f] hover:bg-[#263d50]'
         )}
-        onClick={handleGetSession}
       >
-        <div className="flex flex-col gap-1">
-          <h4
-            className={cn('truncate text-sm font-medium text-[#dfe7f0]', isSelected && 'text-white')}
-          >
-            {truncateText(title, 20)}
-          </h4>
-        </div>
+        <button
+          type="button"
+          aria-current={isSelected ? 'true' : undefined}
+          onClick={() => void handleGetSession()}
+          title={title}
+          className="w-full min-w-0 rounded px-2 py-2 text-left text-xs font-medium"
+        >
+          <span className="block truncate">{title}</span>
+        </button>
         <Button
+          type="button"
           variant="ghost"
           size="icon"
-          className="transform text-[#afc0cf] opacity-0 transition-all duration-200 ease-in-out hover:bg-[#354d60] hover:text-white group-hover:opacity-100"
-          onClick={(e) => {
-            e.stopPropagation()
-            setIsDeleteModalOpen(true)
-          }}
+          aria-label={'Delete session ' + title}
+          className="size-7 shrink-0 text-[#afc0cf] hover:bg-[#354d60] hover:text-white focus-visible:opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100"
+          onClick={() => setIsDeleteModalOpen(true)}
         >
           <Icon type="trash" size="xs" />
         </Button>

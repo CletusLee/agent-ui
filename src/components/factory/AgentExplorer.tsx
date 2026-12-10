@@ -1,24 +1,37 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Bot, Search, Users } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Bot, ChevronRight, Search, Users, X } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { parseAsString, useQueryStates } from 'nuqs'
 
 import { Button } from '@/components/ui/button'
 import ComponentDetails from '@/components/factory/ComponentDetails'
+import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 import { useStore } from '@/store'
-import { useQueryState } from 'nuqs'
 
 type ComponentKind = 'agent' | 'team'
 
+const kindOptions = [
+  { key: 'agent', label: 'Agents', Icon: Bot },
+  { key: 'team', label: 'Teams', Icon: Users }
+] as const
+
 const AgentExplorer = () => {
   const { agents, teams, isEndpointActive, isEndpointLoading } = useStore()
-  const [kind, setKind] = useState<ComponentKind>('agent')
-  const [selectedId, setSelectedId] = useState('')
-  const [search, setSearch] = useState('')
+  const router = useRouter()
+  const { prepareForTransition } = usePrepareChatTransition()
+  const [query, setQuery] = useQueryStates({
+    factory_kind: parseAsString,
+    factory_id: parseAsString,
+    factory_return_team: parseAsString
+  }, { history: 'push' })
+  const [searches, setSearches] = useState({ agent: '', team: '' })
+  const detailRef = useRef<HTMLElement>(null)
+  const focusDetails = useRef(false)
+  const kind: ComponentKind = query.factory_kind === 'team' ? 'team' : 'agent'
+  const search = searches[kind]
   const components = kind === 'agent' ? agents : teams
-  const [factoryKindQuery, setFactoryKindQuery] = useQueryState('factory_kind')
-  const [factoryIdQuery, setFactoryIdQuery] = useQueryState('factory_id')
-  const [returnTeamQuery, setReturnTeamQuery] = useQueryState('factory_return_team')
   const searchQuery = search.trim().toLowerCase()
   const filteredComponents = components.filter((component) =>
     [
@@ -27,184 +40,165 @@ const AgentExplorer = () => {
       component.model?.name,
       component.model?.model,
       component.model?.provider
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-      .includes(searchQuery)
+    ].filter(Boolean).join(' ').toLowerCase().includes(searchQuery)
   )
+  const selectedId = query.factory_id || filteredComponents[0]?.id || ''
+  const returnTeam = kind === 'agent' ? query.factory_return_team : null
 
   useEffect(() => {
-    if ((factoryKindQuery === 'agent' || factoryKindQuery === 'team') && factoryKindQuery !== kind) {
-      setKind(factoryKindQuery)
-      return
+    const detail = detailRef.current
+    if (!detail) return
+    detail.scrollTo(0, 0)
+    if (focusDetails.current) {
+      focusDetails.current = false
+      detail.focus({ preventScroll: true })
     }
-    if (factoryIdQuery) {
-      if (selectedId !== factoryIdQuery) setSelectedId(factoryIdQuery)
-      return
-    }
-    if (!components.some((component) => component.id === selectedId)) {
-      setSelectedId(components[0]?.id || '')
-    }
-  }, [components, factoryKindQuery, factoryIdQuery, kind, selectedId])
+  }, [kind, selectedId])
+
+  const setSearch = (value: string) => setSearches((previous) => ({ ...previous, [kind]: value }))
 
   const selectKind = (nextKind: ComponentKind) => {
     if (nextKind === kind) return
+    void setQuery({ factory_kind: nextKind, factory_id: null, factory_return_team: null })
+  }
 
-    setKind(nextKind)
-    setSearch('')
-    setSelectedId('')
-    void setFactoryKindQuery(nextKind)
-    void setFactoryIdQuery(null)
-    void setReturnTeamQuery(null)
+  const selectMember = (agentId: string) => {
+    focusDetails.current = true
+    setSearches((previous) => ({ ...previous, agent: '' }))
+    void setQuery({
+      factory_kind: 'agent',
+      factory_id: agentId,
+      factory_return_team: kind === 'team' ? selectedId : returnTeam
+    })
+  }
+
+  const returnToTeam = returnTeam ? () => {
+    focusDetails.current = true
+    void setQuery({ factory_kind: 'team', factory_id: returnTeam, factory_return_team: null })
+  } : undefined
+
+  const openChat = async (href: string) => {
+    if (!(await prepareForTransition('opening a new conversation'))) return
+    const state = useStore.getState()
+    state.setMessages([])
+    state.setPausedChatRun(null)
+    state.setRecoverableChatRun(null)
+    router.push(href)
   }
 
   return (
     <main className="m-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/10 px-6 py-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <Bot className="size-5 text-primary" />
-            <h1 className="text-lg font-medium text-primary">Agents & Teams</h1>
-          </div>
-          <p className="mt-1 text-xs text-muted">
-            Browse registered components and inspect their definitions and
-            runtime details.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
-          <span className="rounded-full border border-[#d9e1e7] bg-white px-2.5 py-1">
-            {agents.length} agents
-          </span>
-          <span className="rounded-full border border-[#d9e1e7] bg-white px-2.5 py-1">
-            {teams.length} teams
-          </span>
-        </div>
+      <header className="border-b border-primary/10 px-4 py-4 sm:px-6">
+        <h1 className="font-semibold text-primary">Agents &amp; Teams</h1>
+        <p className="mt-1 text-sm text-muted">Inspect registered components, model configuration, and workflow references.</p>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[17rem_minmax(0,1fr)]">
-        <aside className="min-h-0 overflow-y-auto border-b border-primary/10 p-4 xl:border-b-0 xl:border-r">
-          <div className="mb-4 grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              aria-pressed={kind === 'agent'}
-              onClick={() => selectKind('agent')}
-              className={`h-9 rounded-lg border text-xs uppercase transition-colors ${kind === 'agent' ? 'border-[#c4d5f1] bg-[#e6eeff] text-primary hover:!bg-[#e6eeff]' : 'border-transparent text-muted hover:!bg-[#edf2f5] hover:text-primary'}`}
-            >
-              <Bot className="size-4" />
-              Agents
-              <span className="ml-auto text-[10px] text-muted">
-                {agents.length}
-              </span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              aria-pressed={kind === 'team'}
-              onClick={() => selectKind('team')}
-              className={`h-9 rounded-lg border text-xs uppercase transition-colors ${kind === 'team' ? 'border-[#c4d5f1] bg-[#e6eeff] text-primary hover:!bg-[#e6eeff]' : 'border-transparent text-muted hover:!bg-[#edf2f5] hover:text-primary'}`}
-            >
-              <Users className="size-4" />
-              Teams
-              <span className="ml-auto text-[10px] text-muted">
-                {teams.length}
-              </span>
-            </Button>
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(8rem,31vh)_minmax(0,1fr)] gap-3 overflow-hidden bg-primaryAccent/50 p-3 lg:grid-cols-[clamp(14rem,28%,20rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4 lg:p-5">
+        <aside aria-labelledby="component-directory" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-primary/10 bg-card">
+          <div className="space-y-3 border-b border-primary/10 px-3 py-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="component-directory" className="text-sm font-semibold text-primary">Component directory</h2>
+              {isEndpointActive && !isEndpointLoading && (
+                <span className="shrink-0 text-xs tabular-nums text-muted" role="status">
+                  {searchQuery ? filteredComponents.length + ' / ' : ''}{components.length}
+                </span>
+              )}
+            </div>
+            <div role="group" aria-label="Component type" className="grid grid-cols-2 gap-1 rounded-lg bg-primaryAccent p-1">
+              {kindOptions.map(({ key, label, Icon }) => (
+                <Button
+                  key={key}
+                  type="button"
+                  variant="ghost"
+                  aria-pressed={kind === key}
+                  onClick={() => selectKind(key)}
+                  className={kind === key
+                    ? 'h-8 min-w-0 gap-1 rounded-md bg-white px-2 text-xs font-semibold text-primary shadow-sm hover:!bg-white'
+                    : 'h-8 min-w-0 gap-1 rounded-md px-2 text-xs text-muted hover:!bg-white/65 hover:text-primary'}
+                >
+                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <div className="flex min-w-0 items-center gap-2 rounded-md border border-input bg-card px-2.5 focus-within:ring-2 focus-within:ring-ring/45">
+              <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Name, ID or model"
+                aria-label={'Search ' + kind + 's by name, ID or model'}
+                className="h-8 min-w-0 flex-1 bg-transparent text-sm text-primary outline-none placeholder:text-muted"
+              />
+              {search && (
+                <button type="button" aria-label="Clear search" className="rounded p-0.5 text-muted hover:text-primary" onClick={() => setSearch('')}>
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <label className="mb-3 flex items-center gap-2 rounded-lg border border-primary/10 bg-accent px-3">
-            <Search className="size-4 shrink-0 text-muted" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={`Search ${kind}s by name, ID, or model`}
-              aria-label={`Search ${kind}s by name, ID, or model`}
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-primary outline-none placeholder:text-muted"
-            />
-          </label>
-
-          {isEndpointLoading && (
-            <p className="py-3 text-xs text-muted">Connecting to AgentOS</p>
-          )}
-          {!isEndpointActive && !isEndpointLoading && (
-            <p className="py-3 text-xs leading-5 text-muted">
-              Connect to AgentOS to view registered components.
-            </p>
-          )}
-          {isEndpointActive && filteredComponents.length === 0 && (
-            <p className="py-3 text-xs leading-5 text-muted">
-              {components.length === 0
-                ? `AgentOS has no registered ${kind}s.`
-                : 'No components match this search.'}
-            </p>
-          )}
-          <div className="space-y-2">
-            {filteredComponents.map((component) => (
-              <button
-                key={component.id}
-                type="button"
-                onClick={() => {
-                  setSelectedId(component.id)
-                  void setFactoryKindQuery(kind)
-                  void setFactoryIdQuery(component.id)
-                  void setReturnTeamQuery(null)
-                }}
-                aria-pressed={selectedId === component.id}
-                className={`w-full min-w-0 rounded-lg border p-3 text-left transition-colors ${selectedId === component.id ? 'border-[#6d8fc7] bg-[#eaf0fb] shadow-[inset_3px_0_0_#224fc4]' : 'border-[#d9e1e7] bg-white hover:border-[#aebdca] hover:bg-[#fbfcfe]'}`}
-              >
-                <span className="block break-words text-sm font-medium text-primary">
-                  {component.name || component.id}
-                </span>
-                <span className="mt-1 block break-all font-mono text-[11px] text-muted">
-                  {component.id}
-                </span>
-                {component.model && (
-                  <span className="mt-2 block break-words text-[11px] text-muted">
-                    {component.model.provider} · {component.model.model}
-                  </span>
-                )}
-              </button>
-            ))}
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            {isEndpointLoading ? (
+              <p role="status" className="px-3 py-4 text-xs text-muted">Loading components…</p>
+            ) : !isEndpointActive ? (
+              <p className="px-3 py-4 text-xs text-muted">Connect to AgentOS to browse components.</p>
+            ) : filteredComponents.length === 0 ? (
+              <p role="status" className="px-3 py-4 text-xs text-muted">
+                {components.length === 0 ? 'AgentOS has no registered ' + kind + 's.' : 'No components match this search.'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-primary/10">
+                {filteredComponents.map((component) => {
+                  const selected = selectedId === component.id
+                  const model = [component.model?.provider, component.model?.model].filter(Boolean).join(' · ')
+                  return (
+                    <li key={component.id}>
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => void setQuery({ factory_kind: kind, factory_id: component.id, factory_return_team: null })}
+                        className={'flex w-full min-w-0 items-center justify-between gap-2 px-3 py-3 text-left ' + (selected
+                          ? 'bg-accent shadow-[inset_3px_0_0_var(--agent-ui-blue,#224fc4)]'
+                          : 'hover:bg-primaryAccent/70')}
+                      >
+                        <span className="min-w-0 text-primary">
+                          <span className="block break-words text-sm font-semibold [overflow-wrap:anywhere]">{component.name || component.id}</span>
+                          <span className="mt-0.5 block break-all font-mono text-[11px] text-muted">{component.id}</span>
+                          {model && <span className="mt-1 block break-words text-[11px] text-muted [overflow-wrap:anywhere]">{model}</span>}
+                        </span>
+                        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </div>
         </aside>
 
-        <section className="min-h-0 overflow-y-auto p-5 lg:p-7">
+        <section
+          ref={detailRef}
+          aria-label="Selected component"
+          tabIndex={-1}
+          className="min-h-0 min-w-0 overflow-y-auto rounded-xl border border-primary/10 border-t-[3px] border-t-brand bg-card p-4 outline-offset-[-3px] sm:p-6"
+        >
           {selectedId && isEndpointActive ? (
-            <div className="mx-auto max-w-4xl">
-              <ComponentDetails
-                key={`${kind}:${selectedId}`}
-                kind={kind}
-                id={selectedId}
-                onSelectAgent={(agentId) => {
-                  const returnTeamId = kind === 'team' ? selectedId : returnTeamQuery
-                  setKind('agent')
-                  setSearch('')
-                  setSelectedId(agentId)
-                  void setFactoryKindQuery('agent')
-                  void setFactoryIdQuery(agentId)
-                  void setReturnTeamQuery(returnTeamId || null)
-                }}
-                onBack={kind === 'agent' && returnTeamQuery
-                  ? () => {
-                      setKind('team')
-                      setSearch('')
-                      setSelectedId(returnTeamQuery)
-                      void setFactoryKindQuery('team')
-                      void setFactoryIdQuery(returnTeamQuery)
-                      void setReturnTeamQuery(null)
-                    }
-                  : undefined}
-                backLabel={kind === 'agent' && returnTeamQuery
-                  ? `Back to ${teams.find((team) => team.id === returnTeamQuery)?.name || returnTeamQuery}`
-                  : undefined}
-              />
-            </div>
-          ) : !isEndpointActive ? (
-            <div className="flex h-full min-h-48 items-center justify-center text-sm text-muted">
-              Connect to AgentOS to inspect Agent and Team details.
-            </div>
-          ) : null}
+            <ComponentDetails
+              key={kind + ':' + selectedId}
+              kind={kind}
+              id={selectedId}
+              showWorkspaceActions
+              onOpenChat={openChat}
+              onSelectAgent={selectMember}
+              onBack={returnToTeam}
+              backLabel={returnTeam ? 'Back to ' + (teams.find((team) => team.id === returnTeam)?.name || returnTeam) : undefined}
+            />
+          ) : (
+            <p className="flex min-h-40 items-center justify-center text-center text-sm text-muted">
+              {isEndpointLoading ? 'Loading Agent and Team details…' : isEndpointActive ? 'Select a component from the directory.' : 'Connect to AgentOS to inspect details.'}
+            </p>
+          )}
         </section>
       </div>
     </main>

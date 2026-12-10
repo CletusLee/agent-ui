@@ -13,6 +13,7 @@ const useChatActions = () => {
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
   const [, setSessionId] = useQueryState('session')
+  const [, setRunId] = useQueryState('run_id')
   const setMessages = useStore((state) => state.setMessages)
   const setIsEndpointActive = useStore((state) => state.setIsEndpointActive)
   const setIsEndpointLoading = useStore((state) => state.setIsEndpointLoading)
@@ -22,7 +23,7 @@ const useChatActions = () => {
   const setMode = useStore((state) => state.setMode)
   const [agentId, setAgentId] = useQueryState('agent')
   const [teamId, setTeamId] = useQueryState('team')
-  const [, setDbId] = useQueryState('db_id')
+  const [dbId, setDbId] = useQueryState('db_id')
   const [viewQuery] = useQueryState('view')
 
   const getStatus = useCallback(async (signal?: AbortSignal) => {
@@ -56,9 +57,13 @@ const useChatActions = () => {
 
   const clearChat = useCallback(() => {
     setMessages([])
+    const state = useStore.getState()
+    state.setPausedChatRun(null)
+    state.setRecoverableChatRun(null)
+    state.setStreamingErrorMessage('')
     setSessionId(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    setRunId(null)
+  }, [setMessages, setRunId, setSessionId])
 
   const focusChatInput = useCallback(() => {
     setTimeout(() => {
@@ -120,7 +125,7 @@ const useChatActions = () => {
             if (agent) {
               setMode('agent')
               setSelectedModel(agent.model?.model || '')
-              if (!viewQuery || viewQuery === 'chat') setDbId(agent.db_id || '')
+              if ((!viewQuery || viewQuery === 'chat') && !dbId) setDbId(agent.db_id || '')
               setTeamId(null)
             } else if (agents.length > 0) {
               const firstAgent = agents[0]
@@ -135,7 +140,7 @@ const useChatActions = () => {
             if (team) {
               setMode('team')
               setSelectedModel(team.model?.provider || '')
-              if (!viewQuery || viewQuery === 'chat') setDbId(team.db_id || '')
+              if ((!viewQuery || viewQuery === 'chat') && !dbId) setDbId(team.db_id || '')
               setAgentId(null)
             } else if (teams.length > 0) {
               const firstTeam = teams[0]
@@ -186,6 +191,7 @@ const useChatActions = () => {
     setDbId,
     agentId,
     teamId,
+    dbId,
     viewQuery
   ])
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   parseAsInteger,
   parseAsString,
@@ -33,6 +33,7 @@ import ExperimentComparePanel from '@/components/observability/ExperimentCompare
 import { ObserveTabPanel, ObserveTabs } from '@/components/observability/ObserveTabs'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
+import styles from './observe.module.css'
 import {
   DayAggregatedMetrics,
   MetricsResponse,
@@ -354,9 +355,9 @@ const TracePanel = ({
   const traces = page?.data || []
   const totalPages = Math.max(1, page?.meta.total_pages || 1)
   const selectedTrace = traces.find((trace) => trace.trace_id === selectedTraceId)
-  const totalTraceCount = page?.meta.total_count ?? traces.length
-  const sessionCount = sessionStats?.meta.total_count ?? sessionStats?.data.length ?? 0
-  const sampleTraceCount = (sessionStats?.data || []).reduce((sum, row) => sum + row.total_traces, 0)
+  const totalTraceCount = page ? page.meta.total_count ?? traces.length : '—'
+  const sessionCount = sessionStats ? sessionStats.meta.total_count ?? sessionStats.data.length : '—'
+  const sampleTraceCount = sessionStats?.data.reduce((sum, row) => sum + row.total_traces, 0)
 
   return (
     <div className="min-w-0 space-y-4">
@@ -367,7 +368,7 @@ const TracePanel = ({
           onApplyFilters()
         }}
       >
-        <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(9rem,0.5fr)_auto] md:items-end">
+        <div className={styles.traceFilters}>
           <label className="block min-w-0 text-[11px] font-medium text-muted">
             Run ID
             <input
@@ -400,7 +401,7 @@ const TracePanel = ({
             </select>
           </label>
           <div className="flex min-w-0 gap-2">
-            <Button type="submit" variant="outline" className="h-10 min-w-0 flex-1 md:flex-none">
+            <Button type="submit" variant="outline" className="h-10 min-w-0 flex-1">
               <Search className="size-3.5" />
               Filter
             </Button>
@@ -413,10 +414,10 @@ const TracePanel = ({
 
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <MetricCard label="Traces in current result set" value={totalTraceCount} detail="GET /traces · selected database" />
-        <MetricCard label="Sessions with traces" value={sessionCount} detail={`${sampleTraceCount} traces across the first ${sessionStats?.data.length || 0} session rows`} />
+        <MetricCard label="Sessions with traces" value={sessionCount} detail={sessionStats ? `${sampleTraceCount} traces across ${sessionStats.data.length} returned session rows` : undefined} />
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 min-[1000px]:grid-cols-[minmax(0,1fr)_minmax(260px,0.85fr)]">
+      <div className={styles.details} data-inspector="true">
         <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
@@ -428,8 +429,8 @@ const TracePanel = ({
             </Button>
           </div>
 
-          {loading ? (
-            <div className="py-10 text-center text-sm text-muted">Loading traces…</div>
+          {loading || (!page && !error) ? (
+            <p role="status" className="py-10 text-center text-sm text-muted">Loading traces…</p>
           ) : error ? (
             <ErrorPanel message={error} onRetry={onRetry} />
           ) : traces.length === 0 ? (
@@ -449,7 +450,7 @@ const TracePanel = ({
                 >
                   <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="break-words text-sm font-medium text-primary">{trace.name}</p>
+                  <p className="text-sm font-medium text-primary [overflow-wrap:anywhere]">{trace.name}</p>
                       <p className="mt-1 break-all font-mono text-[10px] text-muted">{trace.trace_id}</p>
                     </div>
                     <StatusBadge status={trace.status} />
@@ -479,7 +480,7 @@ const TracePanel = ({
           )}
           {statsError && <p className="break-words text-[10px] text-destructive">Session trace summary unavailable: {statsError}</p>}
           {!statsError && sessionStats && sessionStats.meta.total_count === 0 && (
-            <p className="text-[10px] text-muted">GET /trace_session_stats returned 0 sessions with traces.</p>
+            <p className="text-[10px] text-muted">No sessions with traces have been recorded for this database.</p>
           )}
           {statsError && <Button type="button" variant="ghost" size="sm" onClick={onRetryStats}>Retry session summary</Button>}
         </section>
@@ -707,7 +708,7 @@ const MetricsPanel = ({
   return (
     <div className="min-w-0 space-y-4">
       <form
-        className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+        className={`${styles.metricsFilters} min-w-0 rounded-xl border border-border bg-card p-4`}
         onSubmit={(event) => {
           event.preventDefault()
           onApplyRange()
@@ -726,7 +727,7 @@ const MetricsPanel = ({
           <input type="text" value={tableInput} onChange={(event) => onTableInputChange(event.target.value)} placeholder="Leave blank for default" className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring" />
         </label>
         <Button type="submit" variant="outline" className="h-10"><CalendarDays className="size-3.5" />Load metrics</Button>
-        {rangeError && <p role="alert" className="text-xs text-destructive sm:col-span-full">{rangeError}</p>}
+        {rangeError && <p role="alert" className="col-span-full text-xs text-destructive">{rangeError}</p>}
       </form>
 
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3">
@@ -812,6 +813,8 @@ const ObservabilityExplorer = () => {
   const [experimentA] = useQueryState('experiment_a')
   const [experimentB] = useQueryState('experiment_b')
   const source = evaluationSource || (experimentA || experimentB ? 'experiments' : 'native')
+  const workspaceRef = useRef<HTMLElement>(null)
+  const activePanel = view === 'evals' ? source : view
   const [pageQuery, setPageQuery] = useQueryState('trace_page', parseAsInteger.withDefault(1))
   const [evaluationPageQuery, setEvaluationPageQuery] = useQueryState('eval_page', parseAsInteger.withDefault(1))
   const [evaluationRunQuery, setEvaluationRunQuery] = useQueryState('eval_run_id', parseAsString)
@@ -848,6 +851,10 @@ const ObservabilityExplorer = () => {
   const [metricsRangeError, setMetricsRangeError] = useState<string | null>(null)
   const [operationalMetrics, setOperationalMetrics] = useState<OSMetricResults>(createEmptyOSMetricResults)
   const [refreshKey, setRefreshKey] = useState(0)
+
+  useLayoutEffect(() => {
+    if (workspaceRef.current) workspaceRef.current.scrollTop = 0
+  }, [activePanel])
 
   useEffect(() => {
     setMetricsTableInput(metricsTableQuery || '')
@@ -1121,54 +1128,44 @@ const ObservabilityExplorer = () => {
   }
 
   return (
-    <main className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] bg-background">
-      <div className="mx-auto w-full max-w-[1660px] min-w-0 px-3 pt-4 sm:px-5 lg:px-6 lg:pt-6">
-        <header className="mb-4 flex min-w-0 flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0 flex-1 basis-56">
-            <h1 className="text-primary">Observability</h1>
-            <p className="mt-1.5 text-sm text-muted">Inspect traces, review metrics, and compare evaluation results.</p>
-          </div>
-          <div className="flex w-full min-w-0 items-end gap-2 sm:w-auto">
-            <label className="block min-w-0 flex-1 text-xs font-medium text-muted sm:w-52">
-              <span className="flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" />AgentOS Database</span>
-              <select
-                value={dbId || ''}
-                disabled={databaseLoading}
-                onChange={(event) => chooseDatabase(event.target.value)}
-                className="mt-1 h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs text-primary"
-              >
-                <option value="">AgentOS default</option>
-                {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
-              </select>
-            </label>
-            <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
-              <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
-            </Button>
-          </div>
-        </header>
-        <ObserveTabs
-          id="observe"
-          label="Observability views"
-          tabs={OBSERVABILITY_TABS}
-          selected={view}
-          onSelect={(next) => { if (next !== view) void setView(next) }}
-        />
-        {view === 'evals' && (
+    <main
+      ref={workspaceRef}
+      className={`${styles.workspace} min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-background`}
+    >
+      <div className={styles.content}>
+        <div className="sticky top-0 z-10 bg-background pt-4 lg:pt-6">
+          <header className="mb-4 flex min-w-0 flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-56">
+              <h1 className="text-primary">Observability</h1>
+              <p className="mt-1.5 text-sm text-muted">Inspect traces, review metrics, and compare evaluation results.</p>
+            </div>
+            <div className={`${styles.scope} flex min-w-0 items-end gap-2`}>
+              <label className="block min-w-0 flex-1 text-xs font-medium text-muted">
+                <span className="flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" />AgentOS Database</span>
+                <select
+                  value={dbId || ''}
+                  disabled={databaseLoading}
+                  onChange={(event) => chooseDatabase(event.target.value)}
+                  className="mt-1 h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs text-primary"
+                >
+                  <option value="">AgentOS default</option>
+                  {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
+                </select>
+              </label>
+              <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
+                <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
+              </Button>
+            </div>
+          </header>
           <ObserveTabs
-            id="evaluation"
-            label="Evaluation sources"
-            tabs={EVALUATION_TABS}
-            selected={source}
-            onSelect={(next) => { if (next !== source) void setEvaluationSource(next) }}
+            id="observe"
+            label="Observability views"
+            tabs={OBSERVABILITY_TABS}
+            selected={view}
+            onSelect={(next) => { if (next !== view) void setView(next) }}
           />
-        )}
-      </div>
-
-      <div
-        key={view === 'evals' ? `evals-${source}` : view}
-        className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
-      >
-        <div className="mx-auto w-full max-w-[1660px] min-w-0 space-y-3 px-3 pb-6 pt-4 sm:px-5 lg:px-6">
+        </div>
+        <div className="min-w-0 space-y-3 pb-6 pt-4">
           {databaseError && (
             <p role="status" className="break-words text-xs text-muted">
               Database list unavailable. Current scope: {activeDbLabel}. {databaseError}
@@ -1228,6 +1225,15 @@ const ObservabilityExplorer = () => {
             )}
           </ObserveTabPanel>
           <ObserveTabPanel id="observe" value="evals" active={view === 'evals'}>
+            <div className="mb-4">
+              <ObserveTabs
+                id="evaluation"
+                label="Evaluation sources"
+                tabs={EVALUATION_TABS}
+                selected={source}
+                onSelect={(next) => { if (next !== source) void setEvaluationSource(next) }}
+              />
+            </div>
             <ObserveTabPanel id="evaluation" value="native" active={source === 'native'}>
               {isEndpointActive && (
                 <EvaluationPanel

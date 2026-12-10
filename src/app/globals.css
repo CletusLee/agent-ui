@@ -20,6 +20,24 @@
   background: #f5f7f9;
 }
 
+.agent-ui-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  transform: translateY(calc(-100% - 12px));
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px 12px;
+  color: #19273a;
+  font-weight: 600;
+}
+
+.agent-ui-skip:focus {
+  transform: none;
+  outline: 2px solid #4f83f1;
+}
+
 .agent-ui-topbar {
   z-index: 5;
   display: flex;
@@ -73,6 +91,22 @@
 
 .agent-ui-connection[data-connected='true']::before {
   background: #196648;
+}
+
+@media (max-width: 639px) {
+  .agent-ui-topbar {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .agent-ui-topbar .agent-ui-context {
+    gap: 5px;
+  }
+
+  .agent-ui-topbar .agent-ui-connection {
+    gap: 4px;
+    padding-inline: 7px;
+  }
 }
 
 .agent-ui-sidebar {
@@ -151,6 +185,11 @@
   border-radius: 0;
 }
 
+#workspace-content:focus-visible {
+  outline: 2px solid #4f83f1;
+  outline-offset: -2px;
+}
+
 .agent-ui-content h1 {
   font-size: clamp(1.5rem, 2.6vw, 2.4rem);
   font-weight: 650;
@@ -167,6 +206,7 @@
 .agent-ui-content button:focus-visible,
 .agent-ui-sidebar button:focus-visible,
 .agent-ui-content a:focus-visible,
+.agent-ui-content summary:focus-visible,
 .agent-ui-content select:focus-visible,
 .agent-ui-content input:focus-visible,
 .agent-ui-content textarea:focus-visible {

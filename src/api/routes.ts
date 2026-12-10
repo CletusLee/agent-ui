@@ -39,6 +39,21 @@ export const APIRoutes = {
   GetFactoryAgentDefinition: (agentOSUrl: string, agentId: string) =>
     api(agentOSUrl, `/factory/agents/${encodeURIComponent(agentId)}`),
   AgentRun: (agentOSUrl: string) => api(agentOSUrl, '/agents/{agent_id}/runs'),
+  CancelAgentRun: (agentOSUrl: string, agentId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`
+    ),
+  ContinueAgentRun: (agentOSUrl: string, agentId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/continue`
+    ),
+  ResumeAgentRun: (agentOSUrl: string, agentId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/resume`
+    ),
   Status: (agentOSUrl: string) => api(agentOSUrl, '/health'),
   GetSessions: (agentOSUrl: string) => api(agentOSUrl, '/sessions'),
   GetMemories: (agentOSUrl: string) => api(agentOSUrl, '/memories'),
@@ -58,12 +73,29 @@ export const APIRoutes = {
     api(agentOSUrl, `/os/metrics/${metric}`),
   GetSession: (agentOSUrl: string, sessionId: string) =>
     api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}/runs`),
+  GetSessionRunPreviews: (agentOSUrl: string, sessionId: string) =>
+    api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}/run-previews`),
   GetSessionRun: (agentOSUrl: string, sessionId: string, runId: string) =>
     api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}`),
   GetSessionCompactions: (agentOSUrl: string, sessionId: string) =>
     api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}/compactions`),
   DeleteSession: (agentOSUrl: string, sessionId: string) =>
     api(agentOSUrl, `/sessions/${sessionId}`),
+  CancelTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/teams/${encodeURIComponent(teamId)}/runs/${encodeURIComponent(runId)}/cancel`
+    ),
+  ContinueTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/teams/${encodeURIComponent(teamId)}/runs/${encodeURIComponent(runId)}/continue`
+    ),
+  ResumeTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
+    api(
+      agentOSUrl,
+      `/teams/${encodeURIComponent(teamId)}/runs/${encodeURIComponent(runId)}/resume`
+    ),
   GetTeams: (agentOSUrl: string) => api(agentOSUrl, '/teams'),
   GetTeamDetails: (agentOSUrl: string, teamId: string) =>
     api(agentOSUrl, `/teams/${encodeURIComponent(teamId)}`),

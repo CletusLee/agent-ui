@@ -18,6 +18,7 @@ import { getEvaluationRunAPI, getEvaluationRunsAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 import { EvaluationRun, EvaluationRunsPage } from '@/types/os'
+import styles from './observe.module.css'
 
 const EVALUATION_TYPES = ['accuracy', 'agent_as_judge', 'performance', 'reliability'] as const
 const COMPONENT_TYPES = ['agent', 'team', 'workflow'] as const
@@ -75,8 +76,6 @@ const getResultLabel = (run: EvaluationRun) => {
 
 const getRunName = (run: EvaluationRun) => run.name || run.evaluated_component_name || run.eval_type.replaceAll('_', ' ')
 
-const getReportedText = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined
-
 const EvaluationDetails = ({
   run,
   loading,
@@ -100,37 +99,52 @@ const EvaluationDetails = ({
     ) : run ? (
       <div className="min-w-0 space-y-3">
         <div>
-          <h3 className="break-words text-lg font-semibold leading-tight text-primary">{getRunName(run)}</h3>
-          <p className="mt-1 break-all font-mono text-[11px] text-muted">{run.id}</p>
+          <h3 className="text-lg font-semibold leading-tight text-primary [overflow-wrap:anywhere]">{getRunName(run)}</h3>
+          <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">
+            {run.evaluated_component_name || getComponentId(run)} · {formatTimestamp(run.created_at)}
+          </p>
         </div>
-        <dl className="divide-y divide-border border-y border-border text-xs">
-          {([
-            ['Component', run.evaluated_component_name || getComponentId(run)],
-            ['Model', [run.model_provider, run.model_id].filter(Boolean).join(' · ') || 'Not returned'],
-            ['Created', formatTimestamp(run.created_at)],
-            ['Updated', formatTimestamp(run.updated_at)],
-            ['Result', getResultLabel(run)]
-          ] as const).map(([label, value]) => (
-            <div key={label} className="flex items-baseline justify-between gap-3 py-2">
-              <dt className="shrink-0 text-muted">{label}</dt>
-              <dd className="min-w-0 text-right font-medium text-primary [overflow-wrap:anywhere]">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-y border-border py-2.5 text-sm">
+          <span className="font-semibold text-primary">Result</span>
+          <span className="font-mono text-xs text-primary [overflow-wrap:anywhere]">{getResultLabel(run)}</span>
+        </div>
         {([
-          ['Explanation', getReportedText(run.eval_data.reason ?? run.eval_data.reasoning)],
-          ['Expected output', getReportedText(run.eval_data.expected_output ?? run.eval_input?.expected_output)],
-          ['Actual output', getReportedText(run.eval_data.actual_output ?? run.eval_input?.actual_output)]
+          ['Explanation', run.eval_data.reason ?? run.eval_data.reasoning],
+          ['Input', run.eval_input?.input ?? run.eval_data.input],
+          ['Expected output', run.eval_data.expected_output ?? run.eval_input?.expected_output],
+          ['Actual output', run.eval_data.actual_output ?? run.eval_input?.actual_output]
         ] as const).map(([label, value]) => (
           <div key={label}>
             <h4 className="mb-1 text-xs font-semibold text-primary">{label}</h4>
-            <p className={value ? 'whitespace-pre-wrap border-l-2 border-brand/40 bg-accent/60 px-3 py-2 text-sm text-primary [overflow-wrap:anywhere]' : 'text-xs text-muted'}>
-              {value || 'Not returned'}
-            </p>
+            {value == null || (typeof value === 'string' && !value.trim()) ? (
+              <p className="text-xs text-muted">Not returned</p>
+            ) : (
+              <div className="max-h-48 overflow-auto whitespace-pre-wrap border-l-2 border-brand/40 bg-accent/60 px-3 py-2 text-sm text-primary [overflow-wrap:anywhere]">
+                {formatValue(value)}
+              </div>
+            )}
           </div>
         ))}
-        {run.eval_input != null && <JsonDetails label="Evaluation input" value={run.eval_input} />}
-        <JsonDetails label="Evaluation result data" value={run.eval_data} />
+        <details className="rounded-lg border border-border bg-background">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-primary">Run metadata and raw data</summary>
+          <div className="space-y-2 border-t border-border p-2">
+            <dl className="divide-y divide-border text-xs">
+              {([
+                ['Run ID', run.id],
+                ['Component ID', getComponentId(run)],
+                ['Model', [run.model_provider, run.model_id].filter(Boolean).join(' · ') || 'Not returned'],
+                ['Updated', formatTimestamp(run.updated_at)]
+              ] as const).map(([label, value]) => (
+                <div key={label} className="flex items-baseline justify-between gap-3 py-2">
+                  <dt className="shrink-0 text-muted">{label}</dt>
+                  <dd className="min-w-0 text-right font-medium text-primary [overflow-wrap:anywhere]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {run.eval_input != null && <JsonDetails label="Evaluation input" value={run.eval_input} />}
+            <JsonDetails label="Evaluation result data" value={run.eval_data} />
+          </div>
+        </details>
       </div>
     ) : (
       <div className="rounded-lg border border-primary/10 p-4 text-sm text-muted">
@@ -237,6 +251,7 @@ const EvaluationPanel = ({
     setDetail(null)
     getEvaluationRunAPI(selectedEndpoint, runIdQuery, dbId || undefined, authToken, controller.signal)
       .then((response) => {
+        if (response.id !== runIdQuery) throw new Error('AgentOS returned a different evaluation run.')
         if (!controller.signal.aborted) setDetail(response)
       })
       .catch((reason: unknown) => {
@@ -253,6 +268,8 @@ const EvaluationPanel = ({
   const runs = pageData?.data || []
   const totalPages = Math.max(1, pageData?.meta.total_pages || 1)
   const totalCount = pageData?.meta.total_count ?? runs.length
+  const hasFilters = Boolean(typeQuery || componentTypeQuery || componentIdQuery || modelIdQuery)
+  const showInspector = runs.length > 0 || Boolean(runIdQuery)
   const applyFilters = () => {
     void setComponentIdQuery(componentIdInput.trim() || null)
     void setModelIdQuery(modelIdInput.trim() || null)
@@ -280,7 +297,7 @@ const EvaluationPanel = ({
           applyFilters()
         }}
       >
-        <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(8rem,0.6fr)_minmax(8rem,0.8fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] xl:items-end">
+        <div className={styles.evaluationFilters}>
           <label className="block min-w-0 text-[11px] font-medium text-muted">
             Evaluation type
             <select
@@ -303,10 +320,8 @@ const EvaluationPanel = ({
               onChange={(event) => {
                 const nextType = event.target.value ? event.target.value as (typeof COMPONENT_TYPES)[number] : null
                 void setComponentTypeQuery(nextType)
-                if (!nextType) {
-                  setComponentIdInput('')
-                  void setComponentIdQuery(null)
-                }
+                setComponentIdInput('')
+                void setComponentIdQuery(null)
                 void setPageQuery(1)
                 void setRunIdQuery(null)
               }}
@@ -336,7 +351,7 @@ const EvaluationPanel = ({
             />
           </label>
           <div className="flex min-w-0 gap-2">
-            <Button type="submit" variant="outline" className="h-10 min-w-0 flex-1 xl:flex-none">
+            <Button type="submit" variant="outline" className="h-10 min-w-0 flex-1">
               <Search className="size-3.5" /> Filter
             </Button>
             <Button type="button" variant="outline" className="h-10" onClick={clearFilters}>Clear</Button>
@@ -344,7 +359,7 @@ const EvaluationPanel = ({
         </div>
       </form>
 
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 min-[1000px]:grid-cols-[minmax(0,1fr)_clamp(235px,22vw,314px)]">
+      <div className={styles.details} data-inspector={showInspector}>
         <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
             <div className="min-w-0">
@@ -363,8 +378,8 @@ const EvaluationPanel = ({
           ) : runs.length === 0 ? (
             <div className="space-y-2 px-5 py-9 text-center text-sm text-muted">
               <ListChecks aria-hidden="true" className="mx-auto size-9 rounded-md bg-accent p-2 text-brand" />
-              <p className="font-semibold text-primary">{typeQuery || componentTypeQuery || componentIdQuery || modelIdQuery ? 'No evaluation runs match these filters.' : 'No native evaluation runs for this database.'}</p>
-              <p>AgentOS returned an empty result.</p>
+              <p className="font-semibold text-primary">{hasFilters ? 'No evaluation runs match these filters.' : 'No native evaluation runs for this database.'}</p>
+              {hasFilters && <Button type="button" variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -384,14 +399,14 @@ const EvaluationPanel = ({
                           type="button"
                           aria-pressed={runIdQuery === run.id}
                           onClick={() => void setRunIdQuery(run.id)}
-                          className="text-left text-sm font-semibold text-brand underline-offset-2 hover:underline [overflow-wrap:anywhere]"
+                          className="text-left text-sm font-semibold text-brand underline underline-offset-2 [overflow-wrap:anywhere]"
                         >
                           {getRunName(run)}
                         </button>
                         <p className="mt-0.5 text-muted [overflow-wrap:anywhere]">{run.evaluated_component_name || getComponentId(run)}</p>
                       </td>
                       <td className="px-3 py-2.5">{run.eval_type.replaceAll('_', ' ')}</td>
-                      <td className="px-3 py-2.5 font-mono">{getResultLabel(run)}</td>
+                      <td className="px-3 py-2.5 font-mono [overflow-wrap:anywhere]">{getResultLabel(run)}</td>
                       <td className="px-3 py-2.5 text-muted">{formatTimestamp(run.created_at)}</td>
                     </tr>
                   ))}
@@ -400,7 +415,7 @@ const EvaluationPanel = ({
             </div>
           )}
 
-          {pageData && !listError && (
+          {pageData && !listError && (totalPages > 1 || page > 1) && (
             <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border p-2">
               <Button type="button" variant="ghost" size="sm" disabled={page <= 1} onClick={() => void setPageQuery(Math.max(1, page - 1))}>
                 <ChevronLeft className="size-3.5" /> Previous
@@ -413,7 +428,9 @@ const EvaluationPanel = ({
           )}
         </section>
 
-        {(runs.length > 0 || runIdQuery) && <EvaluationDetails run={detail} loading={detailLoading} error={detailError} onRetry={onRetry} />}
+        {showInspector && (
+          <EvaluationDetails run={runIdQuery && detail?.id === runIdQuery ? detail : null} loading={detailLoading} error={detailError} onRetry={onRetry} />
+        )}
       </div>
     </div>
   )

@@ -6,11 +6,12 @@ import { getQueueJobsAPI, getQueueStatsAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { QueueJobsPage, QueueStats } from '@/types/os'
 import { useStore } from '@/store'
+import { systemRequestSignal } from './systemReads'
 
 type LoadState<T> =
-  | { status: 'loading'; data?: T }
-  | { status: 'success'; data: T }
-  | { status: 'error'; error: string; data?: T }
+  | { status: 'loading'; data?: T; checkedAt?: string }
+  | { status: 'success'; data: T; checkedAt: string }
+  | { status: 'error'; error: string; data?: T; checkedAt: string }
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Unable to load AgentOS Queue data.'
@@ -21,29 +22,34 @@ const formatTimestamp = (value?: string | number) => {
   return Number.isNaN(date.getTime()) ? 'Not returned' : date.toLocaleString()
 }
 
-const QueuePanel = () => {
+const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
   const { selectedEndpoint, authToken } = useStore()
   const [stats, setStats] = useState<LoadState<QueueStats>>({ status: 'loading' })
   const [jobs, setJobs] = useState<LoadState<QueueJobsPage>>({ status: 'loading' })
   const [page, setPage] = useState(1)
-  const [refreshKey, setRefreshKey] = useState(0)
+  const [statsRetryKey, setStatsRetryKey] = useState(0)
+  const [jobsRetryKey, setJobsRetryKey] = useState(0)
 
   const loadStats = useCallback((signal: AbortSignal) => {
-    setStats((current) => ({ status: 'loading', data: current.data }))
-    void getQueueStatsAPI(selectedEndpoint, authToken, signal).then(
-      (data) => setStats({ status: 'success', data }),
+    setStats((current) => ({ ...current, status: 'loading' }))
+    void getQueueStatsAPI(selectedEndpoint, authToken, systemRequestSignal(signal)).then(
+      (data) => {
+        if (!signal.aborted) setStats({ status: 'success', data, checkedAt: new Date().toLocaleString() })
+      },
       (error) => {
-        if (!signal.aborted) setStats((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
+        if (!signal.aborted) setStats((current) => ({ status: 'error', error: errorMessage(error), data: current.data, checkedAt: new Date().toLocaleString() }))
       }
     )
   }, [selectedEndpoint, authToken])
 
   const loadJobs = useCallback((signal: AbortSignal) => {
-    setJobs((current) => ({ status: 'loading', data: current.data }))
+    setJobs((current) => ({ ...current, status: 'loading' }))
     void getQueueJobsAPI(selectedEndpoint, page, authToken, signal).then(
-      (data) => setJobs({ status: 'success', data }),
+      (data) => {
+        if (!signal.aborted) setJobs({ status: 'success', data, checkedAt: new Date().toLocaleString() })
+      },
       (error) => {
-        if (!signal.aborted) setJobs((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
+        if (!signal.aborted) setJobs((current) => ({ status: 'error', error: errorMessage(error), data: current.data, checkedAt: new Date().toLocaleString() }))
       }
     )
   }, [selectedEndpoint, page, authToken])
@@ -52,16 +58,18 @@ const QueuePanel = () => {
     const controller = new AbortController()
     loadStats(controller.signal)
     return () => controller.abort()
-  }, [loadStats, refreshKey])
+  }, [loadStats, refreshKey, statsRetryKey])
 
   useEffect(() => {
     const controller = new AbortController()
     loadJobs(controller.signal)
     return () => controller.abort()
-  }, [loadJobs, refreshKey])
+  }, [loadJobs, refreshKey, jobsRetryKey])
 
-  const refresh = () => setRefreshKey((current) => current + 1)
+  const refreshStats = () => setStatsRetryKey((current) => current + 1)
+  const refreshJobs = () => setJobsRetryKey((current) => current + 1)
   const totalPages = Math.max(1, jobs.data?.meta.total_pages ?? 1)
+  const currentJobsPage = jobs.data?.meta.page === page ? jobs.data : undefined
   const numericCounts = Object.entries(stats.data?.counts ?? {})
     .sort(([left], [right]) => left.localeCompare(right))
 
@@ -73,11 +81,11 @@ const QueuePanel = () => {
             <Activity className="size-4" />
           </span>
           <div className="min-w-0">
-            <h2 className="break-words text-sm font-medium text-primary">Durable Queue</h2>
-            <p className="mt-1 break-words text-[11px] text-muted">Read-only GET /queue/stats and paginated GET /queue/jobs. Job payloads and errors are not displayed.</p>
+            <h3 className="text-base font-semibold text-primary">Queue counts</h3>
+            <p className="mt-1 break-words text-xs text-muted">GET /queue/stats{stats.checkedAt && ` · Checked ${stats.checkedAt}`}</p>
           </div>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={refresh}>
+        <Button type="button" variant="outline" size="sm" onClick={refreshStats} disabled={stats.status === 'loading'} aria-label="Refresh queue counts">
           <RefreshCw className="size-3.5" /> Refresh
         </Button>
       </header>
@@ -85,7 +93,7 @@ const QueuePanel = () => {
       {stats.status === 'error' && (
         <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">
           <p className="break-words">Queue stats: {stats.error}</p>
-          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={refresh}>Retry</Button>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={refreshStats}>Retry queue counts</Button>
         </div>
       )}
       {stats.data && (
@@ -110,32 +118,38 @@ const QueuePanel = () => {
       <div className="space-y-3 border-t border-primary/10 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-medium text-primary">Queue jobs</h3>
-            {jobs.data && <p className="mt-1 text-[10px] text-muted">{jobs.data.meta.total_count} total · Page {jobs.data.meta.page} of {totalPages}</p>}
+            <h3 className="text-base font-semibold text-primary">Queue jobs</h3>
+            <p className="mt-1 text-xs text-muted">GET /queue/jobs{jobs.checkedAt && ` · Checked ${jobs.checkedAt}`}</p>
+            {currentJobsPage && <p className="mt-1 text-xs text-muted">{currentJobsPage.meta.total_count} total · Page {page} of {totalPages}</p>}
           </div>
-          {jobs.data && jobs.data.meta.total_pages > 1 && (
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" aria-label="Previous Queue jobs page" disabled={page <= 1 || jobs.status === 'loading'} onClick={() => setPage((current) => Math.max(1, current - 1))}>
-                <ChevronLeft className="size-3.5" /> Previous
-              </Button>
-              <Button type="button" variant="outline" size="sm" aria-label="Next Queue jobs page" disabled={page >= totalPages || jobs.status === 'loading'} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>
-                Next <ChevronRight className="size-3.5" />
-              </Button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {(page > 1 || totalPages > 1) && (
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" size="sm" aria-label="Previous Queue jobs page" disabled={page <= 1 || jobs.status === 'loading'} onClick={() => setPage((current) => Math.max(1, current - 1))}>
+                  <ChevronLeft className="size-3.5" /> Previous
+                </Button>
+                <Button type="button" variant="outline" size="sm" aria-label="Next Queue jobs page" disabled={page >= totalPages || jobs.status === 'loading'} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>
+                  Next <ChevronRight className="size-3.5" />
+                </Button>
+              </div>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={refreshJobs} disabled={jobs.status === 'loading'} aria-label="Refresh queue jobs">
+              <RefreshCw className="size-3.5" /> Refresh
+            </Button>
+          </div>
         </div>
 
         {jobs.status === 'error' && (
           <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">
             <p className="break-words">Queue jobs: {jobs.error}</p>
-            <Button type="button" variant="outline" size="sm" className="mt-2" onClick={refresh}>Retry</Button>
+            <Button type="button" variant="outline" size="sm" className="mt-2" onClick={refreshJobs}>Retry queue jobs</Button>
           </div>
         )}
-        {jobs.status === 'loading' && !jobs.data && <p className="text-xs text-muted">Loading Queue jobs…</p>}
-        {jobs.data && jobs.data.data.length === 0 && <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">No Queue jobs were returned for this page.</p>}
-        {jobs.data && jobs.data.data.length > 0 && (
+        {jobs.status === 'loading' && !currentJobsPage && <p className="text-xs text-muted">Loading Queue jobs…</p>}
+        {currentJobsPage && currentJobsPage.data.length === 0 && <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">No Queue jobs were returned for this page.</p>}
+        {currentJobsPage && currentJobsPage.data.length > 0 && (
           <ul className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-            {jobs.data.data.map((job) => (
+            {currentJobsPage.data.map((job) => (
               <li key={job.id} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="break-all font-mono text-[10px] text-muted" title={job.id}>Job {job.id.slice(0, 12)}</p>

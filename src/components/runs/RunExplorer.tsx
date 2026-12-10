@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, History, RefreshCw, Workflow as WorkflowIcon } from 'lucide-react'
-import { parseAsInteger, parseAsString, useQueryState, useQueryStates } from 'nuqs'
+import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, RefreshCw, Workflow as WorkflowIcon } from 'lucide-react'
+import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs'
 
 import {
   getAllSessionsAPI,
@@ -27,6 +27,8 @@ import {
 } from '@/types/os'
 
 const PAGE_SIZE = 5
+const scopeControlClass = 'mt-1.5 h-10 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm font-normal text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const filterControlClass = 'mt-1.5 h-9 w-full min-w-0 rounded-md border border-input bg-card px-2 text-xs font-normal text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const RUN_STATUS_VALUES = [
   'CANCELLED',
   'COMPLETED',
@@ -91,20 +93,20 @@ const disclosureLabel = (label: string, value: unknown) =>
 const statusTone = (status?: string) => {
   const normalized = status?.toUpperCase() || ''
   if (normalized === 'COMPLETED' || normalized === 'SUCCESS') {
-    return 'border-positive/30 bg-positive/10 text-positive'
+    return 'bg-positive/10 text-positive'
   }
   if (normalized === 'FAILED' || normalized === 'ERROR') {
-    return 'border-destructive/30 bg-destructive/10 text-destructive'
+    return 'bg-destructive/10 text-destructive'
   }
   if (normalized === 'CANCELLED' || normalized === 'CANCELED') {
-    return 'border-primary/20 bg-primary/5 text-muted'
+    return 'bg-primary/10 text-muted'
   }
-  return 'border-primary/20 bg-primary/5 text-primary'
+  return 'bg-accent text-primary'
 }
 
 const StatusBadge = ({ status }: { status?: string }) => (
   <span
-    className={`inline-flex max-w-full items-center rounded-full border px-2 py-1 text-[10px] font-medium uppercase tracking-wide ${statusTone(status)}`}
+    className={`inline-flex max-w-full items-center rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${statusTone(status)}`}
   >
     {status || 'UNKNOWN'}
   </span>
@@ -137,10 +139,10 @@ const JsonDisclosure = ({
   value: unknown
 }) => (
   <details className="min-w-0 rounded-xl border border-primary/10 bg-background">
-    <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-primary">
+    <summary className="cursor-pointer rounded-xl px-3 py-2 text-xs font-medium text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
       {label}
     </summary>
-    <pre className="max-h-[28rem] min-w-0 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 p-3 font-mono text-[10px] leading-5 text-muted">
+    <pre className="max-h-[28rem] min-w-0 overflow-auto whitespace-pre-wrap border-t border-primary/10 p-3 font-mono text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       {formatPayload(value)}
     </pre>
   </details>
@@ -205,25 +207,36 @@ const summarizeStepOutcomes = (steps?: WorkflowStepResult[] | null) => {
 
 const RunExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
-  const [dbId, setDbId] = useQueryState('db_id')
-  const [sessionTypeQuery, setSessionTypeQuery] = useQueryState('session_type')
+  const [query, setQuery] = useQueryStates({
+    db_id: parseAsString,
+    session_type: parseAsString,
+    component_id: parseAsString,
+    runs_page: parseAsInteger.withDefault(1),
+    session_id: parseAsString,
+    run_id: parseAsString,
+    runs_created_after: parseAsString,
+    runs_created_before: parseAsString,
+    runs_status: parseAsString
+  })
+  const {
+    db_id: dbId,
+    session_type: sessionTypeQuery,
+    component_id: componentIdQuery,
+    runs_page: requestedPage,
+    session_id: selectedSessionId,
+    run_id: selectedRunId,
+    runs_created_after: createdAfterQuery,
+    runs_created_before: createdBeforeQuery,
+    runs_status: runStatusQuery
+  } = query
   const componentType: SessionComponentType =
     sessionTypeQuery === 'agent' ||
     sessionTypeQuery === 'team' ||
     sessionTypeQuery === 'workflow'
       ? sessionTypeQuery
       : 'workflow'
-  const [componentIdQuery, setComponentIdQuery] = useQueryState('component_id')
   const selectedComponentId = componentIdQuery || ''
-  const [page, setPage] = useQueryState(
-    'runs_page',
-    parseAsInteger.withDefault(1)
-  )
-  const [selectedSessionId, setSelectedSessionId] = useQueryState('session_id')
-  const [selectedRunId, setSelectedRunId] = useQueryState('run_id')
-  const [createdAfterQuery, setCreatedAfterQuery] = useQueryState('runs_created_after', parseAsString)
-  const [createdBeforeQuery, setCreatedBeforeQuery] = useQueryState('runs_created_before', parseAsString)
-  const [runStatusQuery, setRunStatusQuery] = useQueryState('runs_status', parseAsString)
+  const page = Math.max(1, requestedPage)
   const [, setTraceQuery] = useQueryStates(
     {
       view: parseAsString,
@@ -258,11 +271,7 @@ const RunExplorer = () => {
     key: string
     run: SessionRunRecord
   } | null>(null)
-  const [componentsLoading, setComponentsLoading] = useState(true)
   const [databasesLoading, setDatabasesLoading] = useState(false)
-  const [sessionsLoading, setSessionsLoading] = useState(false)
-  const [runsLoading, setRunsLoading] = useState(false)
-  const [compactionsLoading, setCompactionsLoading] = useState(false)
   const [componentsError, setComponentsError] = useState('')
   const [databasesError, setDatabasesError] = useState('')
   const [sessionsError, setSessionsError] = useState('')
@@ -273,6 +282,7 @@ const RunExplorer = () => {
     message: string
   } | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [databasesRetry, setDatabasesRetry] = useState(0)
   const [runsRetry, setRunsRetry] = useState(0)
   const [runDetailsRetry, setRunDetailsRetry] = useState(0)
   const [compactionsRetry, setCompactionsRetry] = useState(0)
@@ -283,8 +293,12 @@ const RunExplorer = () => {
   const [componentsLoadedKey, setComponentsLoadedKey] = useState('')
   const [sessionsLoadedKey, setSessionsLoadedKey] = useState('')
   const [runsLoadedKey, setRunsLoadedKey] = useState('')
-  const componentsRequestKey = `${selectedEndpoint}|${componentType}`
-  const sessionsQueryKey = `${componentsRequestKey}|${selectedComponentId}|${dbId || ''}|${page}`
+  const [compactionsLoadedKey, setCompactionsLoadedKey] = useState('')
+  const sessionHistoryRef = useRef<HTMLElement>(null)
+  const runHistoryRef = useRef<HTMLElement>(null)
+  const runDetailsRef = useRef<HTMLElement>(null)
+  const componentsRequestKey = JSON.stringify([selectedEndpoint, componentType, refreshKey])
+  const sessionsQueryKey = JSON.stringify([componentsRequestKey, selectedComponentId, dbId, page])
   const priorSessionsQueryKey = useRef(sessionsQueryKey)
   const workflowSessionLookupId = useRef(selectedSessionId)
   if (priorSessionsQueryKey.current !== sessionsQueryKey) {
@@ -292,13 +306,14 @@ const RunExplorer = () => {
     workflowSessionLookupId.current = selectedSessionId
   }
   const runDetailsKey = JSON.stringify([
-    componentsRequestKey, selectedComponentId, dbId, selectedSessionId, selectedRunId, authToken
+    componentsRequestKey, selectedComponentId, dbId, selectedSessionId, selectedRunId, runDetailsRetry
   ])
   const runDetails = runDetailsResult?.key === runDetailsKey ? runDetailsResult.run : null
   const runDetailsError = runDetailsFailure?.key === runDetailsKey ? runDetailsFailure.message : ''
+  const normalizedRunStatus = runStatusQuery ? normalizeRunStatus(runStatusQuery) : null
   const runsQueryKey = JSON.stringify([
     componentsRequestKey, selectedComponentId, dbId, selectedSessionId,
-    createdAfterQuery, createdBeforeQuery, runStatusQuery
+    createdAfterQuery, createdBeforeQuery, normalizedRunStatus, runsRetry
   ])
   const hasActiveRunFilters = Boolean(createdAfterQuery || createdBeforeQuery || runStatusQuery)
   const invalidCreatedAfterQuery = Boolean(
@@ -307,74 +322,72 @@ const RunExplorer = () => {
   const invalidCreatedBeforeQuery = Boolean(
     createdBeforeQuery && !toDateTimeInputValue(createdBeforeQuery)
   )
-  const unsupportedRunStatusQuery = Boolean(runStatusQuery && !normalizeRunStatus(runStatusQuery))
-  const selectedComponent = components.find(
+  const unsupportedRunStatusQuery = Boolean(runStatusQuery && !normalizedRunStatus)
+  const reversedDateRange = Boolean(createdAfterQuery && createdBeforeQuery &&
+    new Date(createdAfterQuery) > new Date(createdBeforeQuery))
+  const invalidRunFilter = invalidCreatedAfterQuery || invalidCreatedBeforeQuery ||
+    unsupportedRunStatusQuery || reversedDateRange
+  const componentsLoading = isEndpointActive && componentsLoadedKey !== componentsRequestKey
+  const currentComponentsError = !componentsLoading ? componentsError : ''
+  const currentComponents = componentsLoadedKey === componentsRequestKey ? components : []
+  const selectedComponent = currentComponents.find(
     (component) => component.id === selectedComponentId
   )
-  const selectedSession = sessionsLoadedKey === sessionsQueryKey
-    ? sessions.find((session) => session.session_id === selectedSessionId)
-    : undefined
+  const currentSessions = sessionsLoadedKey === sessionsQueryKey ? sessions : []
+  const selectedSession = currentSessions.find((session) => session.session_id === selectedSessionId)
+  const sessionsLoading = Boolean(isEndpointActive && selectedComponent && sessionsLoadedKey !== sessionsQueryKey)
   const selectedSessionType: SessionComponentType =
     selectedSession?.session_type === 'agent' || selectedSession?.session_type === 'team'
       ? selectedSession.session_type
       : componentType
   const currentRuns = runsLoadedKey === runsQueryKey ? runs : []
+  const showWorkItem = componentType === 'workflow' || currentRuns.some(workItemForRun)
+  const runsLoading = Boolean(isEndpointActive && selectedSession && runsLoadedKey !== runsQueryKey && !invalidRunFilter)
+  const currentRunsError = runsLoadedKey === runsQueryKey ? runsError : ''
+  const compactionsQueryKey = JSON.stringify([componentsRequestKey, dbId, selectedSessionId, selectedSessionType, compactionsRetry])
+  const compactionsLoading = Boolean(isEndpointActive && selectedSession && compactionsLoadedKey !== compactionsQueryKey)
+  const currentCompactions = compactionsLoadedKey === compactionsQueryKey ? compactions : []
+  const currentCompactionsError = compactionsLoadedKey === compactionsQueryKey ? compactionsError : ''
   const componentNotFound =
     Boolean(selectedComponentId) &&
     componentsLoadedKey === componentsRequestKey &&
-    !componentsError &&
+    !currentComponentsError &&
     !selectedComponent
   const sessionNotFound =
     Boolean(selectedSessionId) &&
     sessionsLoadedKey === sessionsQueryKey &&
     !sessionsError &&
     !selectedSession
-  const directRunLookup = Boolean(
-    selectedComponent &&
-    selectedSessionId &&
-    selectedRunId &&
-    !selectedSession &&
-    !sessionsLoading &&
-    sessionsLoadedKey === sessionsQueryKey
-  )
-  const runDetailLookupReady = Boolean(selectedSession) || directRunLookup
+  const runDetailLookupReady = Boolean(selectedComponent && selectedSessionId && selectedRunId)
+  const directRunLookup = runDetailLookupReady && !selectedSession
 
   useEffect(() => {
-    if (!sessionTypeQuery) void setSessionTypeQuery('workflow')
-    else if (!['agent', 'team', 'workflow'].includes(sessionTypeQuery)) {
-      void setSessionTypeQuery('workflow')
+    if (sessionTypeQuery !== componentType || requestedPage !== page) {
+      void setQuery({ session_type: componentType, runs_page: page })
     }
-  }, [sessionTypeQuery, setSessionTypeQuery])
+  }, [componentType, sessionTypeQuery, requestedPage, page, setQuery])
 
   useEffect(() => {
     setCreatedAfterInput(toDateTimeInputValue(createdAfterQuery))
     setCreatedBeforeInput(toDateTimeInputValue(createdBeforeQuery))
     setRunStatusInput(runStatusQuery || '')
-
-    if (invalidCreatedAfterQuery || invalidCreatedBeforeQuery) {
-      setRunFilterError('An invalid run date filter was removed from the URL.')
-      if (invalidCreatedAfterQuery) void setCreatedAfterQuery(null)
-      if (invalidCreatedBeforeQuery) void setCreatedBeforeQuery(null)
-    }
-  }, [createdAfterQuery, createdBeforeQuery, runStatusQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, setCreatedAfterQuery, setCreatedBeforeQuery])
+    setRunFilterError('')
+  }, [createdAfterQuery, createdBeforeQuery, runStatusQuery])
 
   useEffect(() => {
     if (!runStatusQuery) return
     const normalizedStatus = normalizeRunStatus(runStatusQuery)
     if (normalizedStatus && normalizedStatus !== runStatusQuery) {
-      void setRunStatusQuery(normalizedStatus)
+      void setQuery({ runs_status: normalizedStatus })
     }
-  }, [runStatusQuery, setRunStatusQuery])
+  }, [runStatusQuery, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
     setComponents([])
     setComponentsLoadedKey('')
     setComponentsError('')
-    setComponentsLoading(true)
-
     if (!isEndpointActive) {
-      setComponentsLoading(false)
       return () => controller.abort()
     }
 
@@ -391,6 +404,7 @@ const RunExplorer = () => {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
+          setComponentsLoadedKey(componentsRequestKey)
           setComponentsError(
             error instanceof Error
               ? error.message
@@ -398,10 +412,6 @@ const RunExplorer = () => {
           )
         }
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setComponentsLoading(false)
-      })
-
     return () => controller.abort()
   }, [selectedEndpoint, authToken, isEndpointActive, componentType, componentsRequestKey, refreshKey])
 
@@ -416,8 +426,8 @@ const RunExplorer = () => {
     ) {
       return
     }
-    void setComponentIdQuery(components[0].id)
-  }, [components, componentsError, componentsLoadedKey, componentsLoading, componentsRequestKey, isEndpointActive, selectedComponentId, setComponentIdQuery])
+    void setQuery({ component_id: components[0].id })
+  }, [components, componentsError, componentsLoadedKey, componentsLoading, componentsRequestKey, isEndpointActive, selectedComponentId, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -446,7 +456,7 @@ const RunExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey, databasesRetry])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -454,10 +464,7 @@ const RunExplorer = () => {
     setSessionsLoadedKey('')
     setPagination(null)
     setSessionsError('')
-    setSessionsLoading(true)
-
     if (!isEndpointActive || !selectedComponentId || !selectedComponent) {
-      setSessionsLoading(false)
       return () => controller.abort()
     }
 
@@ -479,11 +486,14 @@ const RunExplorer = () => {
         ))
       .then((response) => {
         if (controller.signal.aborted) return
+        const lastPage = Math.max(1, response.meta?.total_pages ?? 1)
+        const responsePage = Math.max(1, Math.min(response.meta?.page ?? page, lastPage))
+        if (responsePage !== page) {
+          void setQuery({ runs_page: responsePage })
+          return
+        }
         setSessions(response.data ?? [])
         setPagination(response.meta)
-        if (componentType === 'workflow' && response.meta?.page && response.meta.page !== page) {
-          void setPage(response.meta.page)
-        }
         setSessionsLoadedKey(sessionsQueryKey)
       })
       .catch((error: unknown) => {
@@ -496,12 +506,8 @@ const RunExplorer = () => {
           )
         }
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setSessionsLoading(false)
-      })
-
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, components, page, refreshKey, sessionsQueryKey, setPage])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, page, sessionsQueryKey, setQuery])
 
   useEffect(() => {
     if (
@@ -514,26 +520,20 @@ const RunExplorer = () => {
     ) {
       return
     }
-    void setSelectedSessionId(sessions[0].session_id)
-  }, [isEndpointActive, sessions, sessionsError, sessionsLoadedKey, sessionsLoading, sessionsQueryKey, selectedSessionId, setSelectedSessionId])
+    void setQuery({ session_id: sessions[0].session_id })
+  }, [isEndpointActive, sessions, sessionsError, sessionsLoadedKey, sessionsLoading, sessionsQueryKey, selectedSessionId, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
     setRuns([])
     setRunsLoadedKey('')
     setRunsError('')
-    setRunsLoading(true)
-
     if (
       !isEndpointActive ||
       !selectedSessionId ||
-      sessionsLoading ||
       !selectedSession ||
-      invalidCreatedAfterQuery ||
-      invalidCreatedBeforeQuery ||
-      unsupportedRunStatusQuery
+      invalidRunFilter
     ) {
-      setRunsLoading(false)
       return () => controller.abort()
     }
 
@@ -547,7 +547,7 @@ const RunExplorer = () => {
       {
         createdAfter: createdAfterQuery || undefined,
         createdBefore: createdBeforeQuery || undefined,
-        status: runStatusQuery || undefined
+        status: normalizedRunStatus || undefined
       }
     )
       .then((items) => {
@@ -557,6 +557,7 @@ const RunExplorer = () => {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
+          setRunsLoadedKey(runsQueryKey)
           setRunsError(
             error instanceof Error
               ? error.message
@@ -564,12 +565,8 @@ const RunExplorer = () => {
           )
         }
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setRunsLoading(false)
-      })
-
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, sessionsLoading, createdAfterQuery, createdBeforeQuery, invalidCreatedAfterQuery, invalidCreatedBeforeQuery, runStatusQuery, unsupportedRunStatusQuery, refreshKey, runsRetry, runsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, createdAfterQuery, createdBeforeQuery, invalidRunFilter, normalizedRunStatus, runsQueryKey])
 
   const applyRunFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -595,10 +592,13 @@ const RunExplorer = () => {
     }
 
     setRunFilterError('')
-    void setCreatedAfterQuery(createdAfter)
-    void setCreatedBeforeQuery(createdBefore)
-    void setRunStatusQuery(runStatus)
-    void setSelectedRunId(null)
+    if (createdAfter === createdAfterQuery && createdBefore === createdBeforeQuery && runStatus === runStatusQuery) return
+    void setQuery({
+      runs_created_after: createdAfter,
+      runs_created_before: createdBefore,
+      runs_status: runStatus,
+      run_id: null
+    }, { history: 'push' })
   }
 
   const clearRunFilters = () => {
@@ -606,20 +606,20 @@ const RunExplorer = () => {
     setCreatedBeforeInput('')
     setRunStatusInput('')
     setRunFilterError('')
-    void setCreatedAfterQuery(null)
-    void setCreatedBeforeQuery(null)
-    void setRunStatusQuery(null)
-    void setSelectedRunId(null)
+    void setQuery({
+      runs_created_after: null,
+      runs_created_before: null,
+      runs_status: null,
+      run_id: null
+    }, { history: 'push' })
   }
 
   useEffect(() => {
     const controller = new AbortController()
     setCompactions([])
+    setCompactionsLoadedKey('')
     setCompactionsError('')
-    setCompactionsLoading(true)
-
     if (!isEndpointActive || !selectedSessionId || sessionsLoading || !selectedSession) {
-      setCompactionsLoading(false)
       return () => controller.abort()
     }
 
@@ -632,21 +632,20 @@ const RunExplorer = () => {
       controller.signal
     )
       .then((items) => {
-        if (!controller.signal.aborted) setCompactions(items)
+        if (controller.signal.aborted) return
+        setCompactions(items)
+        setCompactionsLoadedKey(compactionsQueryKey)
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
+          setCompactionsLoadedKey(compactionsQueryKey)
           setCompactionsError(
             error instanceof Error ? error.message : 'Unable to load session compactions.'
           )
         }
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setCompactionsLoading(false)
-      })
-
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, refreshKey, compactionsRetry])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, compactionsQueryKey])
 
   useEffect(() => {
     if (
@@ -659,8 +658,8 @@ const RunExplorer = () => {
     ) {
       return
     }
-    void setSelectedRunId(runs[0].run_id)
-  }, [isEndpointActive, runs, runsError, runsLoadedKey, runsLoading, runsQueryKey, selectedRunId, setSelectedRunId])
+    void setQuery({ run_id: runs[0].run_id })
+  }, [isEndpointActive, runs, runsError, runsLoadedKey, runsLoading, runsQueryKey, selectedRunId, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -708,16 +707,35 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, refreshKey, runDetailsRetry, runDetailsKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, runDetailsKey])
 
   const databaseIds = Array.from(
     new Set([
       ...sessionDatabaseIds,
-      ...components.flatMap((component) => (component.db_id ? [component.db_id] : [])),
+      ...currentComponents.flatMap((component) => (component.db_id ? [component.db_id] : [])),
       ...(dbId ? [dbId] : [])
     ])
   ).sort((left, right) => left.localeCompare(right))
-  const pageCount = Math.max(1, pagination?.total_pages || 1)
+  const currentPagination = sessionsLoadedKey === sessionsQueryKey ? pagination : null
+  const pageCount = Math.max(1, currentPagination?.total_pages || 1)
+  const changeSessionPage = (nextPage: number) => {
+    void setQuery({ runs_page: nextPage, session_id: null, run_id: null }, { history: 'push' })
+  }
+  const chooseSession = (sessionId: string) => {
+    if (sessionId && sessionId !== selectedSessionId) {
+      void setQuery({ session_id: sessionId, run_id: null }, { history: 'push' })
+    }
+  }
+  const returnToRunHistory = () => {
+    if (!selectedSession) {
+      void setQuery({ session_id: null, run_id: null, runs_page: 1 }, { history: 'push' })
+      sessionHistoryRef.current?.focus()
+      return
+    }
+    const selectedRow = runHistoryRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+    const historyTarget = selectedRow ?? runHistoryRef.current
+    historyTarget?.focus()
+  }
   const openRunTraces = (runId: string) => {
     void setTraceQuery({
       view: 'observability',
@@ -766,438 +784,742 @@ const RunExplorer = () => {
     : []
 
   return (
-    <main className="m-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/10 px-5 py-4 sm:px-6 sm:py-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <History className="size-5 shrink-0 text-primary" />
-            <h1 className="text-lg font-medium text-primary">Sessions &amp; Runs</h1>
+    <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+      <div className="mx-auto min-w-0 max-w-[100rem] space-y-4 px-3 py-4 sm:px-6 sm:py-6">
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-semibold tracking-tight text-primary sm:text-4xl">
+              Sessions &amp; Runs
+            </h1>
+            <p className="mt-1.5 text-sm text-muted">
+              Browse recorded runs and follow their workflow paths or traces.
+            </p>
           </div>
-          <p className="mt-1 text-xs leading-5 text-muted">
-            Browse Agent, Team and Workflow sessions with their recorded runs.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setRefreshKey((current) => current + 1)}
-        >
-          <RefreshCw className="size-3.5" />
-          Refresh
-        </Button>
-      </header>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setRefreshKey((value) => value + 1)}
+          >
+            <RefreshCw className="size-3.5" />
+            Refresh
+          </Button>
+        </header>
 
-      {!isEndpointActive && !componentsLoading ? (
-        <div className="flex min-h-48 flex-1 items-center justify-center px-5 text-center text-sm text-muted">
-          Connect to AgentOS to browse sessions and runs.
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="grid min-w-0 grid-cols-1 items-start gap-4 p-4 xl:grid-cols-[16rem_minmax(0,1fr)]">
-            <aside className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/30 p-4" aria-label="Session history">
-              <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
-                Session type
-                <select
-                  value={componentType}
-                  onChange={(event) => {
-                    const nextType = event.target.value as SessionComponentType
-                    void setSessionTypeQuery(nextType)
-                    void setComponentIdQuery(null)
-                    void setSelectedSessionId(null)
-                    void setSelectedRunId(null)
-                    void setPage(1)
-                    setComponents([])
-                    setComponentsLoading(true)
-                  }}
-                  disabled={componentsLoading}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="agent">Agent</option>
-                  <option value="team">Team</option>
-                  <option value="workflow">Workflow</option>
-                </select>
-              </label>
-
-              <label className="mt-3 block text-[11px] font-medium uppercase tracking-wide text-muted">
-                {componentTypeLabel[componentType]}
-                <select
-                  value={selectedComponent ? selectedComponentId : ''}
-                  onChange={(event) => {
-                    void setComponentIdQuery(event.target.value || null)
-                    void setSelectedSessionId(null)
-                    void setSelectedRunId(null)
-                    void setPage(1)
-                  }}
-                  disabled={componentsLoading || components.length === 0}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {componentsLoading && (
-                    <option value="">Loading {componentTypeLabel[componentType].toLowerCase()}s…</option>
-                  )}
-                  {!componentsLoading && components.length > 0 && !selectedComponent && (
-                    <option value="">
-                      {selectedComponentId
-                        ? `${componentTypeLabel[componentType]} not found`
-                        : `Select a ${componentTypeLabel[componentType].toLowerCase()}`}
-                    </option>
-                  )}
-                  {!componentsLoading && components.length === 0 && (
-                    <option value="">No {componentTypeLabel[componentType].toLowerCase()}s available</option>
-                  )}
-                  {components.map((component) => (
-                    <option key={component.id} value={component.id}>
-                      {component.name || component.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="mt-3 block text-[11px] font-medium uppercase tracking-wide text-muted">
-                Database
-                <select
-                  value={dbId || ''}
-                  onChange={(event) => {
-                    void setDbId(event.target.value || null)
-                    void setPage(1)
-                    void setSelectedSessionId(null)
-                    void setSelectedRunId(null)
-                  }}
-                  disabled={databasesLoading}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="">AgentOS default</option>
-                  {databaseIds.map((databaseId) => (
-                    <option key={databaseId} value={databaseId}>
-                      {databaseId}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {databasesError && (
-                <p role="status" className="mt-2 break-words text-[10px] text-destructive">
-                  Database list unavailable; AgentOS default remains usable. {databasesError}
-                </p>
-              )}
-
-              {componentsError && (
-                <div className="mt-3">
-                  <ErrorState
-                    message={componentsError}
-                    onRetry={() => setRefreshKey((current) => current + 1)}
-                  />
-                </div>
-              )}
-
-              <div className="mt-5 flex items-center justify-between gap-2">
-                <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
-                  Sessions
-                </h2>
-                <span className="text-[10px] text-muted">
-                  {pagination?.total_count ?? (sessionsLoading ? '…' : 0)} total
-                </span>
-              </div>
-
-              {sessionsLoading ? (
-                <p className="py-5 text-xs text-muted">
-                  Loading {componentTypeLabel[componentType].toLowerCase()} sessions…
-                </p>
-              ) : sessionsError ? (
-                <div className="mt-3">
-                  <ErrorState
-                    message={sessionsError}
-                    onRetry={() => setRefreshKey((current) => current + 1)}
-                  />
-                </div>
-              ) : componentNotFound ? (
-                <p role="status" className="py-5 text-xs leading-5 text-muted">
-                  The requested {componentTypeLabel[componentType].toLowerCase()} was not found in this AgentOS. Choose another component to continue.
-                </p>
-              ) : sessions.length === 0 ? (
-                <p className="py-5 text-xs leading-5 text-muted">
-                  {sessionNotFound && selectedRunId
-                    ? 'This session is not on the current page. Loading the exact run from its session and run IDs.'
-                    : sessionNotFound
-                      ? 'The requested session was not found in this database or page. Choose another session to continue.'
-                    : selectedComponentId
-                      ? `No ${componentTypeLabel[componentType].toLowerCase()} sessions found for this component.`
-                      : `Select a ${componentTypeLabel[componentType].toLowerCase()} to view its recorded sessions.`}
-                </p>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  {sessionNotFound && (
-                    <p role="status" className="rounded-lg border border-primary/10 p-2 text-[10px] leading-4 text-muted">
-                      {selectedRunId
-                        ? 'The session list does not include this ID. The exact run detail is loaded separately using the selected database and session type.'
-                        : 'The requested session is not on this page or is not available in the selected database. Choose a session below.'}
-                    </p>
-                  )}
-                  {sessions.map((session) => (
-                    <button
-                      key={session.session_id}
-                      type="button"
-                      onClick={() => {
-                        if (selectedSessionId === session.session_id) return
-                        void setSelectedSessionId(session.session_id, { history: 'push' })
-                        void setSelectedRunId(null, { history: 'push' })
-                      }}
-                      aria-pressed={selectedSessionId === session.session_id}
-                      className={`w-full min-w-0 rounded-xl border p-3 text-left transition-colors ${selectedSessionId === session.session_id ? 'border-primary/40 bg-accent' : 'border-primary/10 bg-background hover:bg-accent/60'}`}
-                    >
-                      <span className="block break-words text-sm font-medium text-primary">
-                        {session.session_name || 'Unnamed session'}
-                      </span>
-                      <span className="mt-1 block break-all font-mono text-[10px] text-muted">
-                        {session.session_id}
-                      </span>
-                      {componentType === 'workflow' && session.session_type && session.session_type !== 'workflow' && (
-                        <span className="mt-1 block text-[10px] text-muted">
-                          Workflow run is stored in a {session.session_type} session.
-                        </span>
-                      )}
-                      <span className="mt-2 flex items-center gap-1 text-[10px] text-muted">
-                        <Clock3 className="size-3 shrink-0" />
-                        {formatTimestamp(session.created_at)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="mt-4 flex items-center justify-between gap-2 border-t border-primary/10 pt-3">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={page <= 1 || sessionsLoading}
-                  onClick={() => {
-                    void setPage(Math.max(1, page - 1))
-                    void setSelectedSessionId(null)
-                    void setSelectedRunId(null)
-                  }}
-                >
-                  <ChevronLeft className="size-3.5" />
-                  Previous
-                </Button>
-                <span className="text-[10px] text-muted">
-                  Page {pagination?.page ?? page} of {pageCount}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={page >= pageCount || sessionsLoading}
-                  onClick={() => {
-                    void setPage(Math.min(pageCount, page + 1))
-                    void setSelectedSessionId(null)
-                    void setSelectedRunId(null)
-                  }}
-                >
-                  Next
-                  <ChevronRight className="size-3.5" />
-                </Button>
-              </div>
-            </aside>
-
-            <section className="min-w-0 space-y-4">
-              {selectedSession ? (
-                <div className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                        {componentTypeLabel[componentType]} session
-                      </div>
-                      <h2 className="mt-1 break-words text-base font-medium text-primary">
-                        {selectedSession.session_name || 'Unnamed session'}
-                      </h2>
-                      <p className="mt-1 break-all font-mono text-[10px] text-muted">
-                        {selectedSession.session_id}
-                      </p>
-                    </div>
-                    <div className="text-right text-[10px] text-muted">
-                      <div>{selectedComponent?.name || selectedComponentId}</div>
-                      <div className="mt-1 break-all font-mono">{selectedComponentId}</div>
-                      <div className="mt-1 break-all">DB {dbId || 'AgentOS default'}</div>
-                      {componentType === 'workflow' && selectedSession.session_type && selectedSession.session_type !== 'workflow' && (
-                        <div className="mt-1">Stored as {selectedSession.session_type} session</div>
-                      )}
-                      <div className="mt-1">
-                        {formatTimestamp(selectedSession.created_at)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <JsonDisclosure label="Full session record" value={selectedSession} />
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-                  {sessionNotFound && selectedRunId
-                    ? 'This session is not on the current page. The selected run is looked up directly from AgentOS.'
-                    : sessionNotFound
-                      ? 'The selected session was not found for the current database and page. Select another session from the list.'
-                    : sessionsLoading
-                      ? 'Loading sessions…'
-                      : `Select a session to inspect its ${componentTypeLabel[componentType].toLowerCase()} runs.`}
-                </div>
-              )}
-
-              {selectedSessionId && (selectedSession || directRunLookup) && (
-                <div className="min-w-0 space-y-4">
-                  {selectedSession && (
-                    <section className="min-w-0 rounded-xl border border-primary/10" aria-labelledby="run-history-heading">
-                      <div className="flex items-center justify-between gap-3 border-b border-primary/10 px-4 py-3 sm:px-5">
-                        <h2 id="run-history-heading" className="text-sm font-semibold text-primary">
-                          Run history
-                        </h2>
-                        <span className="text-xs text-muted">
-                          {runsLoading ? 'Loading' : runsLoadedKey === runsQueryKey ? `${currentRuns.length} shown` : null}
-                        </span>
-                      </div>
-                      <form className="flex flex-wrap items-end gap-3 border-b border-primary/10 px-4 py-3 sm:px-5" onSubmit={applyRunFilters}>
-                          <label className="block text-[10px] font-medium text-muted">
-                            Status
-                            <input
-                              type="text"
-                              value={runStatusInput}
-                              onChange={(event) => setRunStatusInput(event.target.value)}
-                              placeholder="Any status"
-                              list="run-status-options"
-                              aria-label="Filter runs by exact status"
-                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            />
-                            <datalist id="run-status-options">
-                              {RUN_STATUS_VALUES.map((status) => <option key={status} value={status} />)}
-                            </datalist>
-                          </label>
-                          <label className="block text-[10px] font-medium text-muted">
-                            Created after
-                            <input
-                              type="datetime-local"
-                              value={createdAfterInput}
-                              onChange={(event) => setCreatedAfterInput(event.target.value)}
-                              aria-label="Filter runs created after this local date and time"
-                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            />
-                          </label>
-                          <label className="block text-[10px] font-medium text-muted">
-                            Created before
-                            <input
-                              type="datetime-local"
-                              value={createdBeforeInput}
-                              onChange={(event) => setCreatedBeforeInput(event.target.value)}
-                              aria-label="Filter runs created before this local date and time"
-                              className="mt-1 h-9 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-2 text-xs normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            />
-                          </label>
-                          <div className="flex flex-wrap gap-2">
-                            <Button type="submit" variant="outline" size="sm" disabled={runsLoading}>
-                              Apply filters
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              disabled={!hasActiveRunFilters && !createdAfterInput && !createdBeforeInput && !runStatusInput}
-                              onClick={clearRunFilters}
-                            >
-                              Clear
-                            </Button>
-                          </div>
-                          {runFilterError && (
-                            <p role="alert" className="basis-full text-xs leading-4 text-destructive">
-                              {runFilterError}
-                            </p>
-                          )}
-                      </form>
-                      {runsLoading ? (
-                        <p className="px-5 py-4 text-xs text-muted">Loading runs…</p>
-                      ) : unsupportedRunStatusQuery ? (
-                        <p role="alert" className="px-5 py-4 text-xs text-destructive">
-                          Unsupported AgentOS status. Use: {RUN_STATUS_VALUES.join(', ')}.
-                        </p>
-                      ) : runsError ? (
-                        <div className="px-5 py-4">
-                          <ErrorState
-                            message={runsError}
-                            onRetry={() => setRunsRetry((current) => current + 1)}
-                          />
-                        </div>
-                      ) : currentRuns.length === 0 ? (
-                        <p className="px-5 py-4 text-xs text-muted">
-                          {hasActiveRunFilters
-                            ? 'No runs match the selected status and date filters.'
-                            : 'No runs are recorded for this session.'}
-                        </p>
-                      ) : (
-                        <div className="max-h-64 overflow-auto rounded-b-xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" tabIndex={0} role="region" aria-label="Run history table">
-                          <table className="w-full min-w-[26rem] table-fixed text-left text-xs">
-                            <thead className="sticky top-0 bg-background text-muted">
-                              <tr>
-                                <th scope="col" className="w-[36%] px-4 py-2.5 font-medium">Run</th>
-                                {componentType === 'workflow' && <th scope="col" className="px-3 py-2.5 font-medium">Work item</th>}
-                                <th scope="col" className="w-36 px-3 py-2.5 font-medium">Created</th>
-                                <th scope="col" className="w-28 px-3 py-2.5 font-medium">Status</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-primary/10">
-                              {currentRuns.map((run) => {
-                                const selected = selectedRunId === run.run_id
-                                return (
-                                  <tr key={run.run_id} className={selected ? 'bg-accent' : 'hover:bg-primaryAccent/40'}>
-                                    <th scope="row" className="px-4 py-3 font-normal">
-                                      <button
-                                        type="button"
-                                        aria-pressed={selected}
-                                        aria-controls="selected-run-details"
-                                        onClick={() => void setSelectedRunId(run.run_id, { history: 'push' })}
-                                        className="break-all rounded text-left font-mono font-medium text-primary underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-                                      >
-                                        {run.run_id}
-                                      </button>
-                                    </th>
-                                    {componentType === 'workflow' && (
-                                      <td className="break-words px-3 py-3 text-muted">
-                                        {workItemForRun(run) || <span aria-label="Not returned">—</span>}
-                                      </td>
-                                    )}
-                                    <td className="px-3 py-3 text-muted">{formatTimestamp(run.created_at)}</td>
-                                    <td className="px-3 py-3"><StatusBadge status={run.status} /></td>
-                                  </tr>
-                                )
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </section>
-                  )}
-
-                  <div id="selected-run-details" className="min-w-0 space-y-4" key={selectedRunId}>
-                    {runDetailsError && (
-                      <ErrorState
-                        message={runDetailsError}
-                        onRetry={() => setRunDetailsRetry((current) => current + 1)}
-                      />
+        {!isEndpointActive ? (
+          <div className="flex min-h-48 items-center justify-center rounded-xl border border-primary/10 bg-card px-5 text-center text-sm text-muted">
+            Connect to AgentOS to browse sessions and runs.
+          </div>
+        ) : (
+          <>
+            <section
+              className="min-w-0 rounded-xl border border-primary/10 bg-card"
+              aria-label="Run history filters"
+            >
+              <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3 p-4">
+                <label className="min-w-0 text-xs font-medium text-muted">
+                  Session type
+                  <select
+                    value={componentType}
+                    onChange={(event) =>
+                      void setQuery(
+                        {
+                          session_type: event.target.value,
+                          component_id: null,
+                          session_id: null,
+                          run_id: null,
+                          runs_page: 1
+                        },
+                        { history: 'push' }
+                      )
+                    }
+                    className={scopeControlClass}
+                  >
+                    <option value="agent">Agent</option>
+                    <option value="team">Team</option>
+                    <option value="workflow">Workflow</option>
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs font-medium text-muted">
+                  {componentTypeLabel[componentType]}
+                  <select
+                    value={selectedComponent ? selectedComponentId : ''}
+                    onChange={(event) =>
+                      void setQuery(
+                        {
+                          component_id: event.target.value || null,
+                          session_id: null,
+                          run_id: null,
+                          runs_page: 1
+                        },
+                        { history: 'push' }
+                      )
+                    }
+                    disabled={
+                      componentsLoading || currentComponents.length === 0
+                    }
+                    className={scopeControlClass}
+                  >
+                    {!selectedComponent && (
+                      <option value="">
+                        {componentsLoading
+                          ? 'Loading…'
+                          : componentNotFound
+                            ? 'Component not found'
+                            : 'Select a component'}
+                      </option>
                     )}
-                    {selectedRunId && !runDetails && !runDetailsError ? (
-                      <div role="status" className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
+                    {currentComponents.map((component) => (
+                      <option key={component.id} value={component.id}>
+                        {component.name || component.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs font-medium text-muted">
+                  Database
+                  <select
+                    value={dbId || ''}
+                    onChange={(event) =>
+                      void setQuery(
+                        {
+                          db_id: event.target.value || null,
+                          session_id: null,
+                          run_id: null,
+                          runs_page: 1
+                        },
+                        { history: 'push' }
+                      )
+                    }
+                    disabled={databasesLoading}
+                    className={scopeControlClass}
+                  >
+                    <option value="">AgentOS default</option>
+                    {databaseIds.map((databaseId) => (
+                      <option key={databaseId} value={databaseId}>
+                        {databaseId}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {databasesError && (
+                  <div className="col-span-full">
+                    <ErrorState
+                      message={`Database list unavailable. AgentOS default remains usable. ${databasesError}`}
+                      onRetry={() => setDatabasesRetry((value) => value + 1)}
+                    />
+                  </div>
+                )}
+                {currentComponentsError && (
+                  <div className="col-span-full">
+                    <ErrorState
+                      message={currentComponentsError}
+                      onRetry={() => setRefreshKey((value) => value + 1)}
+                    />
+                  </div>
+                )}
+              </div>
+              <form
+                className="flex min-w-0 flex-wrap items-end gap-3 border-t border-primary/10 p-4"
+                onSubmit={applyRunFilters}
+              >
+                <label className="min-w-0 flex-[1_1_8rem] text-xs font-medium text-muted">
+                  Status
+                  <select
+                    value={runStatusInput}
+                    onChange={(event) => setRunStatusInput(event.target.value)}
+                    className={filterControlClass}
+                  >
+                    <option value="">Any status</option>
+                    {runStatusInput && !normalizeRunStatus(runStatusInput) && (
+                      <option value={runStatusInput}>Unsupported status</option>
+                    )}
+                    {RUN_STATUS_VALUES.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="min-w-0 flex-[1_1_11rem] text-xs font-medium text-muted">
+                  Created after
+                  <input
+                    type="datetime-local"
+                    value={createdAfterInput}
+                    onChange={(event) =>
+                      setCreatedAfterInput(event.target.value)
+                    }
+                    className={filterControlClass}
+                  />
+                </label>
+                <label className="min-w-0 flex-[1_1_11rem] text-xs font-medium text-muted">
+                  Created before
+                  <input
+                    type="datetime-local"
+                    value={createdBeforeInput}
+                    onChange={(event) =>
+                      setCreatedBeforeInput(event.target.value)
+                    }
+                    className={filterControlClass}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    disabled={!selectedSession}
+                  >
+                    Apply filters
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={
+                      !hasActiveRunFilters &&
+                      !createdAfterInput &&
+                      !createdBeforeInput &&
+                      !runStatusInput
+                    }
+                    onClick={clearRunFilters}
+                  >
+                    Clear
+                  </Button>
+                </div>
+                {runFilterError && (
+                  <p
+                    role="alert"
+                    className="basis-full text-xs leading-4 text-destructive"
+                  >
+                    {runFilterError}
+                  </p>
+                )}
+              </form>
+            </section>
+
+            <div className="grid min-w-0 items-start gap-4 min-[900px]:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)]">
+              <aside
+                ref={sessionHistoryRef}
+                tabIndex={-1}
+                className="min-w-0 rounded-xl border border-primary/10 bg-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                aria-labelledby="session-history-heading"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-primary/10 px-4 py-3">
+                  <h2
+                    id="session-history-heading"
+                    className="text-base font-semibold text-primary"
+                  >
+                    Sessions
+                  </h2>
+                  {currentPagination && (
+                    <span className="rounded bg-primaryAccent px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                      {currentPagination.total_count} total
+                    </span>
+                  )}
+                </div>
+                {sessionsLoading || componentsLoading ? (
+                  <p role="status" className="p-4 text-sm text-muted">
+                    Loading sessions…
+                  </p>
+                ) : sessionsLoadedKey === sessionsQueryKey && sessionsError ? (
+                  <div className="p-3">
+                    <ErrorState
+                      message={sessionsError}
+                      onRetry={() => setRefreshKey((value) => value + 1)}
+                    />
+                  </div>
+                ) : componentNotFound ? (
+                  <p role="status" className="p-4 text-sm text-muted">
+                    The requested component was not found. Choose another
+                    component to continue.
+                  </p>
+                ) : !currentSessions.length ? (
+                  <p className="p-4 text-sm text-muted">
+                    {selectedComponent
+                      ? 'No sessions were found for this component and database.'
+                      : 'Select a component to view its sessions.'}
+                  </p>
+                ) : (
+                  <>
+                    <label className="block min-w-0 px-4 py-3 text-xs font-medium text-muted min-[900px]:hidden">
+                      Session
+                      <select
+                        value={selectedSession?.session_id || ''}
+                        onChange={(event) => chooseSession(event.target.value)}
+                        aria-controls="run-history"
+                        className={scopeControlClass}
+                      >
+                        {!selectedSession && (
+                          <option value="">Select a session</option>
+                        )}
+                        {currentSessions.map((session) => (
+                          <option
+                            key={session.session_id}
+                            value={session.session_id}
+                          >
+                            {session.session_name || 'Unnamed session'} ·{' '}
+                            {formatTimestamp(session.created_at)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <ul className="hidden divide-y divide-primary/10 min-[900px]:block">
+                      {currentSessions.map((session) => (
+                        <li key={session.session_id} className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => chooseSession(session.session_id)}
+                            aria-pressed={
+                              selectedSessionId === session.session_id
+                            }
+                            aria-controls="run-history"
+                            className={
+                              'block w-full min-w-0 border-l-2 px-3 py-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ' +
+                              (selectedSessionId === session.session_id
+                                ? 'border-ring bg-accent'
+                                : 'border-transparent hover:bg-primaryAccent/50')
+                            }
+                          >
+                            <span className="block text-sm font-medium text-primary [overflow-wrap:anywhere]">
+                              {session.session_name || 'Unnamed session'}
+                            </span>
+                            <span
+                              className="mt-0.5 block truncate font-mono text-[10px] text-muted"
+                              title={session.session_id}
+                            >
+                              {session.session_id}
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted">
+                              <span className="inline-flex min-w-0 items-center gap-1">
+                                <Clock3
+                                  className="size-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                {formatTimestamp(session.created_at)}
+                              </span>
+                              {componentType === 'workflow' &&
+                                session.session_type && (
+                                  <span className="rounded bg-primaryAccent px-1.5 py-0.5 capitalize">
+                                    {session.session_type} storage
+                                  </span>
+                                )}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {(currentPagination || page > 1) && (
+                  <nav
+                    className="flex items-center justify-between gap-1 border-t border-primary/10 px-2 py-2"
+                    aria-label="Session pagination"
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Previous session page"
+                      disabled={page <= 1 || sessionsLoading}
+                      onClick={() => changeSessionPage(Math.max(1, page - 1))}
+                    >
+                      <ChevronLeft className="size-4" />
+                    </Button>
+                    <span className="text-xs text-muted">
+                      Page {page}{currentPagination && ` of ${pageCount}`}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Next session page"
+                      disabled={page >= pageCount || sessionsLoading}
+                      onClick={() =>
+                        changeSessionPage(Math.min(pageCount, page + 1))
+                      }
+                    >
+                      <ChevronRight className="size-4" />
+                    </Button>
+                  </nav>
+                )}
+              </aside>
+
+              <div className="grid min-w-0 items-start gap-4 min-[1280px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+                <div className="min-w-0 space-y-4">
+                  <section
+                    id="run-history"
+                    ref={runHistoryRef}
+                    tabIndex={-1}
+                    className="min-w-0 rounded-xl border border-primary/10 bg-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    aria-labelledby="run-history-heading"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 px-4 py-3">
+                      <div className="min-w-0">
+                        <h2
+                          id="run-history-heading"
+                          className="text-base font-semibold text-primary [overflow-wrap:anywhere]"
+                        >
+                          {selectedComponent?.name || 'Run history'}
+                        </h2>
+                        {selectedSession && (
+                          <p className="mt-0.5 text-xs text-muted [overflow-wrap:anywhere]">
+                            {selectedSession.session_name || 'Unnamed session'}
+                            {componentType === 'workflow' &&
+                              ` · ${componentTypeLabel[selectedSessionType]} storage`}
+                          </p>
+                        )}
+                      </div>
+                      {selectedSession && !invalidRunFilter && !currentRunsError && (
+                        <span className="rounded bg-primaryAccent px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                          {runsLoading
+                            ? 'Loading…'
+                            : currentRuns.length +
+                              (currentRuns.length === 1 ? ' run' : ' runs')}
+                        </span>
+                      )}
+                    </div>
+                    {!selectedSession ? (
+                      <p role="status" className="px-4 py-5 text-sm text-muted">
+                        {sessionsLoading || componentsLoading
+                          ? 'Loading sessions…'
+                          : directRunLookup
+                            ? 'The requested session is outside the list. Its exact run appears in Run details.'
+                            : sessionNotFound
+                              ? 'This session is unavailable on the current page. Choose a session to see its runs.'
+                              : 'Select a session to see its runs.'}
+                      </p>
+                    ) : invalidRunFilter ? (
+                      <p
+                        role="alert"
+                        className="px-4 py-5 text-sm text-destructive"
+                      >
+                        {unsupportedRunStatusQuery
+                          ? 'The URL specifies an unsupported status. Choose a status or clear the filters.'
+                          : 'The URL specifies an invalid date range. Enter a valid range or clear the filters.'}
+                      </p>
+                    ) : runsLoading ? (
+                      <p role="status" className="px-4 py-5 text-sm text-muted">
+                        Loading runs…
+                      </p>
+                    ) : currentRunsError ? (
+                      <div className="p-4">
+                        <ErrorState
+                          message={currentRunsError}
+                          onRetry={() => setRunsRetry((value) => value + 1)}
+                        />
+                      </div>
+                    ) : !currentRuns.length ? (
+                      <p className="px-4 py-5 text-sm text-muted">
+                        {hasActiveRunFilters
+                          ? 'No runs match these filters.'
+                          : 'No runs are recorded for this session.'}
+                      </p>
+                    ) : (
+                      <div
+                        className="max-h-[28rem] overflow-auto rounded-b-xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Run history table"
+                      >
+                        <table className="w-full table-fixed text-left text-xs sm:min-w-[25rem]">
+                          <thead className="sticky top-0 z-10 bg-primaryAccent text-muted">
+                            <tr>
+                              <th
+                                scope="col"
+                                className="px-3 py-2.5 font-medium sm:w-[36%] sm:px-4"
+                              >
+                                Run
+                              </th>
+                              {showWorkItem && (
+                                <th
+                                  scope="col"
+                                  className="hidden px-2 py-2.5 font-medium sm:table-cell"
+                                >
+                                  Work item
+                                </th>
+                              )}
+                              <th
+                                scope="col"
+                                className="hidden w-[25%] px-2 py-2.5 font-medium sm:table-cell"
+                                title="Local time"
+                              >
+                                Created
+                              </th>
+                              <th
+                                scope="col"
+                                className="w-[6.5rem] px-2 py-2.5 font-medium"
+                              >
+                                Status
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-primary/10">
+                            {currentRuns.map((run) => {
+                              const selected = selectedRunId === run.run_id
+                              const workItem = workItemForRun(run)
+                              const createdAt = formatTimestamp(run.created_at)
+                              return (
+                                <tr
+                                  key={run.run_id}
+                                  className={
+                                    selected
+                                      ? 'bg-accent'
+                                      : 'hover:bg-primaryAccent/50'
+                                  }
+                                >
+                                  <th
+                                    scope="row"
+                                    className="px-3 py-3 font-normal sm:px-4"
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-pressed={selected}
+                                      aria-controls="selected-run-details"
+                                      onClick={() => {
+                                        if (!selected) {
+                                          void setQuery(
+                                            { run_id: run.run_id },
+                                            { history: 'push' }
+                                          )
+                                        }
+                                        runDetailsRef.current?.focus()
+                                      }}
+                                      className="rounded text-left font-mono font-semibold text-brand underline underline-offset-4 [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                                    >
+                                      {run.run_id}
+                                    </button>
+                                    <span className="mt-1 block text-[11px] text-muted [overflow-wrap:anywhere] sm:hidden">
+                                      {workItem && <>{workItem} · </>}
+                                      {createdAt}
+                                    </span>
+                                  </th>
+                                  {showWorkItem && (
+                                    <td className="hidden px-2 py-3 text-muted [overflow-wrap:anywhere] sm:table-cell">
+                                      {workItem || (
+                                        <span aria-label="Not returned">—</span>
+                                      )}
+                                    </td>
+                                  )}
+                                  <td className="hidden px-2 py-3 font-mono text-muted sm:table-cell">
+                                    {createdAt}
+                                  </td>
+                                  <td className="px-2 py-3">
+                                    <StatusBadge status={run.status} />
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                  {selectedSession && (
+                    <details
+                      key={`session-${selectedSession.session_id}`}
+                      className="min-w-0 rounded-xl border border-primary/10 bg-card"
+                    >
+                      <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                        Session record
+                      </summary>
+                      <div className="space-y-3 border-t border-primary/10 p-4 text-xs">
+                        <dl className="grid min-w-0 gap-2">
+                          <div>
+                            <dt className="text-muted">Session ID</dt>
+                            <dd className="mt-0.5 font-mono text-primary [overflow-wrap:anywhere]">
+                              {selectedSession.session_id}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted">Storage type</dt>
+                            <dd className="mt-0.5 text-primary">
+                              {componentTypeLabel[selectedSessionType]}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted">Created</dt>
+                            <dd className="mt-0.5 text-primary">
+                              {formatTimestamp(selectedSession.created_at)}
+                            </dd>
+                          </div>
+                        </dl>
+                        <JsonDisclosure
+                          label="Full session record"
+                          value={selectedSession}
+                        />
+                      </div>
+                    </details>
+                  )}
+                  {selectedSessionId && selectedSession && (
+                    <details
+                      key={`compactions-${selectedSessionId}`}
+                      className="min-w-0 rounded-xl border border-primary/10 bg-card"
+                      aria-labelledby="session-compactions-heading"
+                    >
+                      <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:px-5">
+                        <span id="session-compactions-heading">
+                          Session compactions
+                        </span>
+                        <span className="ml-2 text-xs font-normal text-muted">
+                          {compactionsLoading
+                            ? 'Loading'
+                            : currentCompactionsError
+                              ? 'Error'
+                              : `${currentCompactions.length} recorded`}
+                        </span>
+                      </summary>
+                      <div className="border-t border-primary/10 px-4 pb-4 sm:px-5">
+                        {compactionsLoading ? (
+                          <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                            Loading session compactions…
+                          </p>
+                        ) : currentCompactionsError ? (
+                          <div className="mt-3">
+                            <ErrorState
+                              message={currentCompactionsError}
+                              onRetry={() =>
+                                setCompactionsRetry((current) => current + 1)
+                              }
+                            />
+                          </div>
+                        ) : currentCompactions.length === 0 ? (
+                          <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                            No compactions are recorded for this session.
+                          </p>
+                        ) : (
+                          <ul className="mt-3 grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
+                            {currentCompactions.map((compaction, index) => (
+                              <li
+                                key={
+                                  compaction.id ||
+                                  `${compaction.run_id || 'compaction'}-${index}`
+                                }
+                                className="min-w-0 rounded-lg border border-primary/10 bg-background p-3"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-xs font-medium text-primary">
+                                    Compaction {index + 1}
+                                  </span>
+                                  <span className="text-[10px] text-muted">
+                                    {compaction.archived
+                                      ? 'Archived history available'
+                                      : 'Archived history unavailable'}
+                                  </span>
+                                </div>
+                                <dl className="mt-2 grid min-w-0 grid-cols-2 gap-2 text-[10px]">
+                                  <div className="min-w-0">
+                                    <dt className="text-muted">
+                                      Messages compacted
+                                    </dt>
+                                    <dd className="mt-0.5 break-words text-primary">
+                                      {compaction.messages_compacted ??
+                                        'Not returned'}
+                                    </dd>
+                                  </div>
+                                  <div className="min-w-0">
+                                    <dt className="text-muted">
+                                      Tokens before → after
+                                    </dt>
+                                    <dd className="mt-0.5 break-words text-primary">
+                                      {compaction.tokens_before ?? '—'} →{' '}
+                                      {compaction.tokens_after ?? '—'}
+                                    </dd>
+                                  </div>
+                                  <div className="col-span-2 min-w-0">
+                                    <dt className="text-muted">Created</dt>
+                                    <dd className="mt-0.5 break-words text-primary">
+                                      {compaction.created_at
+                                        ? new Date(
+                                            compaction.created_at
+                                          ).toLocaleString()
+                                        : 'Time not recorded'}
+                                    </dd>
+                                  </div>
+                                  {compaction.run_id && (
+                                    <div className="col-span-2 min-w-0">
+                                      <dt className="text-muted">Run ID</dt>
+                                      <dd className="mt-0.5 break-all font-mono text-primary">
+                                        {compaction.run_id}
+                                      </dd>
+                                    </div>
+                                  )}
+                                </dl>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <p className="mt-2 text-[10px] text-muted">
+                          This API returns compaction metadata only; it does not
+                          expose summary text or archived messages.
+                        </p>
+                      </div>
+                    </details>
+                  )}
+                </div>
+                <section
+                  id="selected-run-details"
+                  ref={runDetailsRef}
+                  tabIndex={-1}
+                  className="min-w-0 space-y-3 rounded-xl border border-t-2 border-primary/10 border-t-brand bg-card p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:p-4"
+                  aria-labelledby="run-details-heading"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2
+                      id="run-details-heading"
+                      className="text-base font-semibold text-primary"
+                    >
+                      Run details
+                    </h2>
+                    {(selectedSession || directRunLookup) && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={returnToRunHistory}
+                      >
+                        <ChevronLeft className="size-3.5" aria-hidden="true" />
+                        {selectedSession ? 'Run history' : 'Session list'}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="min-w-0 space-y-3" key={runDetailsKey}>
+                    {runDetailsError && (
+                      <>
+                        <p className="font-mono text-xs text-muted [overflow-wrap:anywhere]">
+                          {selectedRunId}
+                        </p>
+                        <ErrorState
+                          message={runDetailsError}
+                          onRetry={() =>
+                            setRunDetailsRetry((current) => current + 1)
+                          }
+                        />
+                      </>
+                    )}
+                    {runDetailLookupReady && !runDetails && !runDetailsError ? (
+                      <div
+                        role="status"
+                        className="rounded-xl border border-primary/10 p-5 text-sm text-muted"
+                      >
                         Loading run details…
                       </div>
                     ) : runDetails ? (
                       <>
-                        <div className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
+                        <div className="min-w-0 space-y-3 border-t border-primary/10 pt-3">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                                Run details
-                              </div>
-                              <h2 className="mt-1 break-all font-mono text-sm text-primary">
+                              <h3 className="font-mono text-sm text-primary [overflow-wrap:anywhere]">
                                 {runDetails.run_id}
-                              </h2>
+                              </h3>
                               <p className="mt-1 break-words text-xs text-muted">
-                                {selectedComponent?.name || runDetails.workflow_id || runDetails.agent_id || runDetails.team_id || selectedComponentId}
+                                {selectedComponent?.name ||
+                                  runDetails.workflow_id ||
+                                  runDetails.agent_id ||
+                                  runDetails.team_id ||
+                                  selectedComponentId}
+                                {workItemForRun(runDetails) &&
+                                  ' · ' + workItemForRun(runDetails)}
                                 {' · '}
                                 {formatTimestamp(runDetails.created_at)}
                               </p>
@@ -1205,42 +1527,45 @@ const RunExplorer = () => {
                             <StatusBadge status={runDetails.status} />
                           </div>
 
-                          <div className="mt-4 flex flex-wrap gap-2">
+                          <div className="flex flex-wrap gap-2">
+                            {componentType === 'workflow' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() =>
+                                  openWorkflowRun(runDetails.run_id)
+                                }
+                              >
+                                <WorkflowIcon className="size-3.5" /> View
+                                workflow path
+                              </Button>
+                            )}
                             <Button
                               type="button"
                               variant="outline"
                               size="sm"
                               onClick={() => openRunTraces(runDetails.run_id)}
                             >
-                              <Activity className="size-3.5" /> View traces for this run
+                              <Activity className="size-3.5" /> View traces for
+                              this run
                             </Button>
-                            {componentType === 'workflow' && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => openWorkflowRun(runDetails.run_id)}
-                              >
-                                <WorkflowIcon className="size-3.5" /> View workflow path
-                              </Button>
-                            )}
                           </div>
 
-                          <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
+                          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
                             {runSummary.map(([label, value]) => (
                               <div
                                 key={label}
                                 className="min-w-0 rounded-lg border border-primary/10 bg-primaryAccent/30 p-3"
                               >
-                                <div className="text-[10px] uppercase text-muted">
+                                <dt className="text-[10px] uppercase text-muted">
                                   {label}
-                                </div>
-                                <div className="mt-1 break-words text-base font-medium text-primary">
+                                </dt>
+                                <dd className="mt-1 text-sm font-medium text-primary [overflow-wrap:anywhere]">
                                   {value}
-                                </div>
+                                </dd>
                               </div>
                             ))}
-                          </div>
+                          </dl>
                         </div>
 
                         {(hasRunError || runIsError) && (
@@ -1259,96 +1584,138 @@ const RunExplorer = () => {
                                 </p>
                               ) : (
                                 <div className="mt-2">
-                                  <JsonDisclosure label="Run error details" value={runError} />
+                                  <JsonDisclosure
+                                    label="Run error details"
+                                    value={runError}
+                                  />
                                 </div>
                               )
                             ) : (
                               <p className="mt-2 text-xs leading-5 text-destructive">
-                                AgentOS marked this run as ERROR but did not return a run-level error detail. Any returned step errors and events are shown below.
+                                AgentOS marked this run as ERROR but did not
+                                return a run-level error detail. Any returned
+                                step errors and events are shown below.
                               </p>
                             )}
                           </section>
                         )}
 
-                        <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5" aria-labelledby="run-context-heading">
-                          <h3 id="run-context-heading" className="text-xs font-medium uppercase tracking-wide text-primary">
+                        <section
+                          className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5"
+                          aria-labelledby="run-context-heading"
+                        >
+                          <h3
+                            id="run-context-heading"
+                            className="text-xs font-medium uppercase tracking-wide text-primary"
+                          >
                             Run input and output
                           </h3>
-                          <p className="mt-1 text-[11px] text-muted">
-                            Values are shown only when AgentOS returned them for this run.
-                          </p>
                           <div className="mt-3 space-y-2">
-                            {runDetails.run_input !== undefined ? (
-                              <JsonDisclosure label="Run input" value={runDetails.run_input} />
+                            {runDetails.run_input != null ? (
+                              <JsonDisclosure
+                                label="Run input"
+                                value={runDetails.run_input}
+                              />
                             ) : (
-                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">Run input not returned.</p>
+                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                                Run input not returned.
+                              </p>
                             )}
-                            {runDetails.content !== undefined ? (
-                              <JsonDisclosure label="Run output" value={runDetails.content} />
+                            {runDetails.content != null ? (
+                              <JsonDisclosure
+                                label="Run output"
+                                value={runDetails.content}
+                              />
                             ) : (
-                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">Run output not returned.</p>
+                              <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
+                                Run output not returned.
+                              </p>
                             )}
                           </div>
                         </section>
 
                         {componentType === 'workflow' ? (
                           <div className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="text-xs font-medium uppercase tracking-wide text-primary">
-                              Workflow step results
-                            </h3>
-                            <span className="text-[10px] text-muted">
-                              {runDetails.status || 'Status unavailable'}
-                            </span>
-                          </div>
-                          {workflowStepResults.length ? (
-                            <div className="mt-3 space-y-2">
-                              {workflowStepResults.map(({ step, path, depth }) => (
-                                <details
-                                  key={path}
-                                  className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20"
-                                  style={{ marginInlineStart: `${Math.min(depth, 4) * 12}px` }}
-                                >
-                                  <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-3">
-                                    <span className="min-w-0 break-words text-sm font-medium text-primary">
-                                      {step.step_name || step.executor_name || `Step ${path}`}
-                                    </span>
-                                    <StatusBadge status={stepStatus(step)} />
-                                  </summary>
-                                  <div className="space-y-3 border-t border-primary/10 p-3">
-                                    <div className="break-all font-mono text-[10px] text-muted">Step path {path}</div>
-                                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                                      <div>
-                                        <span className="text-muted">Type: </span>
-                                        <span className="break-words text-primary">
-                                          {step.step_type || step.executor_type || 'Not returned'}
-                                        </span>
-                                      </div>
-                                      <div>
-                                        <span className="text-muted">Executor: </span>
-                                        <span className="break-words text-primary">
-                                          {step.executor_name || 'Not returned'}
-                                        </span>
-                                      </div>
-                                    </div>
-                                    {step.error && (
-                                      <p className="break-words rounded-lg bg-destructive/10 p-3 text-xs text-destructive">
-                                        {step.error}
-                                      </p>
-                                    )}
-                                    {step.content !== undefined && (
-                                      <JsonDisclosure label="Step output" value={step.content} />
-                                    )}
-                                    <JsonDisclosure label="Full step result" value={step} />
-                                  </div>
-                                </details>
-                              ))}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-xs font-medium uppercase tracking-wide text-primary">
+                                Workflow step results
+                              </h3>
+                              <span className="text-[10px] text-muted">
+                                {runDetails.status || 'Status unavailable'}
+                              </span>
                             </div>
-                          ) : (
-                            <p className="mt-3 text-xs text-muted">
-                              AgentOS did not return step results for this run.
-                            </p>
-                          )}
+                            {workflowStepResults.length ? (
+                              <div className="mt-3 space-y-2">
+                                {workflowStepResults.map(
+                                  ({ step, path, depth }) => (
+                                    <details
+                                      key={path}
+                                      className="min-w-0 rounded-xl border border-primary/10 bg-primaryAccent/20"
+                                      style={{
+                                        marginInlineStart: `${Math.min(depth, 4) * 12}px`
+                                      }}
+                                    >
+                                      <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-3">
+                                        <span className="min-w-0 break-words text-sm font-medium text-primary">
+                                          {step.step_name ||
+                                            step.executor_name ||
+                                            `Step ${path}`}
+                                        </span>
+                                        <StatusBadge
+                                          status={stepStatus(step)}
+                                        />
+                                      </summary>
+                                      <div className="space-y-3 border-t border-primary/10 p-3">
+                                        <div className="break-all font-mono text-[10px] text-muted">
+                                          Step path {path}
+                                        </div>
+                                        <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                                          <div>
+                                            <span className="text-muted">
+                                              Type:{' '}
+                                            </span>
+                                            <span className="break-words text-primary">
+                                              {step.step_type ||
+                                                step.executor_type ||
+                                                'Not returned'}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-muted">
+                                              Executor:{' '}
+                                            </span>
+                                            <span className="break-words text-primary">
+                                              {step.executor_name ||
+                                                'Not returned'}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        {step.error && (
+                                          <p className="break-words rounded-lg bg-destructive/10 p-3 text-xs text-destructive">
+                                            {step.error}
+                                          </p>
+                                        )}
+                                        {step.content !== undefined && (
+                                          <JsonDisclosure
+                                            label="Step output"
+                                            value={step.content}
+                                          />
+                                        )}
+                                        <JsonDisclosure
+                                          label="Full step result"
+                                          value={step}
+                                        />
+                                      </div>
+                                    </details>
+                                  )
+                                )}
+                              </div>
+                            ) : (
+                              <p className="mt-3 text-xs text-muted">
+                                AgentOS did not return step results for this
+                                run.
+                              </p>
+                            )}
                           </div>
                         ) : (
                           <div className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
@@ -1356,47 +1723,70 @@ const RunExplorer = () => {
                               {componentTypeLabel[componentType]} run data
                             </h3>
                             <p className="mt-2 text-xs leading-5 text-muted">
-                              AgentOS returns message, tool and runtime data for this run. Fields not present in the response remain marked as unavailable.
+                              AgentOS returns message, tool and runtime data for
+                              this run. Fields not present in the response
+                              remain marked as unavailable.
                             </p>
                             <div className="mt-3 space-y-2">
                               {runDetails.messages !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('Messages', runDetails.messages)}
+                                  label={disclosureLabel(
+                                    'Messages',
+                                    runDetails.messages
+                                  )}
                                   value={runDetails.messages}
                                 />
                               )}
                               {runDetails.tools !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('Tool calls', runDetails.tools)}
+                                  label={disclosureLabel(
+                                    'Tool calls',
+                                    runDetails.tools
+                                  )}
                                   value={runDetails.tools}
                                 />
                               )}
                               {runDetails.events !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('Events', runDetails.events)}
+                                  label={disclosureLabel(
+                                    'Events',
+                                    runDetails.events
+                                  )}
                                   value={runDetails.events}
                                 />
                               )}
                               {runDetails.reasoning_steps !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('Reasoning steps', runDetails.reasoning_steps)}
+                                  label={disclosureLabel(
+                                    'Reasoning steps',
+                                    runDetails.reasoning_steps
+                                  )}
                                   value={runDetails.reasoning_steps}
                                 />
                               )}
                               {runDetails.references !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('References', runDetails.references)}
+                                  label={disclosureLabel(
+                                    'References',
+                                    runDetails.references
+                                  )}
                                   value={runDetails.references}
                                 />
                               )}
                               {runDetails.citations !== undefined && (
                                 <JsonDisclosure
-                                  label={disclosureLabel('Citations', runDetails.citations)}
+                                  label={disclosureLabel(
+                                    'Citations',
+                                    runDetails.citations
+                                  )}
                                   value={runDetails.citations}
                                 />
                               )}
                               {runDetails.session_state !== undefined && (
-                                <JsonDisclosure label="Session state" value={runDetails.session_state} />
+                                <JsonDisclosure
+                                  label="Session state"
+                                  value={runDetails.session_state}
+                                />
                               )}
                             </div>
                           </div>
@@ -1404,14 +1794,50 @@ const RunExplorer = () => {
 
                         {componentType === 'workflow' && (
                           <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
-                            <h3 className="text-xs font-medium uppercase tracking-wide text-primary">Workflow run evidence</h3>
-                            <p className="mt-1 text-[11px] text-muted">Events, executor runs, session state, and metrics are displayed only when returned by AgentOS.</p>
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-primary">
+                              Workflow run evidence
+                            </h3>
+                            <p className="mt-1 text-[11px] text-muted">
+                              Events, executor runs, session state, and metrics
+                              are displayed only when returned by AgentOS.
+                            </p>
                             <div className="mt-3 space-y-2">
-                              {runDetails.events !== undefined && <JsonDisclosure label={disclosureLabel('Events', runDetails.events)} value={runDetails.events} />}
-                              {runDetails.step_executor_runs !== undefined && <JsonDisclosure label={disclosureLabel('Executor runs', runDetails.step_executor_runs)} value={runDetails.step_executor_runs} />}
-                              {runDetails.session_state !== undefined && <JsonDisclosure label="Session state" value={runDetails.session_state} />}
-                              {runDetails.metrics !== undefined && <JsonDisclosure label="Run metrics" value={runDetails.metrics} />}
-                              {runDetails.step_requirements !== undefined && <JsonDisclosure label="Step requirements" value={runDetails.step_requirements} />}
+                              {runDetails.events !== undefined && (
+                                <JsonDisclosure
+                                  label={disclosureLabel(
+                                    'Events',
+                                    runDetails.events
+                                  )}
+                                  value={runDetails.events}
+                                />
+                              )}
+                              {runDetails.step_executor_runs !== undefined && (
+                                <JsonDisclosure
+                                  label={disclosureLabel(
+                                    'Executor runs',
+                                    runDetails.step_executor_runs
+                                  )}
+                                  value={runDetails.step_executor_runs}
+                                />
+                              )}
+                              {runDetails.session_state !== undefined && (
+                                <JsonDisclosure
+                                  label="Session state"
+                                  value={runDetails.session_state}
+                                />
+                              )}
+                              {runDetails.metrics !== undefined && (
+                                <JsonDisclosure
+                                  label="Run metrics"
+                                  value={runDetails.metrics}
+                                />
+                              )}
+                              {runDetails.step_requirements !== undefined && (
+                                <JsonDisclosure
+                                  label="Step requirements"
+                                  value={runDetails.step_requirements}
+                                />
+                              )}
                             </div>
                           </section>
                         )}
@@ -1421,69 +1847,18 @@ const RunExplorer = () => {
                           value={runDetails}
                         />
                       </>
-                    ) : !selectedRunId && !runsLoading && !runsError ? (
-                      <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-                        {currentRuns.length === 0
-                          ? 'Select another session to inspect its runs.'
-                          : 'Select a run to inspect its details.'}
-                      </div>
+                    ) : !runDetailsError ? (
+                      <p className="text-sm text-muted">
+                        Select a run to inspect its results.
+                      </p>
                     ) : null}
                   </div>
-                </div>
-              )}
-
-              {selectedSessionId && selectedSession && (
-                <details key={selectedSessionId} className="min-w-0 rounded-xl border border-primary/10" aria-labelledby="session-compactions-heading">
-                  <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:px-5">
-                    <span id="session-compactions-heading">Session compactions</span>
-                    <span className="ml-2 text-xs font-normal text-muted">
-                      {compactionsLoading ? 'Loading' : compactionsError ? 'Error' : `${compactions.length} recorded`}
-                    </span>
-                  </summary>
-                  <div className="border-t border-primary/10 px-4 pb-4 sm:px-5">
-                    {compactionsLoading ? (
-                      <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
-                        Loading session compactions…
-                      </p>
-                    ) : compactionsError ? (
-                      <div className="mt-3">
-                        <ErrorState
-                          message={compactionsError}
-                          onRetry={() => setCompactionsRetry((current) => current + 1)}
-                        />
-                      </div>
-                    ) : compactions.length === 0 ? (
-                      <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
-                        No compactions are recorded for this session.
-                      </p>
-                    ) : (
-                      <ul className="mt-3 grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
-                        {compactions.map((compaction, index) => (
-                          <li key={compaction.id || `${compaction.run_id || 'compaction'}-${index}`} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-primary">Compaction {index + 1}</span>
-                              <span className="text-[10px] text-muted">{compaction.archived ? 'Archived history available' : 'Archived history unavailable'}</span>
-                            </div>
-                            <dl className="mt-2 grid min-w-0 grid-cols-2 gap-2 text-[10px]">
-                              <div className="min-w-0"><dt className="text-muted">Messages compacted</dt><dd className="mt-0.5 break-words text-primary">{compaction.messages_compacted ?? 'Not returned'}</dd></div>
-                              <div className="min-w-0"><dt className="text-muted">Tokens before → after</dt><dd className="mt-0.5 break-words text-primary">{compaction.tokens_before ?? '—'} → {compaction.tokens_after ?? '—'}</dd></div>
-                              <div className="col-span-2 min-w-0"><dt className="text-muted">Created</dt><dd className="mt-0.5 break-words text-primary">{compaction.created_at ? new Date(compaction.created_at).toLocaleString() : 'Time not recorded'}</dd></div>
-                              {compaction.run_id && <div className="col-span-2 min-w-0"><dt className="text-muted">Run ID</dt><dd className="mt-0.5 break-all font-mono text-primary">{compaction.run_id}</dd></div>}
-                            </dl>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <p className="mt-2 text-[10px] text-muted">
-                      This API returns compaction metadata only; it does not expose summary text or archived messages.
-                    </p>
-                  </div>
-                </details>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
+                </section>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </main>
   )
 }

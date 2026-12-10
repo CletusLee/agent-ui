@@ -3,9 +3,12 @@
 import {
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type PointerEvent
 } from 'react'
 import {
@@ -19,6 +22,8 @@ import {
   Maximize,
   Minus,
   Plus,
+  RotateCcw,
+  ScanLine,
   Users,
   X
 } from 'lucide-react'
@@ -41,26 +46,46 @@ const STEP_TYPES = {
 }
 
 const OUTCOMES = {
-  Completed: { Icon: Check, color: 'text-positive' },
-  Failed: { Icon: X, color: 'text-destructive' },
-  Paused: { Icon: CirclePause, color: 'text-amber-800' },
-  Stopped: { Icon: CirclePause, color: 'text-amber-800' },
-  Recorded: { Icon: CircleDot, color: 'text-muted' },
-  'No unique result': { Icon: Minus, color: 'text-muted' }
+  Completed: { Icon: Check, color: 'bg-positive/10 text-positive' },
+  Failed: { Icon: X, color: 'bg-destructive/10 text-destructive' },
+  Paused: { Icon: CirclePause, color: 'bg-amber-100 text-amber-800' },
+  Stopped: { Icon: CirclePause, color: 'bg-amber-100 text-amber-800' },
+  Recorded: { Icon: CircleDot, color: 'bg-primaryAccent text-muted' },
+  'Multiple attempts': { Icon: RotateCcw, color: 'bg-accent text-brand' },
+  'No unique result': { Icon: Minus, color: 'bg-primaryAccent text-muted' }
 }
 
-const legend = ['Completed', 'Failed', 'No unique result'] as const
 const minZoom = 25
-const maxZoom = 175
-const maxViewportHeight = 420
+const maxZoom = 200
+const minReadableZoom = 90
+const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, value))
+
+function revealNode(viewport: HTMLDivElement, path: string) {
+  const node = viewport.querySelector(`[data-workflow-graph-node="${path}"]`)
+  if (!node) return
+  const rect = viewport.getBoundingClientRect()
+  const nodeRect = node.getBoundingClientRect()
+  if (nodeRect.left >= rect.left && nodeRect.right <= rect.left + viewport.clientWidth &&
+      nodeRect.top >= rect.top && nodeRect.bottom <= rect.top + viewport.clientHeight) return
+  viewport.scrollBy({
+    left: nodeRect.left - rect.left + (nodeRect.width - viewport.clientWidth) / 2,
+    top: nodeRect.top - rect.top + (nodeRect.height - viewport.clientHeight) / 2
+  })
+}
+
+function outcomeKey(status: string): keyof typeof OUTCOMES {
+  if (status.includes(' attempts · ')) return 'Multiple attempts'
+  if (Object.hasOwn(OUTCOMES, status)) return status as keyof typeof OUTCOMES
+  return 'Recorded'
+}
 
 function NodeOutcome({ status }: { status: string }) {
-  const { Icon, color } =
-    OUTCOMES[status as keyof typeof OUTCOMES] ?? OUTCOMES.Recorded
+  const { Icon, color } = OUTCOMES[outcomeKey(status)]
   return (
     <span
       title={status}
-      className={`inline-flex shrink-0 items-center gap-1 ${color}`}
+      className={`grid size-5 shrink-0 place-items-center rounded-full ${color}`}
     >
       <Icon aria-hidden="true" className="size-3" />
       <span className="sr-only">{status}</span>
@@ -97,13 +122,17 @@ function GraphStep({
           ? 'border-brand bg-accent ring-2 ring-brand/20'
           : groupHeader
             ? 'border-transparent hover:border-brand/30 hover:bg-accent'
-            : 'border-input bg-card hover:border-brand hover:bg-accent'
+            : status === 'No unique result'
+              ? 'border-dashed border-input bg-slate-50 hover:border-brand hover:bg-accent'
+              : status === 'Failed'
+                ? 'border-destructive/50 bg-card hover:border-destructive hover:bg-destructive/5'
+                : 'border-slate-300 bg-card hover:border-brand hover:bg-accent'
       }`}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted">
         <Icon aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
         {groupHeader ? (
-          <span className="flex-1 truncate font-mono font-medium text-primary">
+          <span className="flex-1 truncate font-mono font-semibold text-primary">
             {step.name}
           </span>
         ) : (
@@ -125,20 +154,23 @@ const zoomButton =
 
 export default function WorkflowGraph({
   steps,
+  workflowName,
   selectedPath,
   onSelect
 }: {
   steps: WorkflowStepDefinition[]
+  workflowName: string
   selectedPath: string
   onSelect: (step: WorkflowStepDefinition, path: string) => void
 }) {
   const { statuses, hasResults } = useContext(WorkflowResultContext)
   const [sectionPath, setSectionPath] = useState('')
   const [zoomMode, setZoomMode] = useState<number | 'fit' | 'auto'>('auto')
-  const [viewportWidth, setViewportWidth] = useState(0)
+  const [viewportBounds, setViewportBounds] = useState({
+    width: 0, height: 0, left: 0, top: 0
+  })
   const [dragging, setDragging] = useState(false)
   const viewportRef = useRef<HTMLDivElement>(null)
-  const frameRef = useRef<HTMLDivElement>(null)
   const zoomAnchor = useRef<{ x: number; y: number } | null>(null)
   const pan = useRef<{
     x: number
@@ -147,6 +179,8 @@ export default function WorkflowGraph({
     top: number
   } | null>(null)
   const lastSelection = useRef(selectedPath)
+  const helpId = useId()
+  const portId = useId()
   const sections = useMemo(() => workflowGraphSections(steps), [steps])
   const section = sections.find((item) => item.path === sectionPath)
   const graph = useMemo(
@@ -154,110 +188,117 @@ export default function WorkflowGraph({
     [steps, section]
   )
 
-  const fitZoom = viewportWidth
-    ? Math.min(
-        100,
-        Math.max(
-          1,
-          Math.floor(
-            100 *
-              Math.min(
-                (viewportWidth - 4) / graph.width,
-                (maxViewportHeight - 4) / graph.height
-              )
-          )
-        )
-      )
+  const viewportHeight = clamp(graph.height + 16, 254, 386)
+  const fitZoom = viewportBounds.width
+    ? clamp(Math.floor(100 * Math.min(
+        (viewportBounds.width - 4) / graph.width,
+        (viewportHeight - 4) / graph.height
+      )), 1, 100)
     : 100
   const zoom =
     typeof zoomMode === 'number'
       ? zoomMode
       : zoomMode === 'fit'
         ? fitZoom
-        : Math.max(80, fitZoom)
+        : Math.max(minReadableZoom, fitZoom)
   const scale = zoom / 100
   const width = Math.ceil(graph.width * scale)
   const height = Math.ceil(graph.height * scale)
-  const overflow = width > viewportWidth || height > maxViewportHeight
+  const overflow = viewportBounds.width > 0 &&
+    (width > viewportBounds.width || height > viewportHeight)
+  const selectedNode = graph.nodes.find((node) => node.path === selectedPath)
+  const zoomFloor = Math.min(minZoom, fitZoom)
+  const presentOutcomes = new Set(
+    graph.nodes.map(({ path }) => outcomeKey(statuses[path] ?? 'No unique result'))
+  )
+  const legend = (Object.keys(OUTCOMES) as Array<keyof typeof OUTCOMES>)
+    .filter((status) => presentOutcomes.has(status))
 
-  useEffect(() => {
-    const viewport = viewportRef.current
-    if (!viewport) return
-    const sync = () => setViewportWidth(viewport.clientWidth)
-    const observer = new ResizeObserver(sync)
-    observer.observe(viewport)
-    sync()
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    const selected = graph.nodes.find((node) => node.path === selectedPath)
-    const viewport = viewportRef.current
+  useLayoutEffect(() => {
     const selectionChanged = lastSelection.current !== selectedPath
     lastSelection.current = selectedPath
-    if (!selected && section && selectionChanged) {
-      // An inspector or timeline selection outside this section should remain
-      // discoverable in the full graph.
+    if (!selectedNode && section && selectionChanged) {
       setSectionPath('')
-      return
     }
-    if (!selected || !viewport) return
-    const node = viewport.querySelector<HTMLElement>(
-      `[data-workflow-graph-node="${selected.path}"]`
-    )
-    if (!node) return
-    const viewportBox = viewport.getBoundingClientRect()
-    const nodeBox = node.getBoundingClientRect()
-    if (
-      nodeBox.left < viewportBox.left ||
-      nodeBox.right > viewportBox.left + viewport.clientWidth ||
-      nodeBox.top < viewportBox.top ||
-      nodeBox.bottom > viewportBox.top + viewport.clientHeight
-    ) {
-      viewport.scrollBy({
-        left:
-          nodeBox.left -
-          viewportBox.left +
-          (nodeBox.width - viewport.clientWidth) / 2,
-        top:
-          nodeBox.top -
-          viewportBox.top +
-          (nodeBox.height - viewport.clientHeight) / 2
-      })
-    }
-  }, [graph, section, selectedPath])
+  }, [section, selectedNode, selectedPath])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = viewportRef.current
-    const frame = frameRef.current
-    if (!zoomAnchor.current || !viewport || !frame) return
+    if (!viewport) return
+    const sync = () => {
+      const bounds = {
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+        left: viewport.scrollLeft,
+        top: viewport.scrollTop
+      }
+      setViewportBounds((previous) =>
+        previous.width === bounds.width && previous.height === bounds.height &&
+        previous.left === bounds.left && previous.top === bounds.top ? previous : bounds
+      )
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(viewport)
+    viewport.addEventListener('scroll', sync, { passive: true })
+    sync()
+    return () => {
+      observer.disconnect()
+      viewport.removeEventListener('scroll', sync)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!zoomAnchor.current || !viewport) return
     const { x, y } = zoomAnchor.current
     zoomAnchor.current = null
-    const view = viewport.getBoundingClientRect()
-    const content = frame.getBoundingClientRect()
-    viewport.scrollBy({
-      left:
-        content.left - view.left + x * content.width - viewport.clientWidth / 2,
-      top:
-        content.top - view.top + y * content.height - viewport.clientHeight / 2
+    viewport.scrollTo({
+      left: x * width - viewport.clientWidth / 2,
+      top: y * height - viewport.clientHeight / 2
     })
-  }, [zoom])
+  }, [width, height])
 
   function zoomBy(delta: number) {
-    const next = Math.max(minZoom, Math.min(maxZoom, zoom + delta))
+    const next = clamp(zoom + delta, zoomFloor, maxZoom)
     if (next === zoom) return
     const viewport = viewportRef.current
-    const frame = frameRef.current
-    if (viewport && frame) {
-      const view = viewport.getBoundingClientRect()
-      const content = frame.getBoundingClientRect()
+    if (viewport) {
       zoomAnchor.current = {
-        x:
-          (view.left + viewport.clientWidth / 2 - content.left) / content.width,
-        y: (view.top + viewport.clientHeight / 2 - content.top) / content.height
+        x: width <= viewport.clientWidth ? 0.5 : (viewport.scrollLeft + viewport.clientWidth / 2) / width,
+        y: height <= viewport.clientHeight ? 0.5 : (viewport.scrollTop + viewport.clientHeight / 2) / height
       }
     }
     setZoomMode(next)
+  }
+
+  function fitGraph() {
+    zoomAnchor.current = null
+    setZoomMode('fit')
+    viewportRef.current?.scrollTo(0, 0)
+  }
+
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (selectedNode && viewport) revealNode(viewport, selectedNode.path)
+  }, [selectedNode])
+
+  function locateSelectedNode() {
+    if (!selectedPath) return
+    if (!selectedNode) {
+      setSectionPath('')
+      return
+    }
+    const viewport = viewportRef.current
+    if (viewport) revealNode(viewport, selectedPath)
+  }
+
+  function handleCanvasKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key === '+' || event.key === '=') zoomBy(15)
+    else if (event.key === '-') zoomBy(-15)
+    else if (event.key === '0') fitGraph()
+    else return
+    event.preventDefault()
   }
 
   function beginPan(event: PointerEvent<HTMLDivElement>) {
@@ -298,40 +339,45 @@ export default function WorkflowGraph({
 
   return (
     <div className="min-w-0 border-y border-primary/10 bg-primaryAccent">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-3 text-xs text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 pt-3 text-xs text-muted">
+        <span className="min-w-0 flex-1 basis-44 break-words font-mono [overflow-wrap:anywhere]">
+          <span className="font-semibold text-primary">{workflowName}</span>
+          {' / '}{graph.nodes.length} {graph.nodes.length === 1 ? 'step' : 'steps'}
+        </span>
         {sections.length > 0 ? (
-          <label className="flex min-w-0 items-center gap-2">
+          <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             Graph section
             <select
               value={section?.path || ''}
               onChange={(event) => {
+                zoomAnchor.current = null
+                setZoomMode('auto')
                 setSectionPath(event.target.value)
                 viewportRef.current?.scrollTo(0, 0)
               }}
-              className="min-w-0 max-w-[15rem] rounded-md border border-input bg-card px-2 py-1.5 text-primary"
+              className="min-w-0 max-w-[min(100%,15rem)] rounded-md border border-input bg-card px-2 py-1.5 text-primary"
             >
               <option value="">Full workflow</option>
-              {sections.map(({ path, step }) => (
+              {sections.map(({ path, label }) => (
                 <option key={path} value={path}>
-                  {step.name}
+                  {label}
                 </option>
               ))}
             </select>
           </label>
-        ) : (
-          <span>Full workflow</span>
-        )}
-        <span className="font-mono">
-          {graph.nodes.length} {graph.nodes.length === 1 ? 'node' : 'nodes'}
-        </span>
+        ) : null}
       </div>
+      <span id={helpId} className="sr-only">
+        Use arrow keys or drag the canvas to pan. Use plus or minus to zoom, or zero to fit the whole graph.
+      </span>
       <div
         ref={viewportRef}
         role="region"
         tabIndex={0}
         aria-label="Workflow graph canvas"
-        style={{ height: Math.min(maxViewportHeight, Math.max(216, height)) }}
-        className={`mt-2 overflow-auto bg-[radial-gradient(circle,#b8c7d6_0.8px,transparent_0.9px)] [background-size:14px_14px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+        aria-describedby={helpId}
+        style={{ height: viewportHeight }}
+        className={`mt-2 overflow-auto overscroll-contain bg-[#eff4f8] bg-[radial-gradient(circle,#b8c7d6_0.8px,transparent_0.9px)] [background-size:14px_14px] [overflow-anchor:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
           dragging
             ? 'cursor-grabbing select-none'
             : overflow
@@ -343,10 +389,10 @@ export default function WorkflowGraph({
         onPointerUp={stopPan}
         onPointerCancel={stopPan}
         onLostPointerCapture={stopPan}
+        onKeyDown={handleCanvasKey}
       >
         <div className="grid min-h-full w-max min-w-full place-items-center">
           <div
-            ref={frameRef}
             style={{ width, height }}
             className="relative overflow-hidden"
           >
@@ -363,7 +409,7 @@ export default function WorkflowGraph({
                   key={path}
                   aria-hidden="true"
                   style={{ left: x, top: y, width, height }}
-                  className="pointer-events-none absolute rounded-lg border border-dashed border-brand/40 bg-accent/65"
+                  className="pointer-events-none absolute rounded-lg border border-dashed border-brand/45 bg-[#e3ebfa]/75"
                 />
               ))}
               <svg
@@ -372,7 +418,12 @@ export default function WorkflowGraph({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
               >
-                {graph.connectors.map(({ from, to }, index) => {
+                <defs>
+                  <marker id={portId} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+                    <path d="M1 1L7 4L1 7" fill="none" stroke="#607c9b" strokeWidth="1.25" />
+                  </marker>
+                </defs>
+                {graph.connectors.map(({ from, to, entersStep }, index) => {
                   const mid = (from.x + to.x) / 2
                   return (
                     <path
@@ -382,6 +433,7 @@ export default function WorkflowGraph({
                       stroke="#7c94ae"
                       strokeWidth="1.6"
                       vectorEffect="non-scaling-stroke"
+                      markerEnd={entersStep ? `url(#${portId})` : undefined}
                     />
                   )
                 })}
@@ -397,9 +449,7 @@ export default function WorkflowGraph({
                     className={`pointer-events-none absolute flex items-center text-[11px] font-medium ${
                       kind === 'pass'
                         ? 'justify-center rounded-md border border-dashed border-input bg-card text-muted'
-                        : kind === 'true'
-                          ? 'text-positive'
-                          : 'text-destructive'
+                        : 'font-mono text-slate-600'
                     }`}
                   >
                     {text}
@@ -422,7 +472,7 @@ export default function WorkflowGraph({
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary/10 bg-card px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary/10 bg-card px-3 py-2.5">
         {hasResults ? (
           <div
             aria-label="Step outcome legend"
@@ -440,14 +490,56 @@ export default function WorkflowGraph({
         ) : (
           <span className="text-[11px] text-muted">Workflow definition</span>
         )}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {overflow && (
-            <span className="mr-1 text-[11px] text-muted">Drag to pan</span>
+            <svg
+              aria-hidden="true"
+              viewBox={`0 0 ${graph.width} ${graph.height}`}
+              preserveAspectRatio="none"
+              className="hidden h-8 w-[6.5rem] shrink-0 cursor-crosshair rounded border border-input bg-primaryAccent sm:block"
+              onClick={(event) => {
+                const map = event.currentTarget.getBoundingClientRect()
+                const viewport = viewportRef.current
+                viewport?.scrollTo({
+                  left: ((event.clientX - map.left) / map.width) * width - viewport.clientWidth / 2,
+                  top: ((event.clientY - map.top) / map.height) * height - viewport.clientHeight / 2
+                })
+              }}
+            >
+              <title>Graph overview — click to pan</title>
+              {graph.groups.map(({ path, x, y, width, height }) => (
+                <rect key={path} x={x} y={y} width={width} height={height} fill="#dce7fa" />
+              ))}
+              {graph.nodes.filter(({ groupHeader }) => !groupHeader).map(({ path, x, y, width, height }) => (
+                <rect key={path} x={x} y={y} width={width} height={height} rx={5} fill={path === selectedPath ? '#2563eb' : '#8499ad'} />
+              ))}
+              <rect
+                x={viewportBounds.left / scale}
+                y={viewportBounds.top / scale}
+                width={Math.min(graph.width, viewportBounds.width / scale)}
+                height={Math.min(graph.height, viewportBounds.height / scale)}
+                fill="#2563eb"
+                fillOpacity={0.1}
+                stroke="#2563eb"
+                strokeWidth={1.25}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
           )}
           <button
             type="button"
+            aria-label="Locate selected step"
+            title="Locate selected step"
+            disabled={!selectedPath}
+            onClick={locateSelectedNode}
+            className={zoomButton}
+          >
+            <ScanLine aria-hidden="true" className="size-4" />
+          </button>
+          <button
+            type="button"
             aria-label="Zoom out"
-            disabled={zoom <= minZoom}
+            disabled={zoom <= zoomFloor}
             onClick={() => zoomBy(-15)}
             className={zoomButton}
           >
@@ -472,7 +564,7 @@ export default function WorkflowGraph({
             type="button"
             aria-label="Fit graph to canvas"
             title="Fit graph to canvas"
-            onClick={() => setZoomMode('fit')}
+            onClick={fitGraph}
             className={zoomButton}
           >
             <Maximize aria-hidden="true" className="size-4" />

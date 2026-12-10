@@ -374,6 +374,42 @@ export const getRecentSessionsAPI = async (
   })
 }
 
+export const getSessionRunPreviewsAPI = async (
+  endpoint: string,
+  type: SessionComponentType,
+  sessionId: string,
+  dbId: string | undefined,
+  authToken?: string,
+  signal?: AbortSignal
+) => {
+  const url = new URL(APIRoutes.GetSessionRunPreviews(endpoint, sessionId))
+  url.searchParams.set('type', type)
+  if (dbId) url.searchParams.set('db_id', dbId)
+  const response = await fetchWithTimeout(url.toString(), {
+    method: 'GET',
+    headers: createHeaders(authToken),
+    signal
+  })
+  if (!response.ok) throw new Error(`AgentOS returned ${response.status} ${response.statusText}`.trim())
+  const payload: unknown = await response.json()
+  if (!Array.isArray(payload)) throw new Error('AgentOS returned an unexpected run preview response.')
+  return payload.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const runId = stringValue(entry.run_id)
+    const returnedSession = stringValue(entry.session_id)
+    if (!runId || (returnedSession && returnedSession !== sessionId)) return []
+    return [{
+      runId,
+      componentId: stringValue(entry[`${type}_id`]),
+      parentRunId: stringValue(entry.parent_run_id),
+      status: stringValue(entry.status),
+      createdAt: typeof entry.created_at === 'number' || typeof entry.created_at === 'string'
+        ? entry.created_at
+        : undefined
+    }]
+  })
+}
+
 /** Reads only whether a fixed, read-only AgentOS capability endpoint responds. */
 export const getAgentOSCapabilityStatusAPI = async (
   endpoint: string,
@@ -399,7 +435,7 @@ export const getQueueStatsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<QueueStats> => {
-  const response = await fetch(APIRoutes.GetQueue(endpoint), {
+  const response = await fetchWithTimeout(APIRoutes.GetQueue(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1612,6 +1648,48 @@ export const cancelWorkflowRunAPI = (
     headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined
   })
 }
+
+const postRunCancellation = (
+  endpoint: string,
+  sessionId?: string,
+  authToken?: string
+): Promise<Response> => {
+  const url = new URL(
+    endpoint,
+    typeof window === 'undefined' ? 'http://localhost' : window.location.origin
+  )
+  if (sessionId) url.searchParams.set('session_id', sessionId)
+  return fetch(url.toString(), {
+    method: 'POST',
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined
+  })
+}
+
+export const cancelAgentRunAPI = (
+  endpoint: string,
+  agentId: string,
+  runId: string,
+  sessionId?: string,
+  authToken?: string
+): Promise<Response> =>
+  postRunCancellation(
+    APIRoutes.CancelAgentRun(endpoint, agentId, runId),
+    sessionId,
+    authToken
+  )
+
+export const cancelTeamRunAPI = (
+  endpoint: string,
+  teamId: string,
+  runId: string,
+  sessionId?: string,
+  authToken?: string
+): Promise<Response> =>
+  postRunCancellation(
+    APIRoutes.CancelTeamRun(endpoint, teamId, runId),
+    sessionId,
+    authToken
+  )
 
 export const resumeWorkflowRunAPI = (
   endpoint: string,

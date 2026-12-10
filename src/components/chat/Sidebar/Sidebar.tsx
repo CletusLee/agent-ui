@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { ModeSelector } from '@/components/chat/Sidebar/ModeSelector'
 import { EntitySelector } from '@/components/chat/Sidebar/EntitySelector'
 import useChatActions from '@/hooks/useChatActions'
+import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 import { useStore } from '@/store'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -95,7 +96,7 @@ const ROUTE_QUERY_KEYS = [
   'data_page', 'knowledge_view', 'observability_view', 'eval_source', 'eval_page', 'eval_type',
   'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
   'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case',
-  'registry_page', 'registry_type', 'registry_name'
+  'system_section', 'registry_page', 'registry_type', 'registry_name'
 ] as const
 type RouteQueryKey = (typeof ROUTE_QUERY_KEYS)[number]
 type RouteQueryValues = Record<RouteQueryKey, string | null>
@@ -109,7 +110,7 @@ const ROUTE_QUERY_PARSERS = Object.fromEntries(
 
 const VIEW_QUERY_ALLOWLIST: Record<WorkspaceView, readonly RouteQueryKey[]> = {
   overview: ['overview_db'],
-  chat: ['agent', 'team', 'session'],
+  chat: ['db_id', 'agent', 'team', 'session', 'run_id'],
   workflows: ['factory_kind', 'factory_id', 'db_id', 'session_id', 'run_id'],
   agents: ['factory_kind', 'factory_id', 'factory_return_team'],
   tools: ['catalog', 'factory_kind', 'factory_id'],
@@ -121,7 +122,7 @@ const VIEW_QUERY_ALLOWLIST: Record<WorkspaceView, readonly RouteQueryKey[]> = {
     'eval_source', 'eval_page', 'eval_type', 'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
     'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case'
   ],
-  system: ['registry_page', 'registry_type', 'registry_name']
+  system: ['system_section', 'registry_page', 'registry_type', 'registry_name']
 }
 
 const getCanonicalViewQuery = (
@@ -172,6 +173,7 @@ const Endpoint = () => {
     activeView
   } = useStore()
   const { initialize } = useChatActions()
+  const { prepareForTransition, isStopping } = usePrepareChatTransition()
   const [isEditing, setIsEditing] = useState(false)
   const [endpointValue, setEndpointValue] = useState('')
   const [isMounted, setIsMounted] = useState(false)
@@ -188,12 +190,14 @@ const Endpoint = () => {
     isActive ? 'bg-positive' : 'bg-destructive'
 
   const handleSave = async () => {
+    if (isStopping) return
     if (!isValidUrl(endpointValue)) {
       toast.error('Please enter a valid URL')
       return
     }
     const cleanEndpoint = endpointValue.replace(/\/$/, '').trim()
     if (cleanEndpoint !== selectedEndpoint) {
+      if (!(await prepareForTransition('changing AgentOS endpoint'))) return
       streamController?.abort()
       setStreamController(null)
       setIsStreaming(false)
@@ -329,6 +333,7 @@ const Sidebar = () => {
   const sidebarToggleRef = useRef<HTMLButtonElement>(null)
   const expandedContentRef = useRef<HTMLDivElement>(null)
   const { clearChat, focusChatInput, initialize } = useChatActions()
+  const { prepareForTransition, isStopping } = usePrepareChatTransition()
   const initializeRef = useRef(initialize)
   initializeRef.current = initialize
   const {
@@ -436,7 +441,9 @@ const Sidebar = () => {
     if (hydrated) void initializeRef.current()
   }, [selectedEndpoint, authToken, hydrated])
 
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
+    if (!(await prepareForTransition('starting a new chat'))) return
+    selectView('chat')
     clearChat()
     focusChatInput()
   }
@@ -452,7 +459,7 @@ const Sidebar = () => {
         />
       )}
       <motion.aside
-        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} agent-ui-sidebar flex h-screen shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
+        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} agent-ui-sidebar flex h-full shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
         initial={{ width: '14rem' }}
         animate={{ width: isCollapsed ? '3.5rem' : '14rem' }}
         transition={{ type: 'spring', stiffness: 300, damping: 30 }}
@@ -515,7 +522,7 @@ const Sidebar = () => {
         }}
       >
         <SidebarHeader />
-        <nav aria-label="Workspace" className="mt-5 space-y-3">
+        <nav aria-label="Workspace" className="mt-5 space-y-3 font-sans">
           {EXPANDED_NAV_GROUPS.map((group) => (
             <div key={group.label ?? 'overview'} role="group" aria-label={group.label ?? 'Overview'}>
               {group.label && (
@@ -530,9 +537,10 @@ const Sidebar = () => {
                     variant="ghost"
                     onClick={() => selectView(id)}
                     aria-pressed={activeView === id}
+                    aria-current={activeView === id ? 'page' : undefined}
                     className={`h-9 justify-start rounded-md px-3 text-xs normal-case ${activeView === id ? 'bg-[#2a3d4e] text-white shadow-none' : 'text-[#cfdae6] hover:bg-[#203242] hover:text-white'}`}
                   >
-                    <ItemIcon className="size-4" />
+                    <ItemIcon className="size-4" aria-hidden="true" />
                     {label}
                   </Button>
                 ))}
@@ -541,11 +549,8 @@ const Sidebar = () => {
           ))}
         </nav>
         <NewChatButton
-          disabled={messages.length === 0}
-          onClick={() => {
-            selectView('chat')
-            handleNewChat()
-          }}
+          disabled={isStopping || (messages.length === 0 && !routeQuery.session)}
+          onClick={() => void handleNewChat()}
         />
         {isMounted && (
           <>

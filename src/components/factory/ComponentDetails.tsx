@@ -1,12 +1,17 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import {
   AlertCircle,
   Bot,
   ChevronLeft,
+  ChevronRight,
+  History,
   LoaderCircle,
-  Users
+  MessageSquare,
+  Users,
+  Workflow
 } from 'lucide-react'
 
 import {
@@ -33,7 +38,9 @@ type ComponentDetailsProps = {
   id: string
   onSelectAgent?: (agentId: string) => void
   onBack?: () => void
+  onOpenChat?: (href: string) => void
   backLabel?: string
+  showWorkspaceActions?: boolean
 }
 
 const Section = ({
@@ -100,6 +107,10 @@ const JsonDetails = ({ title, value }: { title: string; value: unknown }) => (
   </details>
 )
 
+const settingState = (value?: boolean) => typeof value === 'boolean'
+  ? (value ? 'Enabled' : 'Disabled')
+  : undefined
+
 const workflowReferencesComponent = (
   steps: WorkflowStepDefinition[] = [],
   kind: ComponentDetailsProps['kind'],
@@ -118,9 +129,11 @@ const ComponentDetails = ({
   id,
   onSelectAgent,
   onBack,
-  backLabel
+  onOpenChat,
+  backLabel,
+  showWorkspaceActions = false
 }: ComponentDetailsProps) => {
-  const { selectedEndpoint, authToken, isEndpointActive } = useStore()
+  const { selectedEndpoint, authToken, isEndpointActive, agents, teams } = useStore()
   const [definition, setDefinition] = useState<
     FactoryAgentDefinition | FactoryTeamDefinition | null
   >(null)
@@ -305,8 +318,25 @@ const ComponentDetails = ({
   const agentDefinition = definition as FactoryAgentDefinition | null
   const teamDefinition = definition as FactoryTeamDefinition | null
   const teamRuntime = runtime as TeamRuntimeDetails | null
+  const runtimeInstructions = runtime?.system_message?.instructions
+  const instructions = Array.isArray(runtimeInstructions) ? runtimeInstructions.join('\n\n') : runtimeInstructions
+  const memberEvents = typeof teamRuntime?.streaming === 'object' ? teamRuntime.streaming?.stream_member_events : undefined
   const skills = agentDefinition?.skills ?? []
-  const members = teamDefinition?.members ?? []
+  const factoryMembers = teamDefinition?.members ?? []
+  const factoryMemberIds = new Set(factoryMembers.map((member) => member.id))
+  const members = [...factoryMembers, ...(teamRuntime?.members ?? [])
+    .filter((member) => member.id && !factoryMemberIds.has(member.id))
+    .map((member) => ({ id: member.id, name: member.name || member.id, group: '', summary: '' }))]
+  const listedComponent = (isAgent ? agents : teams).find((component) => component.id === id)
+  const model = runtime?.model ?? listedComponent?.model
+  const dbId = runtime?.db_id ?? listedComponent?.db_id
+  const chatQuery = new URLSearchParams({ view: 'chat', [kind]: id })
+  const runsQuery = new URLSearchParams({ view: 'runs', session_type: kind, component_id: id })
+  if (dbId) {
+    chatQuery.set('db_id', dbId)
+    runsQuery.set('db_id', dbId)
+  }
+  const chatHref = '/?' + chatQuery.toString()
   const workflowsUsingComponent = workflowDefinitions.filter((workflow) =>
     workflowReferencesComponent(workflow.steps, kind, id)
   )
@@ -326,8 +356,8 @@ const ComponentDetails = ({
         </Button>
       )}
 
-      <header className="flex min-w-0 items-start gap-3">
-        <span className="rounded-lg border border-primary/10 bg-primaryAccent p-2">
+      <header className="flex min-w-0 flex-wrap items-start gap-3">
+        <span className="rounded-lg border border-brand/20 bg-accent p-2">
           {isAgent ? (
             <Bot className="size-4 text-muted" />
           ) : (
@@ -338,17 +368,62 @@ const ComponentDetails = ({
           <div className="text-[10px] font-medium uppercase tracking-wide text-muted">
             {isAgent ? 'Agent' : 'Team'} details
           </div>
-          <h3 className="mt-1 break-words text-base font-medium text-primary">
-            {definition?.name || runtime?.name || id}
+          <h3 className={'mt-1 break-words font-semibold leading-tight tracking-tight text-primary [overflow-wrap:anywhere] ' + (showWorkspaceActions ? 'text-2xl' : 'text-base')}>
+            {definition?.name || runtime?.name || listedComponent?.name || id}
           </h3>
           <div className="mt-1 break-all font-mono text-[11px] text-muted">
             {id}
           </div>
         </div>
+        {showWorkspaceActions && (runtime || listedComponent) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild size="sm">
+              <Link href={chatHref} onNavigate={onOpenChat ? (event) => {
+                event.preventDefault()
+                onOpenChat(chatHref)
+              } : undefined}>
+                <MessageSquare aria-hidden="true" className="size-3.5" /> Open Chat
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link href={'/?' + runsQuery.toString()}>
+                <History aria-hidden="true" className="size-3.5" /> View Runs
+              </Link>
+            </Button>
+          </div>
+        )}
       </header>
 
+      {(definition || runtime || listedComponent) && (
+        <div className="space-y-3 rounded-lg border border-primary/10 bg-[#f5f8fb] p-3">
+          {isAgent && agentDefinition?.summary && (
+            <p className="max-w-prose break-words text-sm leading-6 text-primary">{agentDefinition.summary}</p>
+          )}
+          {runtime?.role && <p className="max-w-prose break-words text-sm font-medium text-primary">{runtime.role}</p>}
+          <dl className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+            <div className="min-w-0">
+              <dt className="text-muted">{isAgent ? 'Role group' : 'Delegation mode'}</dt>
+              <dd className="break-words font-medium text-primary [overflow-wrap:anywhere]">
+                {(isAgent ? agentDefinition?.group : teamRuntime?.mode) || (loading ? 'Loading…' : 'Not provided')}
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-muted">Model</dt>
+              <dd className="break-words font-medium text-primary [overflow-wrap:anywhere]">
+                {[model?.provider, model?.model].filter(Boolean).join(' · ') || (loading ? 'Loading…' : 'Not provided')}
+              </dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap gap-1.5">
+            {runtime && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{tools.length} runtime {tools.length === 1 ? 'tool' : 'tools'}</span>}
+            {isAgent && definition && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{skills.length} {skills.length === 1 ? 'skill' : 'skills'}</span>}
+            {!isAgent && (definition || teamRuntime?.members) && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{members.length} {members.length === 1 ? 'member' : 'members'}</span>}
+          </div>
+        </div>
+      )}
+
       {loading && (
-        <div className="flex items-center gap-2 text-xs text-muted">
+        <div role="status" className="flex items-center gap-2 text-xs text-muted">
           <LoaderCircle className="size-4 animate-spin" />
           Loading component details
         </div>
@@ -356,7 +431,7 @@ const ComponentDetails = ({
 
       {definitionError && (
         <ErrorMessage
-          message={definitionError}
+          message={'Factory definition · ' + definitionError}
           onRetry={
             isEndpointActive
               ? () => setDefinitionRetryCount((count) => count + 1)
@@ -366,7 +441,7 @@ const ComponentDetails = ({
       )}
       {runtimeError && (
         <ErrorMessage
-          message={runtimeError}
+          message={'AgentOS runtime · ' + runtimeError}
           onRetry={
             isEndpointActive
               ? () => setRuntimeRetryCount((count) => count + 1)
@@ -375,21 +450,122 @@ const ComponentDetails = ({
         />
       )}
 
-      {definition && (
-        <JsonDetails title="Full Factory definition" value={definition} />
+      {!isAgent && (teamDefinition || teamRuntime?.members) && (
+        <Section title={'Team members · ' + members.length}>
+          {members.length ? (
+            <ul className="divide-y divide-primary/10 overflow-hidden rounded-lg border border-primary/10">
+              {members.map((member) => (
+                <li key={member.id}>
+                  <button
+                    type="button"
+                    disabled={!onSelectAgent}
+                    onClick={() => onSelectAgent?.(member.id)}
+                    className="flex w-full min-w-0 items-center justify-between gap-3 p-3 text-left hover:bg-accent focus-visible:outline-offset-[-2px]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block break-words text-sm font-semibold text-primary [overflow-wrap:anywhere]">{member.name}</span>
+                      <span className="mt-0.5 block break-all font-mono text-[11px] text-muted">
+                        {member.id}{member.group && ' · ' + member.group}
+                      </span>
+                      {member.summary && <span className="mt-1 block text-xs leading-5 text-muted">{member.summary}</span>}
+                    </span>
+                    {onSelectAgent && <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted">The available component details list no members.</p>
+          )}
+        </Section>
+      )}
+
+      <Section title={`Factory Workflow references · ${workflowsUsingComponent.length}`}>
+        <p className="text-[10px] leading-4 text-muted">
+          Source: AgentOS GET /workflows and Factory GET /factory/workflows/{'{workflow_id}'}.
+        </p>
+        {workflowLoading ? (
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <LoaderCircle className="size-4 animate-spin" />
+            Loading Workflow references
+          </div>
+        ) : workflowError ? (
+          <ErrorMessage
+            message={workflowError}
+            onRetry={
+              isEndpointActive
+                ? () => setWorkflowRetryCount((count) => count + 1)
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {workflowFailureCount > 0 && (
+              <ErrorMessage
+                message={`${workflowFailureCount} of ${workflowTotal} Workflow definitions could not be loaded. Results may be incomplete.`}
+                onRetry={() => setWorkflowRetryCount((count) => count + 1)}
+              />
+            )}
+            {workflowsUsingComponent.length > 0 ? (
+              <div className="space-y-2">
+                {workflowsUsingComponent.map((workflow) => {
+                  const query = new URLSearchParams({ view: 'workflows', factory_kind: 'workflow', factory_id: workflow.id })
+                  if (workflow.db_id) query.set('db_id', workflow.db_id)
+                  return (
+                    <Link
+                      key={workflow.id}
+                      href={'/?' + query.toString()}
+                      className="flex min-w-0 items-center gap-2 rounded-lg border border-primary/10 bg-primaryAccent/50 p-3 hover:border-brand/40 hover:bg-accent"
+                    >
+                      <Workflow aria-hidden="true" className="size-4 shrink-0 text-brand" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-sm font-semibold text-primary [overflow-wrap:anywhere]">{workflow.name || workflow.id}</span>
+                        <span className="block break-all font-mono text-[11px] text-muted">{workflow.id}</span>
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                    </Link>
+                  )
+                })}
+              </div>
+            ) : workflowFailureCount > 0 ? (
+              <p className="text-xs leading-5 text-muted">
+                No matching reference was found in the Workflow definitions that loaded.
+              </p>
+            ) : workflowTotal === 0 ? (
+              <p className="text-xs leading-5 text-muted">
+                AgentOS returned no configured Workflows.
+              </p>
+            ) : (
+              <p className="text-xs leading-5 text-muted">
+                No Factory Workflow definition references this component.
+              </p>
+            )}
+          </>
+        )}
+      </Section>
+
+      {!isAgent && teamDefinition && (
+        <Section title="Factory definition">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Value label="Source" value={teamDefinition.source} />
+            <Value label="Revision" value={teamDefinition.revision} />
+          </div>
+          <details className="rounded-lg border border-primary/10 bg-primaryAccent/55 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-primary">Team instructions</summary>
+            <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 pt-3 font-sans text-xs leading-5 text-muted">
+              {teamDefinition.instructions || 'No instructions provided.'}
+            </pre>
+          </details>
+        </Section>
       )}
 
       {isAgent && agentDefinition && (
         <>
           <Section title="Factory definition">
             <div className="grid gap-2 sm:grid-cols-2">
-              <Value label="Role group" value={agentDefinition.group} />
-              <Value
-                label="Definition revision"
-                value={agentDefinition.revision}
-              />
+              <Value label="Source" value={agentDefinition.source} />
+              <Value label="Revision" value={agentDefinition.revision} />
             </div>
-            <Value label="Summary" value={agentDefinition.summary} />
             <div className="grid gap-2 sm:grid-cols-2">
               <Value label="Inputs" value={agentDefinition.inputs} />
               <Value label="Expected outputs" value={agentDefinition.outputs} />
@@ -434,133 +610,30 @@ const ComponentDetails = ({
         </>
       )}
 
-      {!isAgent && teamDefinition && (
-        <>
-          <Section title="Factory definition">
-            <Value
-              label="Definition revision"
-              value={teamDefinition.revision}
-            />
-            <Value
-              label="Team instructions"
-              value={teamDefinition.instructions}
-            />
-          </Section>
-
-          <Section title={`Members · ${members.length}`}>
-            <div className="space-y-2">
-              {members.map((member) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => onSelectAgent?.(member.id)}
-                  className="w-full rounded-lg border border-primary/10 bg-accent p-3 text-left transition-colors hover:border-primary/30"
-                >
-                  <span className="block break-words text-sm font-medium text-primary">
-                    {member.name}
-                  </span>
-                  <span className="mt-1 block break-all font-mono text-[11px] text-muted">
-                    {member.id} · {member.group}
-                  </span>
-                  {member.summary && (
-                    <span className="mt-2 block text-xs leading-5 text-muted">
-                      {member.summary}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </Section>
-
-          <details className="rounded-lg border border-primary/10 bg-accent p-3">
-            <summary className="cursor-pointer text-xs font-medium text-primary">
-              Team instructions
-            </summary>
-            <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 pt-3 font-sans text-xs leading-5 text-muted">
-              {teamDefinition.instructions || 'No instructions provided.'}
-            </pre>
-          </details>
-        </>
-      )}
-
-      <Section title={`Factory Workflow references · ${workflowsUsingComponent.length}`}>
-        <p className="text-[10px] leading-4 text-muted">
-          Source: AgentOS GET /workflows and Factory GET /factory/workflows/{'{workflow_id}'}.
-        </p>
-        {workflowLoading ? (
-          <div className="flex items-center gap-2 text-xs text-muted">
-            <LoaderCircle className="size-4 animate-spin" />
-            Loading Workflow references
-          </div>
-        ) : workflowError ? (
-          <ErrorMessage
-            message={workflowError}
-            onRetry={
-              isEndpointActive
-                ? () => setWorkflowRetryCount((count) => count + 1)
-                : undefined
-            }
-          />
-        ) : (
-          <>
-            {workflowFailureCount > 0 && (
-              <ErrorMessage
-                message={`${workflowFailureCount} of ${workflowTotal} Workflow definitions could not be loaded. Results may be incomplete.`}
-                onRetry={() => setWorkflowRetryCount((count) => count + 1)}
-              />
-            )}
-            {workflowsUsingComponent.length > 0 ? (
-              <div className="space-y-2">
-                {workflowsUsingComponent.map((workflow) => (
-                  <div
-                    key={workflow.id}
-                    className="min-w-0 rounded-lg border border-primary/10 bg-accent p-3"
-                  >
-                    <div className="break-words text-sm font-medium text-primary">
-                      {workflow.name || workflow.id}
-                    </div>
-                    <div className="mt-1 break-all font-mono text-[11px] text-muted">
-                      {workflow.id}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : workflowFailureCount > 0 ? (
-              <p className="text-xs leading-5 text-muted">
-                No matching reference was found in the Workflow definitions that loaded.
-              </p>
-            ) : workflowTotal === 0 ? (
-              <p className="text-xs leading-5 text-muted">
-                AgentOS returned no configured Workflows.
-              </p>
-            ) : (
-              <p className="text-xs leading-5 text-muted">
-                No Factory Workflow definition references this component.
-              </p>
-            )}
-          </>
-        )}
-      </Section>
-
       <Section title="AgentOS runtime">
         {runtime ? (
           <>
             <div className="grid gap-2 sm:grid-cols-2">
-              <Value label="Model provider" value={runtime.model?.provider} />
-              <Value label="Model" value={runtime.model?.model} />
-              {runtime.model?.name && (
-                <Value label="Model integration" value={runtime.model.name} />
-              )}
-              {!isAgent && teamRuntime?.mode && (
-                <Value label="Team mode" value={teamRuntime.mode} />
-              )}
+              <Value label="Database" value={runtime.db_id} />
+              <Value label="Model integration" value={runtime.model?.name} />
+              {runtime.sessions?.session_table && <Value label="Session table" value={runtime.sessions.session_table} />}
+              {typeof runtime.reasoning?.reasoning === 'boolean' && <Value label="Reasoning" value={settingState(runtime.reasoning.reasoning)} />}
+              {typeof runtime.system_message?.markdown === 'boolean' && <Value label="Markdown output" value={settingState(runtime.system_message.markdown)} />}
+              {typeof memberEvents === 'boolean' && <Value label="Stream Team member events" value={settingState(memberEvents)} />}
             </div>
-            <div>
-              <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-muted">
+            {instructions && (
+              <details className="rounded-lg border border-primary/10 bg-primaryAccent/55 p-3">
+                <summary className="cursor-pointer text-sm font-medium text-primary">Runtime instructions</summary>
+                <p className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted [overflow-wrap:anywhere]">{instructions}</p>
+              </details>
+            )}
+            {runtime.output_schema != null && <JsonDetails title="Output schema" value={runtime.output_schema} />}
+            <details className="rounded-lg border border-primary/10 bg-primaryAccent/55 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-primary">
                 Runtime tools · {tools.length}
-              </div>
-              <p className="mb-2 break-all text-[10px] text-muted">
-                Source: AgentOS {kind === 'agent' ? 'GET /agents' : 'GET /teams'}/{encodeURIComponent(id)}
+              </summary>
+              <p className="my-2 break-all text-[11px] text-muted">
+                AgentOS /{kind === 'agent' ? 'agents' : 'teams'}/{encodeURIComponent(id)}
               </p>
               {tools.length > 0 ? (
                 <div className="space-y-2">
@@ -602,7 +675,7 @@ const ComponentDetails = ({
                   AgentOS did not return any runtime tools.
                 </p>
               )}
-            </div>
+            </details>
             {isAgent && (
               <div className="grid gap-2 sm:grid-cols-2">
                 <Value
@@ -632,8 +705,11 @@ const ComponentDetails = ({
         )}
       </Section>
 
-      {runtime && (
-        <JsonDetails title="Full AgentOS runtime response" value={runtime} />
+      {(definition || runtime) && (
+        <Section title="Source responses">
+          {definition && <JsonDetails title="Full Factory definition" value={definition} />}
+          {runtime && <JsonDetails title="Full AgentOS runtime response" value={runtime} />}
+        </Section>
       )}
     </div>
   )

@@ -222,16 +222,17 @@ function sequence(steps: PositionedStep[]): Layout {
 }
 
 export function workflowGraphSections(steps: WorkflowStepDefinition[]) {
-  const sections: PositionedStep[] = []
-  function visit(nodes: PositionedStep[]) {
+  const sections: Array<PositionedStep & { label: string }> = []
+  function visit(nodes: PositionedStep[], context = '') {
     for (const node of nodes) {
+      const label = context ? `${node.step.name} · ${context}` : node.step.name
       if (node.step.type === 'condition') {
-        sections.push(node)
-        visit(indexed(node.step.steps || [], `${node.path}.then`))
-        visit(indexed(node.step.else_steps || [], `${node.path}.else`))
+        sections.push({ ...node, label })
+        visit(indexed(node.step.steps || [], `${node.path}.then`), `${node.step.name} / true`)
+        visit(indexed(node.step.else_steps || [], `${node.path}.else`), `${node.step.name} / false`)
       } else if (node.step.type === 'parallel') {
-        sections.push(node)
-        visit(indexed(node.step.steps || [], `${node.path}.parallel`))
+        sections.push({ ...node, label })
+        visit(indexed(node.step.steps || [], `${node.path}.parallel`), node.step.name)
       }
     }
   }
@@ -247,5 +248,15 @@ export function buildWorkflowGraph(
   const padding = 12
   const positioned = emptyLayout(graph.width + padding * 2)
   place(positioned, graph, padding, padding - graph.top)
-  return { ...positioned, height: positioned.bottom + padding }
+  const stepInputs = new Set(positioned.nodes
+    .filter((node) => !node.groupHeader)
+    .map(({ x, y, height }) => `${x},${y + height / 2}`))
+  return {
+    ...positioned,
+    height: positioned.bottom + padding,
+    connectors: positioned.connectors.map((connector) => ({
+      ...connector,
+      entersStep: stepInputs.has(`${connector.to.x},${connector.to.y}`)
+    }))
+  }
 }

@@ -8,6 +8,21 @@ import {
   type ChatMessage
 } from '@/types/os'
 
+type ActiveChatRun = {
+  endpoint: string
+  mode: 'agent' | 'team'
+  componentId: string | null
+  runId: string | null
+  sessionId: string | null
+}
+
+type ChatHistoryState = {
+  sessionId: string
+  dbId: string
+  phase: 'loading' | 'ready' | 'error'
+  message?: string
+}
+
 interface Store {
   activeView: 'overview' | 'chat' | 'workflows' | 'agents' | 'tools' | 'runs' | 'data' | 'observability' | 'system'
   setActiveView: (
@@ -17,6 +32,10 @@ interface Store {
   setHydrated: () => void
   streamingErrorMessage: string
   setStreamingErrorMessage: (streamingErrorMessage: string) => void
+  streamingActivityMessage: string
+  setStreamingActivityMessage: (streamingActivityMessage: string) => void
+  chatHistoryState: ChatHistoryState | null
+  setChatHistoryState: (chatHistoryState: ChatHistoryState | null) => void
   endpoints: {
     endpoint: string
     id__endpoint: string
@@ -31,6 +50,14 @@ interface Store {
   setIsStreaming: (isStreaming: boolean) => void
   streamController: AbortController | null
   setStreamController: (controller: AbortController | null) => void
+  activeChatRun: ActiveChatRun | null
+  setActiveChatRun: (activeChatRun: ActiveChatRun | null) => void
+  pausedChatRun: ActiveChatRun | null
+  setPausedChatRun: (pausedChatRun: ActiveChatRun | null) => void
+  recoverableChatRun: ActiveChatRun | null
+  setRecoverableChatRun: (recoverableChatRun: ActiveChatRun | null) => void
+  isStoppingRun: boolean
+  setIsStoppingRun: (isStoppingRun: boolean) => void
   isEndpointActive: boolean
   setIsEndpointActive: (isActive: boolean) => void
   isEndpointLoading: boolean
@@ -75,12 +102,26 @@ export const useStore = create<Store>()(
       streamingErrorMessage: '',
       setStreamingErrorMessage: (streamingErrorMessage) =>
         set(() => ({ streamingErrorMessage })),
+      streamingActivityMessage: '',
+      setStreamingActivityMessage: (streamingActivityMessage) =>
+        set(() => ({ streamingActivityMessage })),
+      chatHistoryState: null,
+      setChatHistoryState: (chatHistoryState) => set(() => ({ chatHistoryState })),
       endpoints: [],
       setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
       streamController: null,
       setStreamController: (streamController) => set(() => ({ streamController })),
+      activeChatRun: null,
+      setActiveChatRun: (activeChatRun) => set(() => ({ activeChatRun })),
+      pausedChatRun: null,
+      setPausedChatRun: (pausedChatRun) => set(() => ({ pausedChatRun })),
+      recoverableChatRun: null,
+      setRecoverableChatRun: (recoverableChatRun) =>
+        set(() => ({ recoverableChatRun })),
+      isStoppingRun: false,
+      setIsStoppingRun: (isStoppingRun) => set(() => ({ isStoppingRun })),
       isEndpointActive: false,
       setIsEndpointActive: (isActive) =>
         set(() => ({ isEndpointActive: isActive })),
@@ -110,7 +151,13 @@ export const useStore = create<Store>()(
             isEndpointActive: false,
             isStreaming: false,
             streamController: null,
+            activeChatRun: null,
+            pausedChatRun: null,
+            recoverableChatRun: null,
+            isStoppingRun: false,
             streamingErrorMessage: '',
+            streamingActivityMessage: '',
+            chatHistoryState: null,
             messages: [],
             agents: [],
             teams: [],

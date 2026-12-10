@@ -23,7 +23,7 @@ The Workflow view has a pannable graph with actual zoom, Fit, and a section sele
 
 Observe keeps its tabs in place as you switch among Traces, Metrics, and Evaluations. Native evaluations use a results table and inspector. The Langfuse comparison shows paired cases, score changes, and evidence from both runs.
 
-The screenshots below use the isolated fixture and show synthetic data. The [verification record](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-09-workflowrunsobserve-desktop) describes the interactions checked against the fixture.
+The screenshots below use the isolated fixture and show synthetic data. The [verification record](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-10-workflowruns-與-observe) describes the interactions checked against the fixture.
 
 ### Current capability map (POC deployment, 2026-12-09)
 
@@ -48,37 +48,62 @@ The Factory POC uses AgentOS **3.2.1**. It builds this UI from a pinned checkout
 
 ## Screenshots
 
-These desktop screenshots were captured from the current UI in ChatGPT's in-app browser on 2026-12-09. The displayed workflows, runs, traces, metrics and evaluations are synthetic fixture data.
+These screenshots were captured in ChatGPT's in-app browser on 2026-12-10. All data shown comes from the isolated AgentOS fixture.
+
+### Desktop workspaces
+
+| Workspace | What to look for | Screenshots |
+| --- | --- | --- |
+| Overview | Deployment and database scope, recent Run links, and pending work | [Overview](docs/screenshots/overview-desktop-workspaces-2026-12-10.jpg) |
+| Chat | Agent or Team scope, saved Session, attachments, and exact Run links | [Team conversation](docs/screenshots/chat-desktop-workspaces-2026-12-10.jpg) |
+| Agents and Teams | Searchable directory, roles, models, members, and linked Workflows | [Agent details](docs/screenshots/agents-desktop-workspaces-2026-12-10.jpg) · [Team details](docs/screenshots/teams-desktop-workspaces-2026-12-10.jpg) |
+| Tools, Skills, and Models | Source-specific schemas, Skill references, and model usage | [Tools](docs/screenshots/catalog-tools-desktop-workspaces-2026-12-10.jpg) · [Skills](docs/screenshots/catalog-skills-desktop-workspaces-2026-12-10.jpg) · [Models](docs/screenshots/catalog-models-desktop-workspaces-2026-12-10.jpg) |
+| Data | Scoped lists, selected records, Knowledge sources, and file previews | [Knowledge configuration](docs/screenshots/data-knowledge-desktop-workspaces-2026-12-10.jpg) · [Knowledge content](docs/screenshots/data-knowledge-content-desktop-workspaces-2026-12-10.jpg) · [Memory](docs/screenshots/data-memory-desktop-workspaces-2026-12-10.jpg) · [Learnings](docs/screenshots/data-learnings-desktop-workspaces-2026-12-10.jpg) · [File System](docs/screenshots/data-files-desktop-workspaces-2026-12-10.jpg) |
+| System | Deployment and integrations, central approval records, on-demand schedule history, and paginated Queue jobs | [Deployment](docs/screenshots/system-deployment-desktop-workspaces-2026-12-10.jpg) · [Approvals](docs/screenshots/system-approvals-desktop-workspaces-2026-12-10.jpg) · [Schedules](docs/screenshots/system-schedules-desktop-workspaces-2026-12-10.jpg) · [Durable Queue](docs/screenshots/system-queue-desktop-workspaces-2026-12-10.jpg) |
+
+![Overview with deployment, recent activity, and operation counts](docs/screenshots/overview-desktop-workspaces-2026-12-10.jpg)
 
 ### Workflow graph
 
-Inspect a selected run on the graph and open the step evidence and branch relationships.
+Fit the workflow on the canvas, use the minimap to navigate branches, and select a step to read its result, timing, and relationships. Expand the canvas for more room or switch to Step list.
 
-![Workflow graph and step inspector](docs/screenshots/workflow-desktop-2026-12-09.jpg)
+![Workflow graph with parallel verification and the selected step’s evidence](docs/screenshots/workflow-graph-desktop-2026-12-10.jpg)
+
+**Run workflow** opens the launcher with the work item, scenario, and request preview. **Execution options** contains the optional session and execution settings.
+
+![Workflow Launcher with work item, scenario, and request preview](docs/screenshots/workflow-launcher-desktop-2026-12-10.jpg)
 
 ### Sessions and runs
 
-Filter saved runs, inspect their results and follow links to the corresponding workflow or traces.
+Select an Agent, Team, or Workflow and choose a session. The history table shows work item, time, and status. The Run inspector presents the saved error, inputs, outputs, and evidence, and links to the corresponding Workflow or traces.
 
-![Sessions and run history](docs/screenshots/runs-desktop-2026-12-09.jpg)
+![Run history with a failed Workflow Run open in the inspector](docs/screenshots/runs-history-desktop-2026-12-10.jpg)
 
 ### Observe
 
 Traces include a span tree and inspector. Metrics show the selected date range and available totals.
 
-![Trace list and span inspector](docs/screenshots/observe-traces-desktop-2026-12-09.jpg)
+![Trace list and span inspector](docs/screenshots/observe-traces-desktop-2026-12-10.jpg)
 
-![Daily AgentOS metrics](docs/screenshots/observe-metrics-desktop-2026-12-09.jpg)
+![Daily AgentOS metrics](docs/screenshots/observe-metrics-desktop-2026-12-10.jpg)
 
 Evaluations show native results and details, while the Langfuse comparison pairs cases across two runs.
 
-![AgentOS evaluations and inspector](docs/screenshots/observe-evaluations-desktop-2026-12-09.jpg)
+![AgentOS evaluations and inspector](docs/screenshots/observe-evaluations-desktop-2026-12-10.jpg)
 
-![Langfuse A/B case comparison](docs/screenshots/observe-comparison-desktop-2026-12-09.jpg)
+![Langfuse A/B case comparison](docs/screenshots/observe-comparison-desktop-2026-12-10.jpg)
 
-### Current desktop navigation (2026-12-09)
+### Narrow layouts
 
-The current desktop UI groups **nine** sidebar destinations. The labels and order below were checked in the production UI on 2026-12-09:
+Workflow opens in Step list at 375 px. Runs keeps Session selection compact and places the inspector below the table.
+
+| Workflow steps | Run details |
+| --- | --- |
+| ![Workflow Step list at 375 pixels](docs/screenshots/workflow-mobile-2026-12-10.jpg) | ![Run details at 375 pixels](docs/screenshots/runs-mobile-2026-12-10.jpg) |
+
+### Desktop navigation
+
+The desktop UI groups nine sidebar destinations.
 
 | Sidebar group | Destinations | Main destination |
 |---|---|---|
@@ -89,25 +114,17 @@ The current desktop UI groups **nine** sidebar destinations. The labels and orde
 
 All nine existing `view` routes, selection state and page query parameters are preserved.
 
-An earlier 2026-12-08 browser check showed one completed Queue job, the FileSystem scope controls and an explicit unconfigured-Agent state, plus HTTP 200 health checks for AgentOS, Langfuse, Gateway and Backstage. In the latest capture, the Queue panel returned no counts and its jobs request failed. Current behavior and verification limits are recorded in the [POC capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md#2026-12-08-chatgpt-in-app-browser-filesystem-acceptance).
-
-### Current Data and System screens (checked 2026-12-08)
-
-The current Data page is titled **AgentOS data & files**. Its controls switch among Memory, Learnings, Knowledge and File System. Memory uses the AgentOS default database and currently returns a successful empty result (0 records). File System provides Agent or Namespace scope, optional directory and search fields, entry browsing, file listing and on-demand content preview. With no Agent selected, its browse and search actions remain disabled.
-
-The current System page shows AgentOS health **OK**, version **3.2.1**, 26 Agents, 3 Teams, 2 Workflows, one session database and the available model. Management capability checks returned HTTP 200. In the latest capture, however, the Queue summary had no counts and the Queue jobs request showed a fetch error; the earlier one-completed-job result is not displayed in this current browser session. Queue payloads and errors remain omitted from the UI.
-
 ### Desktop environments
 
 The production UI is served on localhost:3000 with local AgentOS on localhost:7777. The separate Compose fixture UI on localhost:3002 mounts this checkout and reads synthetic Workflow, Run, Trace, and Evaluation records.
 
 ## Current delivery and limitations
 
-The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The latest production image was built and deployed on **2026-12-09** for AgentOS 3.2.1. Docker production compilation, lint/type validation, static generation and patch application passed; the running UI returned HTTP 200. The exact image ID is recorded in the [POC implementation log](../docs/agent-ui-implementation-log.md). AgentOS health, Workflow definitions, and session queries recovered after the local service restart.
+The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The production image was built and deployed on **2026-12-10** for AgentOS 3.2.1. Docker production compilation, lint/type validation, static generation and patch application passed. The [POC implementation log](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-implementation-log.md) records the image ID and live checks.
 
-**Verified functionality:** Agent and Team Stop, Agent background Resume after tab reload, Workflow create/cancel, and a small text attachment upload with saved-session restore have browser acceptance; exact saved-run links restore the selected run. The desktop Workflow view selects database, workflow, cross-storage sessions and runs, shows a zoomable condition/parallel graph with nested result timeline and node evidence, and preserves the selected run path in the URL. Workflow Runs details expose available outcomes, input/output, events, executor runs, session state and metrics. ChatGPT in-app browser verified those screens against an isolated synthetic fixture; the production image is deployed. When inline attachment content is returned, the UI retains up to 4 MiB and renders a download link; the synthetic text attachment's link was confirmed after reloading its saved Session. AgentOS management read routes for Approvals, Schedules, Components, Service Accounts and Queue stats return successfully with authentication. The System view displays aggregate counts and paginated Queue job summaries with allowlisted fields; one completed Agent run is available. Data's File System view scopes requests to an Agent or namespace and supports entries, files, search, pagination, and on-demand content preview. Testing Agent's absent FileSystem was correctly reported as unconfigured; valid scoped GETs for all four routes returned the corresponding 404.
+**Verified functionality:** Desktop fixture checks covered exact Run links, Chat Pause/Continue and background reconnect after reload, attachment display in saved Chat, same-name tool schemas, Skill and model references, Knowledge search, File System previews, Approval records, Schedule history, and mixed, paginated Queue jobs. The Workflow, Runs, and Observe views also have prior 375 px checks.
 
-**Current data and acceptance limits:** The fixture covered completed, failed, paused and missing run display, stale response isolation, and navigation in the desktop browser. A saved paused run is an inspection case. Executing Continue or reconnecting a background Workflow stream still requires live acceptance. The combined mobile polish is scheduled after this desktop work. Other data limits remain: only one Queue job is available; Knowledge and FileSystem are not configured; positive FileSystem listing/search/content, Memory, Learning, native Trace and Evaluation records remain unavailable. A read-only census found no PAUSED run; Agent/Team/Workflow paused Continue and Workflow background Resume therefore remain unverified. The text-file test verified upload and download-link restoration, not model byte ingestion. AgentOS media GET returned HTTP 503 because this deployment has no media storage configured; image/video/audio playback and model attachment parsing remain unverified. Full cross-route/query/pagination sampling, 125% zoom and complete keyboard checks remain open. Metrics costs are not supplied by AgentOS 3.2.1 and are not estimated. The [capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md) track the remaining work.
+**Current data and acceptance limits:** Live Approvals and Schedules currently return successful empty lists. The screenshots show positive cases from the isolated fixture. The [capability plan](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md) and [verification evidence](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-verification-evidence.md) track the checks that require production samples.
 
 ## Getting Started
 

@@ -1,8 +1,22 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { parseAsInteger, parseAsStringEnum, useQueryState } from 'nuqs'
-import { BookOpen, Brain, Database, FileText, GraduationCap, RefreshCw, Search } from 'lucide-react'
+import type { ReactNode } from 'react'
+import {
+  parseAsInteger,
+  parseAsString,
+  parseAsStringEnum,
+  useQueryStates
+} from 'nuqs'
+import {
+  BookOpen,
+  Brain,
+  ChevronRight,
+  FileText,
+  GraduationCap,
+  RefreshCw,
+  Search
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import FileSystemExplorer from './FileSystemExplorer'
 import {
@@ -16,7 +30,7 @@ import {
 } from '@/api/os'
 import { useStore } from '@/store'
 
-const dataSections = ['memory', 'learnings', 'knowledge', 'filesystem'] as const
+const dataSections = ['knowledge', 'memory', 'learnings', 'filesystem'] as const
 type DataSection = (typeof dataSections)[number]
 const knowledgeViews = ['configuration', 'content', 'search'] as const
 type KnowledgeView = (typeof knowledgeViews)[number]
@@ -26,6 +40,8 @@ interface KnowledgeSearchRequest {
   query: string
   searchType: KnowledgeSearchType
   maxResults: number
+  dbId: string | null
+  vectorDbId: string
   requestId: number
 }
 
@@ -44,29 +60,29 @@ const sectionIcons = {
 }
 
 const formatValue = (value: unknown) => {
-  if (value === null || value === undefined || value === '') return 'Not returned'
+  if (value === null || value === undefined || value === '')
+    return 'Not returned'
   if (typeof value === 'string') return value
   return JSON.stringify(value, null, 2)
 }
 
 const formatTimestamp = (value: unknown) => {
-  if (typeof value !== 'number' && typeof value !== 'string') return 'Not returned'
-  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value)
+  if (typeof value !== 'number' && typeof value !== 'string')
+    return 'Not returned'
+  const date = new Date(
+    typeof value === 'number' && value < 1_000_000_000_000
+      ? value * 1000
+      : value
+  )
   return Number.isNaN(date.getTime()) ? 'Not returned' : date.toLocaleString()
 }
 
-const JsonDetails = ({
-  label,
-  value
-}: {
-  label: string
-  value: unknown
-}) => (
+const JsonDetails = ({ label, value }: { label: string; value: unknown }) => (
   <details className="min-w-0 rounded-lg border border-primary/10 bg-background">
     <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-primary">
       {label}
     </summary>
-    <pre className="max-h-80 min-w-0 overflow-auto whitespace-pre-wrap break-words border-t border-primary/10 p-3 font-mono text-[10px] leading-5 text-muted">
+    <pre className="max-h-80 min-w-0 overflow-auto whitespace-pre-wrap border-t border-primary/10 p-3 font-mono text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       {formatValue(value)}
     </pre>
   </details>
@@ -81,10 +97,181 @@ const ErrorPanel = ({
 }) => (
   <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-5">
     <p className="break-words text-sm text-destructive">{message}</p>
-    <Button type="button" variant="outline" size="sm" onClick={onRetry} className="mt-3">
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={onRetry}
+      className="mt-3"
+    >
       Retry
     </Button>
   </div>
+)
+
+const RecordCollection = ({
+  title,
+  count,
+  description,
+  empty,
+  entries,
+  children
+}: {
+  title: string
+  count?: number
+  description?: string
+  empty: string
+  entries: Array<{
+    id: string
+    title: string
+    subtitle?: string
+    label?: string
+  }>
+  children: (index: number) => ReactNode
+}) => {
+  const [selectedId, setSelectedId] = useState('')
+  const activeIndex = entries.findIndex((entry) => entry.id === selectedId)
+  const index = activeIndex === -1 ? 0 : activeIndex
+  const selected = entries[index]
+
+  return (
+    <div className="grid min-w-0 items-start gap-4 min-[980px]:grid-cols-[minmax(0,1fr)_minmax(18rem,0.75fr)]">
+      <section
+        className="min-w-0 rounded-xl border border-primary/10 bg-card"
+        aria-label={title}
+      >
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-primary/10 px-4 py-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-primary">{title}</h2>
+            {description && (
+              <p className="mt-0.5 text-xs text-muted [overflow-wrap:anywhere]">
+                {description}
+              </p>
+            )}
+          </div>
+          {count !== undefined && (
+            <span className="rounded bg-primaryAccent px-2 py-0.5 font-mono text-[11px] text-muted">
+              {count} total
+            </span>
+          )}
+        </div>
+        {entries.length === 0 ? (
+          <p className="px-4 py-5 text-sm text-muted">{empty}</p>
+        ) : (
+          <ul className="max-h-[34rem] divide-y divide-primary/10 overflow-y-auto">
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <button
+                  type="button"
+                  aria-pressed={entry.id === selected.id}
+                  aria-controls="data-record-details"
+                  onClick={() => setSelectedId(entry.id)}
+                  className={
+                    'flex w-full min-w-0 items-center justify-between gap-3 border-l-2 px-3 py-2.5 text-left ' +
+                    (entry.id === selected.id
+                      ? 'border-brand bg-accent'
+                      : 'border-transparent hover:bg-primaryAccent/50')
+                  }
+                >
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="block text-sm font-semibold text-brand">
+                      {entry.title}
+                    </span>
+                    {entry.subtitle && (
+                      <span className="mt-0.5 line-clamp-2 text-xs text-muted">
+                        {entry.subtitle}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    {entry.label && (
+                      <span className="max-w-32 rounded bg-primaryAccent px-1.5 py-0.5 text-[11px] text-muted [overflow-wrap:anywhere]">
+                        {entry.label}
+                      </span>
+                    )}
+                    <ChevronRight
+                      className="size-4 text-muted"
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {selected && (
+        <aside
+          key={selected.id}
+          id="data-record-details"
+          className="min-w-0 rounded-xl border border-t-[3px] border-primary/10 border-t-brand bg-card"
+          aria-label="Record details"
+        >
+          <h2 className="border-b border-primary/10 px-4 py-3 text-lg font-semibold text-primary [overflow-wrap:anywhere]">
+            {selected.title}
+          </h2>
+          <div className="space-y-4 p-4">{children(index)}</div>
+        </aside>
+      )}
+    </div>
+  )
+}
+
+const RecordFields = ({
+  fields
+}: {
+  fields: ReadonlyArray<readonly [string, unknown]>
+}) => (
+  <dl className="divide-y divide-primary/10 text-xs">
+    {fields.map(([label, value]) => (
+      <div
+        key={label}
+        className="grid min-w-0 grid-cols-[minmax(6rem,0.6fr)_minmax(0,1fr)] gap-2 py-1.5"
+      >
+        <dt className="text-muted">{label}</dt>
+        <dd className="whitespace-pre-wrap text-primary [overflow-wrap:anywhere]">
+          {formatValue(value)}
+        </dd>
+      </div>
+    ))}
+  </dl>
+)
+
+const RecordPagination = ({
+  page,
+  totalPages,
+  onPageChange
+}: {
+  page: number
+  totalPages: number
+  onPageChange: (page: number) => void
+}) => (
+  <nav
+    className="flex items-center justify-between gap-3 rounded-xl border border-primary/10 bg-card px-3 py-2"
+    aria-label="Record pagination"
+  >
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={page <= 1}
+      onClick={() => onPageChange(page - 1)}
+    >
+      Previous
+    </Button>
+    <span className="text-xs text-muted">
+      Page {page} of {totalPages}
+    </span>
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={page >= totalPages}
+      onClick={() => onPageChange(page + 1)}
+    >
+      Next
+    </Button>
+  </nav>
 )
 
 const RecordPage = ({
@@ -93,129 +280,110 @@ const RecordPage = ({
   page,
   onPageChange
 }: {
-  section: Exclude<DataSection, 'knowledge'>
+  section: 'memory' | 'learnings'
   result: ReadOnlyRecordPage
   page: number
   onPageChange: (page: number) => void
 }) => {
-  const totalCount = result.meta.total_count ?? result.data.length
+  const memory = section === 'memory'
+  const title = memory ? 'Memory records' : 'Learning records'
+  const records = result.data.map((record, index) => {
+    const id = formatValue(memory ? record.memory_id : record.learning_id)
+    return {
+      record,
+      id,
+      key: id + ':' + index,
+      title: memory
+        ? (typeof record.memory === 'string' &&
+            record.memory.trim().slice(0, 120)) ||
+          'Memory record'
+        : (typeof record.learning_type === 'string' && record.learning_type) ||
+          'Learning record'
+    }
+  })
   const totalPages = Math.max(1, result.meta.total_pages ?? 1)
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">
-            {sectionLabels[section]} records
-          </h2>
-          <p className="mt-1 text-[11px] text-muted">
-            {totalCount} total · Page {page} of {totalPages}
-          </p>
-        </div>
-        <span className="text-[10px] text-muted">AgentOS API</span>
-      </div>
-
-      {result.data.length === 0 ? (
-        <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-          {section === 'memory'
-            ? 'No Memory records were returned for this database.'
-            : 'No Learning records were returned for this database.'}
-          <div className="mt-2 text-[11px]">The AgentOS request succeeded with an empty result.</div>
-        </div>
-      ) : (
-        result.data.map((record, index) => {
-          const recordId =
-            (section === 'memory' ? record.memory_id : record.learning_id) ?? `record-${index + 1}`
+    <div className="space-y-4">
+      <RecordCollection
+        key={page}
+        title={title}
+        count={result.meta.total_count ?? result.data.length}
+        description="Most recently updated first"
+        empty={
+          'No ' +
+          (memory ? 'Memory' : 'Learning') +
+          ' records were returned for this database.'
+        }
+        entries={records.map(({ record, key, title, id }) => ({
+          id: key,
+          title,
+          subtitle:
+            memory && Array.isArray(record.topics) && record.topics.length
+              ? record.topics
+                  .filter((topic) => typeof topic === 'string')
+                  .join(', ')
+              : id,
+          label: formatTimestamp(record.updated_at)
+        }))}
+      >
+        {(index) => {
+          const { record, id } = records[index]
           return (
-            <article
-              key={String(recordId)}
-              className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-background p-4"
-            >
-              <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="break-words text-sm font-medium text-primary">
-                    {section === 'memory'
-                      ? String(record.memory_id || 'Memory record')
-                      : String(record.learning_type || 'Learning record')}
-                  </h3>
-                  <p className="mt-1 break-all font-mono text-[10px] text-muted">
-                    {String(recordId)}
-                  </p>
-                </div>
-                <span className="text-[10px] text-muted">
-                  Updated {formatTimestamp(record.updated_at)}
-                </span>
-              </div>
-
-              {section === 'memory' ? (
-                <>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-6 text-primary">
-                    {formatValue(record.memory)}
-                  </p>
-                  {Array.isArray(record.topics) && record.topics.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {record.topics.map((topic) => (
-                        <span
-                          key={String(topic)}
-                          className="rounded-full border border-primary/10 px-2 py-1 text-[10px] text-muted"
-                        >
-                          {String(topic)}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                    {(['namespace', 'user_id', 'agent_id', 'team_id', 'session_id', 'entity_id'] as const).map(
-                      (key) => (
-                        <div key={key} className="min-w-0 break-words">
-                          <span className="text-muted">{key}: </span>
-                          <span className="text-primary">{formatValue(record[key])}</span>
-                        </div>
-                      )
-                    )}
-                  </div>
-                  {record.content !== undefined && (
-                    <JsonDetails label="Learning content" value={record.content} />
-                  )}
-                </>
+            <>
+              {memory && (
+                <p className="whitespace-pre-wrap text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                  {formatValue(record.memory)}
+                </p>
               )}
-
-              <JsonDetails label={`Full ${sectionLabels[section]} record`} value={record} />
-            </article>
+              <RecordFields
+                fields={[
+                  ['Record ID', id],
+                  ['Updated', formatTimestamp(record.updated_at)],
+                  ...(memory
+                    ? [
+                        [
+                          'Topics',
+                          Array.isArray(record.topics)
+                            ? record.topics.join(', ')
+                            : undefined
+                        ] as const
+                      ]
+                    : [
+                        ['Namespace', record.namespace] as const,
+                        ['Entity', record.entity_id] as const,
+                        ['Session', record.session_id] as const
+                      ]),
+                  ['Agent', record.agent_id],
+                  ['Team', record.team_id],
+                  ['User', record.user_id]
+                ]}
+              />
+              {!memory && record.content !== undefined && (
+                <JsonDetails label="Learning content" value={record.content} />
+              )}
+              <JsonDetails
+                label={'Full ' + sectionLabels[section] + ' record'}
+                value={record}
+              />
+            </>
           )
-        })
+        }}
+      </RecordCollection>
+      {totalPages > 1 && (
+        <RecordPagination
+          page={page}
+          totalPages={totalPages}
+          onPageChange={onPageChange}
+        />
       )}
-
-      <div className="flex items-center justify-between gap-3 border-t border-primary/10 pt-3">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-        >
-          Previous
-        </Button>
-        <span className="text-[10px] text-muted">Page {page} of {totalPages}</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-        >
-          Next
-        </Button>
-      </div>
     </div>
   )
 }
 
 const KnowledgePanel = ({
   config,
+  configLoading,
   configError,
   onRetryConfig,
   view,
@@ -241,6 +409,7 @@ const KnowledgePanel = ({
   onRetrySearch
 }: {
   config: Record<string, unknown> | null
+  configLoading: boolean
   configError: string | null
   onRetryConfig: () => void
   view: KnowledgeView
@@ -262,7 +431,7 @@ const KnowledgePanel = ({
   searchResult: ReadOnlyRecordPage | null
   searchLoading: boolean
   searchError: string | null
-  onSearch: () => void
+  onSearch: (type: KnowledgeSearchType) => void
   onRetrySearch: () => void
 }) => {
   const entries = config
@@ -274,14 +443,19 @@ const KnowledgePanel = ({
         ['Filters', config.filters]
       ] as const)
     : []
-  const vectorDbs = config && Array.isArray(config.vector_dbs)
-    ? config.vector_dbs.filter(
-        (item): item is Record<string, unknown> => item !== null && typeof item === 'object'
-      )
-    : []
+  const vectorDbs =
+    config && Array.isArray(config.vector_dbs)
+      ? config.vector_dbs.filter(
+          (item): item is Record<string, unknown> =>
+            item !== null && typeof item === 'object'
+        )
+      : []
+  const selectedVectorDb = vectorDbs.find(
+    (database) => database.id === vectorDbId
+  )
   const configuredSearchTypes = Array.from(
     new Set(
-      vectorDbs.flatMap((database) =>
+      (selectedVectorDb ? [selectedVectorDb] : vectorDbs).flatMap((database) =>
         Array.isArray(database.search_types)
           ? database.search_types.filter(
               (type): type is KnowledgeSearchType =>
@@ -294,18 +468,34 @@ const KnowledgePanel = ({
   const searchTypes: KnowledgeSearchType[] = configuredSearchTypes.length
     ? configuredSearchTypes
     : ['vector', 'keyword', 'hybrid']
+  const effectiveSearchType = searchTypes.includes(searchType)
+    ? searchType
+    : searchTypes[0]
   const totalPages = Math.max(1, content?.meta.total_pages ?? 1)
+  const instanceName =
+    config && (config.name || config.knowledge_id || config.id)
+  const configurationNotice = configError?.includes('No Knowledge instance')
+    ? 'Knowledge is not configured for this database.'
+    : 'Knowledge configuration is unavailable.'
+  const hasNoVectorDatabases = Boolean(
+    config && Array.isArray(config.vector_dbs) && vectorDbs.length === 0
+  )
 
   return (
     <div className="space-y-4">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xs font-medium uppercase tracking-wide text-primary">Knowledge</h2>
-          <p className="mt-1 text-[11px] leading-5 text-muted">
-            Browse configured content and search results. All actions in this workspace are read-only.
-          </p>
+          <h2 className="text-base font-semibold text-primary">Knowledge</h2>
+          {typeof instanceName === 'string' && (
+            <p className="mt-0.5 text-xs text-muted [overflow-wrap:anywhere]">
+              Instance {instanceName}
+            </p>
+          )}
         </div>
-        <nav aria-label="Knowledge views" className="flex max-w-full flex-wrap gap-1 rounded-lg bg-primaryAccent/30 p-1">
+        <nav
+          aria-label="Knowledge views"
+          className="flex max-w-full flex-wrap gap-1 rounded-lg bg-primaryAccent p-1"
+        >
           {knowledgeViews.map((item) => (
             <Button
               key={item}
@@ -314,7 +504,10 @@ const KnowledgePanel = ({
               size="sm"
               aria-pressed={view === item}
               onClick={() => onViewChange(item)}
-              className={`text-[10px] uppercase ${view === item ? 'bg-accent text-primary' : 'text-muted'}`}
+              className={
+                'capitalize ' +
+                (view === item ? 'bg-card text-brand shadow-sm' : 'text-muted')
+              }
             >
               {item}
             </Button>
@@ -322,207 +515,319 @@ const KnowledgePanel = ({
         </nav>
       </div>
 
-      {view === 'configuration' && (
-        config ? (
+      {view === 'configuration' &&
+        (configLoading ? (
+          <p
+            role="status"
+            className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted"
+          >
+            Loading Knowledge configuration…
+          </p>
+        ) : config ? (
           <>
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-              {entries.map(([label, value]) => (
-                <article key={label} className="min-w-0 rounded-xl border border-primary/10 p-4">
-                  <h3 className="text-xs font-medium text-primary">{label}</h3>
-                  <p className="mt-2 text-sm text-muted">
-                    {Array.isArray(value)
-                      ? `${value.length} configured`
-                      : value && typeof value === 'object'
-                        ? `${Object.keys(value).length} configured`
-                        : 'Not returned'}
-                  </p>
-                  <JsonDetails label={`View ${label.toLowerCase()}`} value={value} />
-                </article>
-              ))}
-            </div>
+            <RecordCollection
+              title="Configuration"
+              description="AgentOS Knowledge sources and indexing settings"
+              empty="No configuration fields were returned."
+              entries={entries.map(([label, value]) => ({
+                id: label,
+                title: label,
+                label: Array.isArray(value)
+                  ? value.length + ' configured'
+                  : value && typeof value === 'object'
+                    ? Object.keys(value).length + ' configured'
+                    : 'Not returned'
+              }))}
+            >
+              {(index) => (
+                <JsonDetails
+                  label={'View ' + entries[index][0].toLowerCase()}
+                  value={entries[index][1]}
+                />
+              )}
+            </RecordCollection>
             <JsonDetails label="Full Knowledge configuration" value={config} />
           </>
+        ) : configError?.includes('No Knowledge instance') ? (
+          <div className="rounded-xl border border-primary/10 bg-card p-5">
+            <h3 className="text-base font-semibold text-primary">
+              Knowledge is not configured
+            </h3>
+            <p className="mt-1 text-sm text-muted">{configError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={onRetryConfig}
+            >
+              Retry
+            </Button>
+          </div>
         ) : (
           <ErrorPanel
             message={configError || 'No Knowledge configuration was returned.'}
             onRetry={onRetryConfig}
           />
-        )
-      )}
+        ))}
 
-      {view === 'content' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-medium uppercase tracking-wide text-primary">Indexed content</h3>
-              <p className="mt-1 text-[11px] text-muted">GET /knowledge/content · newest updates first</p>
-            </div>
-            {content && !contentError && (
-              <span className="text-[10px] text-muted">
-                {content.meta.total_count ?? content.data.length} total · Page {page} of {totalPages}
-              </span>
-            )}
+      {view === 'content' &&
+        (contentLoading ? (
+          <div
+            role="status"
+            className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted"
+          >
+            Loading Knowledge content…
           </div>
-          {contentLoading ? (
-            <div className="py-10 text-center text-sm text-muted">Loading Knowledge content…</div>
-          ) : contentError ? (
-            <ErrorPanel message={contentError} onRetry={onRetryContent} />
-          ) : content?.data.length === 0 ? (
-            <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-              Knowledge is configured, but AgentOS returned no indexed content.
-              <div className="mt-2 text-[11px]">The request succeeded with an empty result.</div>
-            </div>
-          ) : content ? (
-            content.data.map((record, index) => {
-              const recordId = record.id ?? `content-${index + 1}`
-              return (
-                <article key={String(recordId)} className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-background p-4">
-                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h4 className="break-words text-sm font-medium text-primary">
-                        {String(record.name || 'Knowledge content')}
-                      </h4>
-                      <p className="mt-1 break-all font-mono text-[10px] text-muted">{String(recordId)}</p>
-                    </div>
-                    <span className="rounded-full border border-primary/10 px-2 py-1 text-[10px] text-muted">
-                      {String(record.status || 'Status not returned')}
-                    </span>
-                  </div>
-                  <div className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                    {(['type', 'size', 'linked_to', 'access_count', 'created_at', 'updated_at'] as const).map((key) => (
-                      <div key={key} className="min-w-0 break-words">
-                        <span className="text-muted">{key}: </span>
-                        <span className="text-primary">
-                          {key === 'created_at' || key === 'updated_at'
-                            ? formatTimestamp(record[key])
-                            : formatValue(record[key])}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {typeof record.description === 'string' && record.description.length > 0 && (
-                    <p className="whitespace-pre-wrap break-words text-sm leading-6 text-primary">{String(record.description)}</p>
-                  )}
-                  {typeof record.status_message === 'string' && record.status_message.length > 0 && (
-                    <p className="break-words text-xs text-muted">{String(record.status_message)}</p>
-                  )}
-                  {record.metadata !== undefined && <JsonDetails label="Content metadata" value={record.metadata} />}
-                  <JsonDetails label="Full Knowledge content record" value={record} />
-                </article>
-              )
-            })
-          ) : null}
-
-          {content && !contentError && (
-            <div className="flex items-center justify-between gap-3 border-t border-primary/10 pt-3">
-              <Button type="button" variant="ghost" size="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-                Previous
-              </Button>
-              <span className="text-[10px] text-muted">Page {page} of {totalPages}</span>
-              <Button type="button" variant="ghost" size="sm" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
-                Next
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+        ) : contentError ? (
+          <ErrorPanel message={contentError} onRetry={onRetryContent} />
+        ) : content ? (
+          <>
+            <RecordCollection
+              key={page}
+              title="Indexed content"
+              count={content.meta.total_count ?? content.data.length}
+              description="Most recently updated first"
+              empty="No indexed content was returned for this database."
+              entries={content.data.map((record, index) => ({
+                id: String(record.id ?? '') + ':' + index,
+                title: String(record.name || 'Knowledge content'),
+                subtitle:
+                  typeof record.description === 'string'
+                    ? record.description
+                    : String(record.id ?? ''),
+                label: String(record.status || 'Status unavailable')
+              }))}
+            >
+              {(index) => {
+                const record = content.data[index]
+                return (
+                  <>
+                    {typeof record.description === 'string' && (
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                        {record.description}
+                      </p>
+                    )}
+                    <RecordFields
+                      fields={[
+                        ['Content ID', record.id],
+                        ['Status', record.status],
+                        ['Type', record.type],
+                        ['Size', record.size],
+                        ['Linked to', record.linked_to],
+                        ['Access count', record.access_count],
+                        ['Created', formatTimestamp(record.created_at)],
+                        ['Updated', formatTimestamp(record.updated_at)]
+                      ]}
+                    />
+                    {typeof record.status_message === 'string' && (
+                      <p className="text-xs text-muted [overflow-wrap:anywhere]">
+                        {record.status_message}
+                      </p>
+                    )}
+                    {record.metadata !== undefined && (
+                      <JsonDetails
+                        label="Content metadata"
+                        value={record.metadata}
+                      />
+                    )}
+                    <JsonDetails
+                      label="Full Knowledge content record"
+                      value={record}
+                    />
+                  </>
+                )
+              }}
+            </RecordCollection>
+            {totalPages > 1 && (
+              <RecordPagination
+                page={page}
+                totalPages={totalPages}
+                onPageChange={onPageChange}
+              />
+            )}
+          </>
+        ) : null)}
 
       {view === 'search' && (
         <div className="space-y-4">
-          <form
-            className="space-y-3 rounded-xl border border-primary/10 bg-primaryAccent/20 p-4"
-            onSubmit={(event) => {
-              event.preventDefault()
-              onSearch()
-            }}
-          >
-            <label className="block text-xs font-medium text-primary">
-              Search query
-              <input
-                value={searchQuery}
-                onChange={(event) => onSearchQueryChange(event.target.value)}
-                placeholder="Ask a question about indexed knowledge"
-                className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm font-normal text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              />
-            </label>
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-              <label className="block text-[11px] font-medium text-muted">
-                Search type
-                <select
-                  value={searchType}
-                  onChange={(event) => onSearchTypeChange(event.target.value as KnowledgeSearchType)}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {searchTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-                </select>
-              </label>
-              <label className="block text-[11px] font-medium text-muted">
-                Maximum results
-                <select
-                  value={maxResults}
-                  onChange={(event) => onMaxResultsChange(Number(event.target.value))}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {[5, 10, 20, 50].map((count) => <option key={count} value={count}>{count}</option>)}
-                </select>
-              </label>
-              <Button type="submit" variant="outline" disabled={!searchQuery.trim() || searchLoading} className="h-10">
-                <Search className="size-3.5" />
-                {searchLoading ? 'Searching…' : 'Search knowledge'}
+          {configLoading ? (
+            <p
+              role="status"
+              className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted"
+            >
+              Checking Knowledge search availability…
+            </p>
+          ) : !config ? (
+            <div className="rounded-xl border border-primary/10 bg-card p-5">
+              <h3 className="text-base font-semibold text-primary">
+                {configurationNotice}
+              </h3>
+              {configError && (
+                <p className="mt-1 text-sm text-muted">{configError}</p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={onRetryConfig}
+              >
+                Retry configuration
               </Button>
             </div>
-            {vectorDbs.length > 0 && (
-              <label className="block max-w-full text-[11px] font-medium text-muted sm:max-w-sm">
-                Vector database
-                <select
-                  value={vectorDbId}
-                  onChange={(event) => onVectorDbChange(event.target.value)}
-                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="">All configured vector databases</option>
-                  {vectorDbs.map((database, index) => (
-                    <option key={String(database.id ?? index)} value={String(database.id ?? '')}>
-                      {String(database.name || database.id || `Vector DB ${index + 1}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <p className="text-[10px] leading-4 text-muted">
-              Read-only POST /knowledge/search. Query text is not stored in the URL.
+          ) : hasNoVectorDatabases ? (
+            <p className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
+              This Knowledge instance has no configured vector databases to
+              search.
             </p>
-          </form>
-          {searchError && <ErrorPanel message={searchError} onRetry={onRetrySearch} />}
-          {searchLoading ? (
-            <div className="py-8 text-center text-sm text-muted">Searching configured Knowledge…</div>
-          ) : searchResult ? searchResult.data.length === 0 ? (
-            <div className="rounded-xl border border-primary/10 p-5 text-sm text-muted">
-              No matching Knowledge results were returned.
-              <div className="mt-2 text-[11px]">The search request succeeded with an empty result.</div>
-            </div>
           ) : (
-            <div className="space-y-3">
-              <div className="text-[11px] text-muted">
-                {searchResult.meta.total_count ?? searchResult.data.length} results
-                {searchResult.meta.search_time_ms !== undefined && ` · ${searchResult.meta.search_time_ms} ms`}
-              </div>
-              {searchResult.data.map((record, index) => (
-                <article key={String(record.id ?? index)} className="min-w-0 space-y-3 rounded-xl border border-primary/10 bg-background p-4">
-                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-                    <h4 className="break-words text-sm font-medium text-primary">{String(record.name || `Result ${index + 1}`)}</h4>
-                    <span className="text-[10px] text-muted">Score {formatValue(record.reranking_score)}</span>
-                  </div>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-6 text-primary">{formatValue(record.content)}</p>
-                  <div className="grid min-w-0 grid-cols-1 gap-2 text-[10px] sm:grid-cols-2">
-                    {(['content_id', 'content_origin', 'size'] as const).map((key) => (
-                      <div key={key} className="min-w-0 break-words"><span className="text-muted">{key}: </span><span className="text-primary">{formatValue(record[key])}</span></div>
+            <form
+              className="space-y-3 rounded-xl border border-primary/10 bg-card p-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                onSearch(effectiveSearchType)
+              }}
+            >
+              <label className="block text-xs font-medium text-primary">
+                Search query
+                <input
+                  value={searchQuery}
+                  onChange={(event) => onSearchQueryChange(event.target.value)}
+                  placeholder="Ask a question about indexed knowledge"
+                  className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm font-normal text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                />
+              </label>
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                <label className="block text-[11px] font-medium text-muted">
+                  Search type
+                  <select
+                    value={effectiveSearchType}
+                    onChange={(event) =>
+                      onSearchTypeChange(
+                        event.target.value as KnowledgeSearchType
+                      )
+                    }
+                    className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {searchTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
                     ))}
-                  </div>
-                  {record.meta_data !== undefined && <JsonDetails label="Result source metadata" value={record.meta_data} />}
-                  <JsonDetails label="Full Knowledge search result" value={record} />
-                </article>
-              ))}
+                  </select>
+                </label>
+                <label className="block text-[11px] font-medium text-muted">
+                  Maximum results
+                  <select
+                    value={maxResults}
+                    onChange={(event) =>
+                      onMaxResultsChange(Number(event.target.value))
+                    }
+                    className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {[5, 10, 20, 50].map((count) => (
+                      <option key={count} value={count}>
+                        {count}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={!searchQuery.trim() || searchLoading}
+                  className="h-10"
+                >
+                  <Search className="size-3.5" />
+                  {searchLoading ? 'Searching…' : 'Search knowledge'}
+                </Button>
+              </div>
+              {vectorDbs.length > 0 && (
+                <label className="block max-w-full text-[11px] font-medium text-muted sm:max-w-sm">
+                  Vector database
+                  <select
+                    value={vectorDbId}
+                    onChange={(event) => onVectorDbChange(event.target.value)}
+                    className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <option value="">All configured vector databases</option>
+                    {vectorDbs.map((database, index) => (
+                      <option
+                        key={String(database.id ?? index)}
+                        value={String(database.id ?? '')}
+                      >
+                        {String(
+                          database.name ||
+                            database.id ||
+                            `Vector DB ${index + 1}`
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </form>
+          )}
+          {searchError && (
+            <ErrorPanel message={searchError} onRetry={onRetrySearch} />
+          )}
+          {searchLoading ? (
+            <div className="py-8 text-center text-sm text-muted">
+              Searching configured Knowledge…
             </div>
+          ) : searchResult ? (
+            <RecordCollection
+              title="Search results"
+              count={searchResult.meta.total_count ?? searchResult.data.length}
+              description={
+                searchResult.meta.search_time_ms === undefined
+                  ? undefined
+                  : searchResult.meta.search_time_ms + ' ms'
+              }
+              empty="No matching Knowledge results were returned."
+              entries={searchResult.data.map((record, index) => ({
+                id: String(record.id ?? '') + ':' + index,
+                title: String(record.name || 'Result ' + (index + 1)),
+                subtitle:
+                  typeof record.content_origin === 'string'
+                    ? record.content_origin
+                    : undefined,
+                label:
+                  typeof record.reranking_score === 'number'
+                    ? 'Score ' + record.reranking_score
+                    : undefined
+              }))}
+            >
+              {(index) => {
+                const record = searchResult.data[index]
+                return (
+                  <>
+                    <p className="max-h-96 overflow-y-auto whitespace-pre-wrap text-sm leading-6 text-primary [overflow-wrap:anywhere]">
+                      {formatValue(record.content)}
+                    </p>
+                    <RecordFields
+                      fields={[
+                        ['Content ID', record.content_id],
+                        ['Source', record.content_origin],
+                        ['Size', record.size],
+                        ['Score', record.reranking_score]
+                      ]}
+                    />
+                    {record.meta_data !== undefined && (
+                      <JsonDetails
+                        label="Result source metadata"
+                        value={record.meta_data}
+                      />
+                    )}
+                    <JsonDetails
+                      label="Full Knowledge search result"
+                      value={record}
+                    />
+                  </>
+                )
+              }}
+            </RecordCollection>
           ) : null}
         </div>
       )}
@@ -532,41 +837,67 @@ const KnowledgePanel = ({
 
 const DataExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
-  const [section, setSection] = useQueryState(
-    'data_type',
-    parseAsStringEnum([...dataSections]).withDefault('memory')
+  const [
+    {
+      data_type: sectionValue,
+      db_id: dbId,
+      data_page: dataPage,
+      knowledge_view: knowledgeViewValue
+    },
+    setScope
+  ] = useQueryStates(
+    {
+      data_type: parseAsStringEnum([...dataSections]).withDefault('memory'),
+      db_id: parseAsString,
+      data_page: parseAsInteger.withDefault(1),
+      knowledge_view: parseAsStringEnum([...knowledgeViews]).withDefault(
+        'configuration'
+      )
+    },
+    { history: 'push' }
   )
-  const [dbId, setDbId] = useQueryState('db_id')
-  const [pageQuery, setPageQuery] = useQueryState(
-    'data_page',
-    parseAsInteger.withDefault(1)
-  )
-  const [knowledgeView, setKnowledgeView] = useQueryState(
-    'knowledge_view',
-    parseAsStringEnum([...knowledgeViews]).withDefault('configuration')
-  )
-  const sectionValue = (section || 'memory') as DataSection
-  const knowledgeViewValue = (knowledgeView || 'configuration') as KnowledgeView
-  const page = Math.max(1, pageQuery || 1)
+  const page = Math.max(1, dataPage)
+  const configurationPage = sectionValue === 'knowledge' ? 1 : page
   const [databaseIds, setDatabaseIds] = useState<string[]>([])
   const [databaseLoading, setDatabaseLoading] = useState(true)
   const [databaseError, setDatabaseError] = useState<string | null>(null)
   const [result, setResult] = useState<ReadOnlyRecordPage | null>(null)
-  const [knowledgeConfig, setKnowledgeConfig] = useState<Record<string, unknown> | null>(null)
-  const [knowledgeContent, setKnowledgeContent] = useState<ReadOnlyRecordPage | null>(null)
+  const [knowledgeConfig, setKnowledgeConfig] = useState<Record<
+    string,
+    unknown
+  > | null>(null)
+  const [knowledgeContent, setKnowledgeContent] =
+    useState<ReadOnlyRecordPage | null>(null)
   const [knowledgeContentLoading, setKnowledgeContentLoading] = useState(false)
-  const [knowledgeContentError, setKnowledgeContentError] = useState<string | null>(null)
+  const [knowledgeContentError, setKnowledgeContentError] = useState<
+    string | null
+  >(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchType, setSearchType] = useState<KnowledgeSearchType>('vector')
   const [maxResults, setMaxResults] = useState(10)
   const [vectorDbId, setVectorDbId] = useState('')
-  const [searchRequest, setSearchRequest] = useState<KnowledgeSearchRequest | null>(null)
-  const [searchResult, setSearchResult] = useState<ReadOnlyRecordPage | null>(null)
+  const [searchRequest, setSearchRequest] =
+    useState<KnowledgeSearchRequest | null>(null)
+  const [searchResult, setSearchResult] = useState<ReadOnlyRecordPage | null>(
+    null
+  )
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [databaseRetry, setDatabaseRetry] = useState(0)
+  const [contentRetry, setContentRetry] = useState(0)
+  const [loadedScope, setLoadedScope] = useState('')
+  const [loadedContentScope, setLoadedContentScope] = useState('')
+  const scopeKey = JSON.stringify([
+    sectionValue,
+    dbId,
+    configurationPage,
+    refreshKey
+  ])
+  const contentScopeKey = JSON.stringify([dbId, page, refreshKey, contentRetry])
+  const showDatabase = sectionValue !== 'filesystem'
 
   useEffect(() => {
     if (!isEndpointActive) {
@@ -588,14 +919,18 @@ const DataExplorer = () => {
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setDatabaseError(reason instanceof Error ? reason.message : 'Unable to load databases.')
+          setDatabaseError(
+            reason instanceof Error
+              ? reason.message
+              : 'Unable to load databases.'
+          )
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setDatabaseLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey, databaseRetry])
 
   useEffect(() => {
     if (!isEndpointActive) {
@@ -622,14 +957,29 @@ const DataExplorer = () => {
     setKnowledgeConfig(null)
     const request =
       sectionValue === 'knowledge'
-        ? getKnowledgeConfigAPI(selectedEndpoint, dbId || undefined, authToken, controller.signal).then(
-            (config) => {
-              if (!controller.signal.aborted) setKnowledgeConfig(config)
-            }
-          )
+        ? getKnowledgeConfigAPI(
+            selectedEndpoint,
+            dbId || undefined,
+            authToken,
+            controller.signal
+          ).then((config) => {
+            if (!controller.signal.aborted) setKnowledgeConfig(config)
+          })
         : (sectionValue === 'memory'
-            ? getMemoriesAPI(selectedEndpoint, dbId || undefined, page, authToken, controller.signal)
-            : getLearningsAPI(selectedEndpoint, dbId || undefined, page, authToken, controller.signal)
+            ? getMemoriesAPI(
+                selectedEndpoint,
+                dbId || undefined,
+                configurationPage,
+                authToken,
+                controller.signal
+              )
+            : getLearningsAPI(
+                selectedEndpoint,
+                dbId || undefined,
+                configurationPage,
+                authToken,
+                controller.signal
+              )
           ).then((pageResult) => {
             if (!controller.signal.aborted) setResult(pageResult)
           })
@@ -637,15 +987,30 @@ const DataExplorer = () => {
     request
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : `Unable to load ${sectionLabels[sectionValue]}.`)
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : `Unable to load ${sectionLabels[sectionValue]}.`
+          )
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted) {
+          setLoadedScope(scopeKey)
+          setLoading(false)
+        }
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, sectionValue, dbId, page, refreshKey])
+  }, [
+    selectedEndpoint,
+    authToken,
+    isEndpointActive,
+    sectionValue,
+    dbId,
+    configurationPage,
+    scopeKey
+  ])
 
   useEffect(() => {
     if (
@@ -661,19 +1026,30 @@ const DataExplorer = () => {
     setKnowledgeContentLoading(true)
     setKnowledgeContentError(null)
     setKnowledgeContent(null)
-    getKnowledgeContentAPI(selectedEndpoint, dbId || undefined, page, authToken, controller.signal)
+    getKnowledgeContentAPI(
+      selectedEndpoint,
+      dbId || undefined,
+      page,
+      authToken,
+      controller.signal
+    )
       .then((pageResult) => {
         if (!controller.signal.aborted) setKnowledgeContent(pageResult)
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
           setKnowledgeContentError(
-            reason instanceof Error ? reason.message : 'Unable to load Knowledge content.'
+            reason instanceof Error
+              ? reason.message
+              : 'Unable to load Knowledge content.'
           )
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setKnowledgeContentLoading(false)
+        if (!controller.signal.aborted) {
+          setLoadedContentScope(contentScopeKey)
+          setKnowledgeContentLoading(false)
+        }
       })
 
     return () => controller.abort()
@@ -685,15 +1061,23 @@ const DataExplorer = () => {
     knowledgeViewValue,
     dbId,
     page,
-    refreshKey
+    contentScopeKey
   ])
+
+  useEffect(() => {
+    setVectorDbId('')
+    setSearchRequest(null)
+    setSearchResult(null)
+    setSearchError(null)
+  }, [dbId, sectionValue, knowledgeViewValue])
 
   useEffect(() => {
     if (
       !isEndpointActive ||
       sectionValue !== 'knowledge' ||
       knowledgeViewValue !== 'search' ||
-      !searchRequest
+      !searchRequest ||
+      searchRequest.dbId !== dbId
     ) {
       setSearchLoading(false)
       return
@@ -707,8 +1091,8 @@ const DataExplorer = () => {
       selectedEndpoint,
       {
         query: searchRequest.query,
-        dbId: dbId || undefined,
-        vectorDbId: vectorDbId || undefined,
+        dbId: searchRequest.dbId || undefined,
+        vectorDbId: searchRequest.vectorDbId || undefined,
         searchType: searchRequest.searchType,
         maxResults: searchRequest.maxResults
       },
@@ -720,7 +1104,11 @@ const DataExplorer = () => {
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setSearchError(reason instanceof Error ? reason.message : 'Unable to search Knowledge.')
+          setSearchError(
+            reason instanceof Error
+              ? reason.message
+              : 'Unable to search Knowledge.'
+          )
         }
       })
       .finally(() => {
@@ -735,38 +1123,31 @@ const DataExplorer = () => {
     sectionValue,
     knowledgeViewValue,
     dbId,
-    vectorDbId,
-    searchRequest,
-    refreshKey
+    searchRequest
   ])
 
   const chooseSection = (next: DataSection) => {
-    void setSection(next)
-    void setPageQuery(1)
+    if (next !== sectionValue) void setScope({ data_type: next, data_page: 1 })
   }
 
   const chooseDatabase = (next: string) => {
-    void setDbId(next || null)
-    void setPageQuery(1)
-    setVectorDbId('')
-    setSearchRequest(null)
-    setSearchResult(null)
-    setSearchError(null)
+    void setScope({ db_id: next || null, data_page: 1 })
   }
 
   const chooseKnowledgeView = (next: KnowledgeView) => {
-    void setKnowledgeView(next)
-    void setPageQuery(1)
-    setKnowledgeContentError(null)
+    if (next !== knowledgeViewValue)
+      void setScope({ knowledge_view: next, data_page: 1 })
   }
 
-  const submitKnowledgeSearch = () => {
+  const submitKnowledgeSearch = (effectiveType: KnowledgeSearchType) => {
     const query = searchQuery.trim()
     if (!query) return
     setSearchRequest((current) => ({
       query,
-      searchType,
+      searchType: effectiveType,
       maxResults,
+      dbId,
+      vectorDbId,
       requestId: (current?.requestId ?? 0) + 1
     }))
   }
@@ -777,148 +1158,163 @@ const DataExplorer = () => {
     )
   }
 
+  const changePage = (next: number) => void setScope({ data_page: next })
+
+  const refresh = () => setRefreshKey((current) => current + 1)
+  const primaryLoading = loading || loadedScope !== scopeKey
+  const scopedSearch = searchRequest?.dbId === dbId
+  const dbOptions = [...new Set([...(dbId ? [dbId] : []), ...databaseIds])]
+
   return (
-    <main className="m-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/10 px-5 py-4 sm:px-6 sm:py-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Database className="size-5 shrink-0 text-primary" />
-            <h1 className="break-words text-lg font-medium text-primary">AgentOS data &amp; files</h1>
+    <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+      <div className="mx-auto max-w-[100rem] space-y-4 px-3 py-4 sm:px-6 sm:py-6">
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-semibold tracking-tight text-primary sm:text-4xl">
+              AgentOS data &amp; files
+            </h1>
+            <p className="mt-1.5 text-sm text-muted">
+              Browse Knowledge, Memory, Learnings and scoped files.
+            </p>
           </div>
-          <p className="mt-1 text-xs leading-5 text-muted">
-            Inspect read-only AgentOS data, Knowledge sources, and scoped Filesystem entries.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setRefreshKey((current) => current + 1)}
+          <Button type="button" variant="outline" size="sm" onClick={refresh}>
+            <RefreshCw className="size-3.5" /> Refresh
+          </Button>
+        </header>
+
+        <nav
+          className="flex flex-wrap gap-x-5 border-b border-primary/10"
+          aria-label="Data type"
         >
-          <RefreshCw className="size-3.5" />
-          Refresh
-        </Button>
-      </header>
+          {dataSections.map((item) => {
+            const Icon = sectionIcons[item]
+            return (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={sectionValue === item}
+                onClick={() => chooseSection(item)}
+                className={
+                  'inline-flex items-center gap-2 border-b-2 px-0.5 pb-3 pt-2 text-sm font-semibold ' +
+                  (sectionValue === item
+                    ? 'border-brand text-brand'
+                    : 'border-transparent text-muted hover:text-primary')
+                }
+              >
+                <Icon className="size-4 shrink-0" aria-hidden="true" />{' '}
+                {sectionLabels[item]}
+              </button>
+            )
+          })}
+        </nav>
 
-      {!isEndpointActive ? (
-        <div className="flex min-h-48 flex-1 items-center justify-center px-5 text-center text-sm text-muted">
-          Connect to AgentOS to browse data and files.
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="grid min-w-0 grid-cols-1 gap-4 p-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
-            <aside className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-primaryAccent/30 p-4">
-              <div>
-                <div className="text-[11px] font-medium uppercase tracking-wide text-muted">Data type</div>
-                <div className="mt-2 grid grid-cols-1 gap-2">
-                  {dataSections.map((item) => {
-                    const ItemIcon = sectionIcons[item]
-                    return (
-                      <Button
-                        key={item}
-                        type="button"
-                        variant="ghost"
-                        aria-pressed={sectionValue === item}
-                        onClick={() => chooseSection(item)}
-                        className={`justify-start rounded-md border-l-2 text-xs normal-case ${sectionValue === item ? 'border-l-[#567ce0] bg-accent text-primary' : 'border-l-transparent text-muted hover:text-primary'}`}
-                      >
-                        <ItemIcon className="size-4" />
-                        {sectionLabels[item]}
-                      </Button>
-                    )
-                  })}
-                </div>
+        {!isEndpointActive ? (
+          <p className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
+            Connect to AgentOS to browse data and files.
+          </p>
+        ) : (
+          <>
+            {showDatabase && (
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-medium text-muted">
+                  Database
+                  <select
+                    value={dbId || ''}
+                    disabled={databaseLoading}
+                    onChange={(event) => chooseDatabase(event.target.value)}
+                    className="h-9 min-w-0 max-w-full rounded-md border border-input bg-card px-2 text-sm font-normal text-primary"
+                  >
+                    <option value="">AgentOS default</option>
+                    {dbOptions.map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {databaseError && (
+                  <div className="basis-full">
+                    <ErrorPanel
+                      message={
+                        'Database list unavailable. AgentOS default remains usable. ' +
+                        databaseError
+                      }
+                      onRetry={() => setDatabaseRetry((current) => current + 1)}
+                    />
+                  </div>
+                )}
               </div>
-
-              {sectionValue !== 'filesystem' && (
-                <>
-                  <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
-                    Database
-                    <select
-                      value={dbId || ''}
-                      disabled={databaseLoading}
-                      onChange={(event) => chooseDatabase(event.target.value)}
-                      className="mt-2 h-10 w-full min-w-0 rounded-lg border border-primary/15 bg-background px-3 text-sm normal-case text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="">AgentOS default</option>
-                      {databaseIds.map((id) => (
-                        <option key={id} value={id}>{id}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <p className="-mt-2 text-[10px] leading-4 text-muted">
-                    Memory and Learning requests use this database and page selection.
-                  </p>
-                  {databaseError && (
-                    <p role="status" className="break-words text-[10px] text-muted">
-                      Database list unavailable; AgentOS default remains usable. {databaseError}
-                    </p>
-                  )}
-                </>
-              )}
-            </aside>
-
-            <section className="min-w-0 rounded-xl border border-primary/10 p-4 sm:p-5">
-              {sectionValue === 'filesystem' ? (
-                <FileSystemExplorer
-                  endpoint={selectedEndpoint}
-                  authToken={authToken}
-                  isEndpointActive={isEndpointActive}
-                  refreshKey={refreshKey}
-                />
-              ) : sectionValue === 'knowledge' ? (
-                loading ? (
-                  <div className="py-10 text-center text-sm text-muted">Loading Knowledge…</div>
-                ) : (
-                  <KnowledgePanel
-                    config={knowledgeConfig}
-                    configError={error}
-                    onRetryConfig={() => setRefreshKey((current) => current + 1)}
-                    view={knowledgeViewValue}
-                    onViewChange={chooseKnowledgeView}
-                    content={knowledgeContent}
-                    contentLoading={knowledgeContentLoading}
-                    contentError={knowledgeContentError}
-                    page={page}
-                    onPageChange={(next) => void setPageQuery(next)}
-                    onRetryContent={() => setRefreshKey((current) => current + 1)}
-                    searchQuery={searchQuery}
-                    onSearchQueryChange={setSearchQuery}
-                    searchType={searchType}
-                    onSearchTypeChange={setSearchType}
-                    maxResults={maxResults}
-                    onMaxResultsChange={setMaxResults}
-                    vectorDbId={vectorDbId}
-                    onVectorDbChange={setVectorDbId}
-                    searchResult={searchResult}
-                    searchLoading={searchLoading}
-                    searchError={searchError}
-                    onSearch={submitKnowledgeSearch}
-                    onRetrySearch={retryKnowledgeSearch}
-                  />
-                )
-              ) : loading ? (
-                <div className="py-10 text-center text-sm text-muted">
-                  Loading {sectionLabels[sectionValue]}…
-                </div>
-              ) : error ? (
-                <ErrorPanel message={error} onRetry={() => setRefreshKey((current) => current + 1)} />
-              ) : result ? (
-                <RecordPage
-                  section={sectionValue}
-                  result={result}
-                  page={page}
-                  onPageChange={(next) => void setPageQuery(next)}
-                />
-              ) : (
-                <div className="py-10 text-center text-sm text-muted">
-                  No {sectionLabels[sectionValue]} records were returned.
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
+            )}
+            {sectionValue === 'filesystem' ? (
+              <FileSystemExplorer
+                endpoint={selectedEndpoint}
+                authToken={authToken}
+                isEndpointActive={isEndpointActive}
+                refreshKey={refreshKey}
+              />
+            ) : sectionValue === 'knowledge' ? (
+              <KnowledgePanel
+                config={primaryLoading ? null : knowledgeConfig}
+                configLoading={primaryLoading}
+                configError={primaryLoading ? null : error}
+                onRetryConfig={refresh}
+                view={knowledgeViewValue}
+                onViewChange={chooseKnowledgeView}
+                content={
+                  loadedContentScope === contentScopeKey
+                    ? knowledgeContent
+                    : null
+                }
+                contentLoading={
+                  knowledgeContentLoading ||
+                  loadedContentScope !== contentScopeKey
+                }
+                contentError={
+                  loadedContentScope === contentScopeKey
+                    ? knowledgeContentError
+                    : null
+                }
+                page={page}
+                onPageChange={changePage}
+                onRetryContent={() => setContentRetry((current) => current + 1)}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                searchType={searchType}
+                onSearchTypeChange={setSearchType}
+                maxResults={maxResults}
+                onMaxResultsChange={setMaxResults}
+                vectorDbId={vectorDbId}
+                onVectorDbChange={setVectorDbId}
+                searchResult={scopedSearch ? searchResult : null}
+                searchLoading={scopedSearch && searchLoading}
+                searchError={scopedSearch ? searchError : null}
+                onSearch={submitKnowledgeSearch}
+                onRetrySearch={retryKnowledgeSearch}
+              />
+            ) : primaryLoading ? (
+              <div
+                role="status"
+                className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted"
+              >
+                Loading {sectionLabels[sectionValue]}…
+              </div>
+            ) : error ? (
+              <ErrorPanel message={error} onRetry={refresh} />
+            ) : result ? (
+              <RecordPage
+                section={sectionValue}
+                result={result}
+                page={page}
+                onPageChange={changePage}
+              />
+            ) : (
+              <div className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
+                No {sectionLabels[sectionValue]} records were returned.
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </main>
   )
 }

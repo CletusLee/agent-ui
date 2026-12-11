@@ -6,7 +6,7 @@ import useChatActions from '@/hooks/useChatActions'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 import { useStore } from '@/store'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, type KeyboardEvent } from 'react'
 import Icon from '@/components/ui/icon'
 import { getProviderIcon } from '@/lib/modelProvider'
 import Sessions from './Sessions'
@@ -387,7 +387,7 @@ const Sidebar = () => {
   }, [routeQuery.view, routeQueryState, setRouteQuery])
 
   useEffect(() => {
-    const compactLayout = window.matchMedia('(max-width: 639px)')
+    const compactLayout = window.matchMedia('(max-width: 680px)')
     const syncSidebar = () => {
       setIsCompact(compactLayout.matches)
       setIsCollapsed(compactLayout.matches)
@@ -422,18 +422,30 @@ const Sidebar = () => {
     window.requestAnimationFrame(() => sidebarToggleRef.current?.focus())
   }, [])
 
-  useEffect(() => {
-    if (!isCompact || isCollapsed) return
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+  const compactDrawerOpen = isCompact && !isCollapsed
+  const handleDrawerKey = (event: KeyboardEvent<HTMLElement>) => {
+    const drawer = event.currentTarget
+    if (!compactDrawerOpen || event.defaultPrevented || !drawer.contains(event.target as Node)) return
+    if (event.key === 'Escape') {
       event.preventDefault()
       closeCompactSidebar()
+      return
     }
+    if (event.key !== 'Tab') return
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isCompact, isCollapsed, closeCompactSidebar])
+    const controls = Array.from(drawer.querySelectorAll<HTMLElement>(
+      'button, a[href], input, select, textarea, summary, [tabindex]'
+    )).filter((control) => control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length > 0)
+    const first = controls[0]
+    const last = controls.at(-1)
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
 
   useEffect(() => {
     setIsMounted(true)
@@ -450,22 +462,31 @@ const Sidebar = () => {
 
   return (
     <>
-      {isCompact && !isCollapsed && (
+      {compactDrawerOpen && (
         <button
           type="button"
           aria-label="Close navigation menu"
+          tabIndex={-1}
+          aria-hidden="true"
           onClick={closeCompactSidebar}
           className="fixed inset-0 z-30 cursor-default bg-black/50"
         />
       )}
       <aside
-        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} ${isCollapsed ? 'w-14' : 'w-56'} agent-ui-sidebar flex h-full shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
+        role={compactDrawerOpen ? 'dialog' : undefined}
+        aria-label={compactDrawerOpen ? 'Navigation menu' : undefined}
+        aria-modal={compactDrawerOpen || undefined}
+        data-compact-strip={isCompact && isCollapsed}
+        onKeyDown={handleDrawerKey}
+        className={`${compactDrawerOpen ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} ${isCollapsed ? 'w-14' : 'w-56'} agent-ui-sidebar flex h-full shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
       >
       <motion.button
         ref={sidebarToggleRef}
         onClick={() => setIsCollapsed(!isCollapsed)}
-        className="absolute right-2 top-2 z-10 p-1"
+        className="agent-ui-sidebar-toggle absolute right-2 top-2 z-10 p-1"
         aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={!isCollapsed}
+        aria-controls="agent-ui-sidebar-content"
         type="button"
         whileTap={{ scale: 0.95 }}
       >
@@ -478,15 +499,15 @@ const Sidebar = () => {
       {isCollapsed && (
         <nav
           aria-label="Workspace"
-          className="mt-10 flex flex-col items-center gap-2"
+          className="agent-ui-icon-nav mt-10 flex flex-col items-center gap-2"
         >
           {[
             { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
             { id: 'chat', label: 'Chat', Icon: Bot },
             { id: 'workflows', label: 'Workflows', Icon: Workflow },
+            { id: 'runs', label: 'Sessions and runs', Icon: History },
             { id: 'agents', label: 'Agents', Icon: Users },
             { id: 'tools', label: 'Tools, Skills and Models', Icon: Wrench },
-            { id: 'runs', label: 'Sessions and runs', Icon: History },
             { id: 'data', label: 'Knowledge, Memory and Learnings', Icon: Database },
             { id: 'observability', label: 'Traces and metrics', Icon: Activity },
             { id: 'system', label: 'System and integrations', Icon: Settings2 }
@@ -499,6 +520,7 @@ const Sidebar = () => {
               title={label}
               aria-label={label}
               aria-pressed={activeView === id}
+              aria-current={activeView === id ? 'page' : undefined}
               onClick={() => selectView(id as typeof activeView)}
               className={`size-9 rounded-xl ${activeView === id ? 'bg-accent text-primary' : 'text-muted'}`}
             >
@@ -508,6 +530,7 @@ const Sidebar = () => {
         </nav>
       )}
       <div
+        id="agent-ui-sidebar-content"
         ref={expandedContentRef}
         hidden={isCollapsed}
         aria-hidden={isCollapsed}

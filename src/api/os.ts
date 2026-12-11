@@ -982,7 +982,7 @@ export const getTracesAPI = async (
   url.searchParams.set('page', String(input.page))
   url.searchParams.set('limit', String(input.limit))
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1121,7 +1121,7 @@ export const getTraceDetailsAPI = async (
   const url = new URL(APIRoutes.GetTrace(base, traceId))
   if (dbId) url.searchParams.set('db_id', dbId)
   if (runId) url.searchParams.set('run_id', runId)
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1149,7 +1149,7 @@ export const getTraceSessionStatsAPI = async (
   if (dbId) url.searchParams.set('db_id', dbId)
   url.searchParams.set('page', '1')
   url.searchParams.set('limit', '10')
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1174,7 +1174,7 @@ export const getMetricsAPI = async (
   if (input.table) url.searchParams.set('table', input.table)
   if (input.startingDate) url.searchParams.set('starting_date', input.startingDate)
   if (input.endingDate) url.searchParams.set('ending_date', input.endingDate)
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1188,6 +1188,12 @@ export const getMetricsAPI = async (
   return response.json()
 }
 
+export class OSMetricsHttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message)
+  }
+}
+
 export const getOSMetricsAPI = async (
   base: string,
   metric: 'latency' | 'models' | 'runs' | 'sessions' | 'tokens' | 'users',
@@ -1199,22 +1205,22 @@ export const getOSMetricsAPI = async (
   if (metric !== 'users' && input.dbId) url.searchParams.set('db_id', input.dbId)
   if (input.startingDate) url.searchParams.set('starting_date', input.startingDate)
   if (input.endingDate) url.searchParams.set('ending_date', input.endingDate)
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
   })
 
   if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
     let detail = ''
     try {
       const body = await response.json()
-      if (typeof body?.detail === 'string') detail = `: ${body.detail}`
+      if (typeof body?.detail === 'string') detail = body.detail
     } catch {
       // Keep the status message when AgentOS does not return a JSON error body.
     }
-    throw new Error(`AgentOS returned ${response.status}${statusText}${detail}`)
+    const message = [response.statusText, detail].filter(Boolean).join(': ')
+    throw new OSMetricsHttpError(response.status, message || 'Request failed')
   }
 
   return response.json()

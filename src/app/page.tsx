@@ -40,7 +40,7 @@ function Workspace() {
   const authToken = useStore((state) => state.authToken)
   const isConnected = isEndpointActive && authToken.trim().length > 0
   return (
-    <div className="relative flex h-screen min-h-0 overflow-hidden bg-background/80 supports-[height:100dvh]:h-dvh">
+    <div className="agent-ui-shell relative flex h-screen min-h-0 overflow-hidden bg-background/80 supports-[height:100dvh]:h-dvh">
       <a
         href="#workspace-content"
         className="agent-ui-skip"

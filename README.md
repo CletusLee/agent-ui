@@ -81,11 +81,15 @@ Select an Agent, Team, or Workflow and choose a session. The history table shows
 
 ### Observe
 
-Traces include a span tree and inspector. Metrics show the selected date range and available totals.
+Traces has a list, span waterfall, and inspector. **Focus Trace** hides the list and places the waterfall alongside the inspector. Use **Locate error span** (`定位錯誤 Span`) to open the deepest failed span, or use the arrow keys to move between visible spans. A trace with a linked Run retains its run, session, component, and database when you follow the link.
 
-![Trace list and span inspector](docs/screenshots/observe-traces-desktop-2026-12-10.jpg)
+![Trace workbench with a failed span selected in the waterfall](docs/screenshots/observe-trace-workbench-2026-12-11.jpg)
 
-![Daily AgentOS metrics](docs/screenshots/observe-metrics-desktop-2026-12-10.jpg)
+![Focused Trace with the waterfall and span evidence side by side](docs/screenshots/observe-trace-focus-2026-12-11.jpg)
+
+Metrics shows four totals, UTC daily trends, model usage, and latency. Select a chart date or daily record to inspect that day's values. Each operational endpoint can be retried on its own. Missing token totals are labeled **Incomplete**, zero is shown explicitly, and cost is unavailable from the current API.
+
+![Metrics dashboard with seven days of run activity, including a zero-run day](docs/screenshots/observe-metrics-dashboard-2026-12-11.jpg)
 
 Evaluations show native results and details, while the Langfuse comparison pairs cases across two runs.
 
@@ -95,7 +99,21 @@ Evaluations show native results and details, while the Langfuse comparison pairs
 
 ### Narrow layouts
 
-Workflow opens in Step list at 375 px. Runs keeps Session selection compact and places the inspector below the table.
+At 375 px the top navigation leaves the full width available for the workspace. Expand it for labels and connection settings. Escape restores focus to the navigation toggle. Workflow opens in Step list, and Graph shows vertical conditional and parallel branches. Runs places the inspector below the table.
+
+These updated screenshots were captured in ChatGPT's in-app browser with isolated AgentOS fixture data.
+
+| Workflow Graph | Node inspector |
+| --- | --- |
+| ![Workflow conditions and parallel branches at 375 pixels](docs/screenshots/workflow-branches-mobile-2026-12-11.jpg) | ![Security Agent step result at 375 pixels](docs/screenshots/workflow-node-mobile-2026-12-11.jpg) |
+
+| Trace waterfall | Metrics dashboard |
+| --- | --- |
+| ![Trace waterfall with the error span selected at 375 pixels](docs/screenshots/observe-trace-mobile-2026-12-11.jpg) | ![Metrics filters and first KPI at 375 pixels](docs/screenshots/observe-metrics-mobile-2026-12-11.jpg) |
+
+| System Registry on desktop | System Registry at 375 pixels |
+| --- | --- |
+| ![System Registry filters and resource on desktop](docs/screenshots/system-registry-desktop-2026-12-11.jpg) | ![System Registry filters and resource at 375 pixels](docs/screenshots/system-registry-mobile-2026-12-11.jpg) |
 
 | Workflow steps | Run details |
 | --- | --- |

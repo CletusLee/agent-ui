@@ -5,7 +5,8 @@ import {
   parseAsInteger,
   parseAsString,
   parseAsStringEnum,
-  useQueryState
+  useQueryState,
+  useQueryStates
 } from 'nuqs'
 import {
   Activity,
@@ -49,6 +50,14 @@ const EVALUATION_TABS = [
   { id: 'experiments', label: 'Langfuse A/B Comparison', Icon: GitCompareArrows }
 ] as const
 const PAGE_SIZE = 10
+const TRACE_QUERY = {
+  trace_page: parseAsInteger.withDefault(1),
+  trace_run_id: parseAsString,
+  trace_session_id: parseAsString,
+  trace_status: parseAsString,
+  trace_id: parseAsString
+}
+
 const getDefaultRange = () => {
   const end = new Date()
   const start = new Date(end)
@@ -80,17 +89,25 @@ const ObservabilityExplorer = () => {
   const source = evaluationSource || (experimentA || experimentB ? 'experiments' : 'native')
   const workspaceRef = useRef<HTMLElement>(null)
   const activePanel = view === 'evals' ? source : view
-  const [pageQuery, setPageQuery] = useQueryState('trace_page', parseAsInteger.withDefault(1).withOptions({ history: 'push' }))
+  const [{
+    trace_page: pageQuery,
+    trace_run_id: runQuery,
+    trace_session_id: sessionQuery,
+    trace_status: statusQuery,
+    trace_id: traceQuery
+  }, setTraceQuery] = useQueryStates(TRACE_QUERY, { history: 'push' })
   const [evaluationPageQuery, setEvaluationPageQuery] = useQueryState('eval_page', parseAsInteger.withDefault(1))
   const [evaluationRunQuery, setEvaluationRunQuery] = useQueryState('eval_run_id', parseAsString)
-  const [runQuery, setRunQuery] = useQueryState('trace_run_id', parseAsString.withOptions({ history: 'push' }))
-  const [sessionQuery, setSessionQuery] = useQueryState('trace_session_id', parseAsString.withOptions({ history: 'push' }))
-  const [statusQuery, setStatusQuery] = useQueryState('trace_status', parseAsString.withOptions({ history: 'push' }))
-  const [traceQuery, setTraceQuery] = useQueryState('trace_id', parseAsString.withOptions({ history: 'push' }))
   const defaultRange = getDefaultRange()
-  const [metricsStartQuery, setMetricsStartQuery] = useQueryState('metrics_start', parseAsString)
-  const [metricsEndQuery, setMetricsEndQuery] = useQueryState('metrics_end', parseAsString)
-  const [metricsTableQuery, setMetricsTableQuery] = useQueryState('metrics_table', parseAsString)
+  const [{
+    metrics_start: metricsStartQuery,
+    metrics_end: metricsEndQuery,
+    metrics_table: metricsTableQuery
+  }, setMetricsQuery] = useQueryStates({
+    metrics_start: parseAsString,
+    metrics_end: parseAsString,
+    metrics_table: parseAsString
+  }, { history: 'push' })
   const page = Math.max(1, pageQuery || 1)
 
   const [runFilter, setRunFilter] = useState(runQuery || '')
@@ -120,12 +137,13 @@ const ObservabilityExplorer = () => {
   const [metricsRangeError, setMetricsRangeError] = useState<string | null>(null)
   const [metricsRetryKey, setMetricsRetryKey] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [tracesRetry, setTracesRetry] = useState(0)
   const [statsRetry, setStatsRetry] = useState(0)
   const [detailRetry, setDetailRetry] = useState(0)
 
-  const listScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, dbId, runQuery, sessionQuery, statusQuery, page, refreshKey])
+  const listScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, dbId, runQuery, sessionQuery, statusQuery, page, refreshKey, tracesRetry])
   const currentStatsScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, dbId, refreshKey, statsRetry])
-  const currentDetailScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, traceQuery, dbId, runQuery, refreshKey, detailRetry])
+  const currentDetailScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, traceQuery, dbId, runQuery, sessionQuery, statusQuery, refreshKey, detailRetry])
 
   useLayoutEffect(() => {
     if (workspaceRef.current) workspaceRef.current.scrollTop = 0
@@ -137,7 +155,7 @@ const ObservabilityExplorer = () => {
 
   const appliedStartDate = metricsStartQuery || defaultRange.start
   const appliedEndDate = metricsEndQuery || defaultRange.end
-  const currentMetricsScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, metricsRetryKey])
+  const currentMetricsScope = JSON.stringify([selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, metricsRetryKey, refreshKey])
 
   useEffect(() => {
     if (!isEndpointActive) {
@@ -199,7 +217,17 @@ const ObservabilityExplorer = () => {
       controller.signal
     )
       .then((response) => {
-        if (!controller.signal.aborted) setTraces(response)
+        if (controller.signal.aborted) return
+        const containsOtherTrace = response.data.some(trace =>
+          (runQuery && trace.run_id !== runQuery) ||
+          (sessionQuery && trace.session_id !== sessionQuery) ||
+          (statusQuery && (trace.status?.toUpperCase() || 'UNSET') !== statusQuery.toUpperCase())
+        )
+        if (containsOtherTrace) {
+          setTracesError('AgentOS returned traces outside the selected filters.')
+          return
+        }
+        setTraces(response)
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
@@ -255,7 +283,17 @@ const ObservabilityExplorer = () => {
       controller.signal
     )
       .then((detail) => {
-        if (!controller.signal.aborted) setTraceDetail(detail)
+        if (controller.signal.aborted) return
+        if ('trace_id' in detail && (
+          detail.trace_id !== traceQuery ||
+          (runQuery && detail.run_id !== runQuery) ||
+          (sessionQuery && detail.session_id !== sessionQuery) ||
+          (statusQuery && (detail.status?.toUpperCase() || 'UNSET') !== statusQuery.toUpperCase())
+        )) {
+          setTraceDetailError('AgentOS returned a different trace than the selected trace or filters.')
+          return
+        }
+        setTraceDetail(detail)
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
@@ -266,10 +304,11 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setTraceDetailLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, traceQuery, dbId, runQuery, refreshKey, detailRetry, currentDetailScope])
+  }, [selectedEndpoint, authToken, isEndpointActive, view, traceQuery, dbId, runQuery, sessionQuery, statusQuery, refreshKey, detailRetry, currentDetailScope])
 
   useEffect(() => {
     if (!isEndpointActive || view !== 'metrics') {
+      setMetricsScope('')
       setMetricsLoading(false)
       return
     }
@@ -307,40 +346,48 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setMetricsLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, metricsRetryKey, currentMetricsScope])
+  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, currentMetricsScope])
 
   const retryCurrentView = () => setRefreshKey((value) => value + 1)
   const applyTraceFilters = () => {
-    void setRunQuery(runFilter.trim() || null)
-    void setSessionQuery(sessionFilter.trim() || null)
-    void setStatusQuery(statusFilter || null)
-    void setPageQuery(1)
-    void setTraceQuery(null)
+    void setTraceQuery({
+      trace_run_id: runFilter.trim() || null,
+      trace_session_id: sessionFilter.trim() || null,
+      trace_status: statusFilter || null,
+      trace_page: 1,
+      trace_id: null
+    })
   }
   const clearTraceFilters = () => {
     setRunFilter('')
     setSessionFilter('')
     setStatusFilter('')
-    void setRunQuery(null)
-    void setSessionQuery(null)
-    void setStatusQuery(null)
-    void setPageQuery(1)
-    void setTraceQuery(null)
+    void setTraceQuery({
+      trace_run_id: null,
+      trace_session_id: null,
+      trace_status: null,
+      trace_page: 1,
+      trace_id: null
+    })
   }
-  const applyMetricsRange = () => {
+  const applyMetricsRange = (start = metricsStartInput, end = metricsEndInput) => {
     const table = metricsTableInput.trim()
     if (table && !dbId) {
       setMetricsRangeError('Select a specific database before choosing a table.')
       return
     }
-    if (!metricsStartInput || !metricsEndInput || metricsStartInput > metricsEndInput) {
+    if (!start || !end || start > end) {
       setMetricsRangeError('Choose a valid date range. The ending date must be on or after the starting date.')
       return
     }
     setMetricsRangeError(null)
-    void setMetricsStartQuery(metricsStartInput)
-    void setMetricsEndQuery(metricsEndInput)
-    void setMetricsTableQuery(table || null)
+    if (start === appliedStartDate && end === appliedEndDate && table === (metricsTableQuery || '')) {
+      setMetricsRetryKey((value) => value + 1)
+      return
+    }
+    setMetricsStartInput(start)
+    setMetricsEndInput(end)
+    void setMetricsQuery({ metrics_start: start, metrics_end: end, metrics_table: table || null })
   }
 
   const availableDatabaseIds = Array.from(
@@ -349,11 +396,10 @@ const ObservabilityExplorer = () => {
   const activeDbLabel = dbId || 'AgentOS default'
   const chooseDatabase = (next: string) => {
     void setDbId(next || null)
-    void setPageQuery(1)
+    void setTraceQuery({ trace_page: 1, trace_id: null })
     void setEvaluationPageQuery(1)
     void setEvaluationRunQuery(null)
-    void setTraceQuery(null)
-    void setMetricsTableQuery(null)
+    void setMetricsQuery({ metrics_table: null }, { history: 'replace' })
     setMetricsRangeError(null)
     setMetricsTableInput('')
   }
@@ -412,7 +458,7 @@ const ObservabilityExplorer = () => {
                 loading={tracesScope !== listScope || tracesLoading}
                 error={tracesScope === listScope ? tracesError : null}
                 selectedTraceId={traceQuery || ''}
-                onSelectTrace={(traceId) => void setTraceQuery(traceId)}
+                onSelectTrace={(traceId) => void setTraceQuery({ trace_id: traceId })}
                 runFilter={runFilter}
                 onRunFilterChange={setRunFilter}
                 sessionFilter={sessionFilter}
@@ -421,8 +467,8 @@ const ObservabilityExplorer = () => {
                 onStatusFilterChange={setStatusFilter}
                 onApplyFilters={applyTraceFilters}
                 onClearFilters={clearTraceFilters}
-                onPageChange={(nextPage) => void setPageQuery(nextPage)}
-                onRetry={retryCurrentView}
+                onPageChange={(nextPage) => void setTraceQuery({ trace_page: nextPage, trace_id: null })}
+                onRetry={() => setTracesRetry(value => value + 1)}
                 sessionStats={statsScope === currentStatsScope ? sessionStats : null}
                 statsError={statsScope === currentStatsScope ? sessionStatsError : null}
                 onRetryStats={() => setStatsRetry(value => value + 1)}
@@ -435,11 +481,13 @@ const ObservabilityExplorer = () => {
                 appliedSession={sessionQuery || ''}
                 appliedStatus={statusQuery || ''}
                 onRemoveFilter={(filter) => {
-                  if (filter === 'run') { setRunFilter(''); void setRunQuery(null) }
-                  if (filter === 'session') { setSessionFilter(''); void setSessionQuery(null) }
-                  if (filter === 'status') { setStatusFilter(''); void setStatusQuery(null) }
-                  void setPageQuery(1)
-                  void setTraceQuery(null)
+                  void setTraceQuery({
+                    ...(filter === 'run' && { trace_run_id: null }),
+                    ...(filter === 'session' && { trace_session_id: null }),
+                    ...(filter === 'status' && { trace_status: null }),
+                    trace_page: 1,
+                    trace_id: null
+                  })
                 }}
               />
             )}
@@ -449,7 +497,7 @@ const ObservabilityExplorer = () => {
               <MetricsDashboard
                 result={metricsScope === currentMetricsScope ? metrics : null}
                 dbId={dbId}
-                active={view === 'metrics'}
+                refreshKey={refreshKey}
                 loading={metricsScope !== currentMetricsScope || metricsLoading}
                 error={metricsScope === currentMetricsScope ? metricsError : null}
                 rangeError={metricsRangeError}

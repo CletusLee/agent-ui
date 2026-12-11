@@ -458,11 +458,8 @@ const Sidebar = () => {
           className="fixed inset-0 z-30 cursor-default bg-black/50"
         />
       )}
-      <motion.aside
-        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} agent-ui-sidebar flex h-full shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
-        initial={{ width: '14rem' }}
-        animate={{ width: isCollapsed ? '3.5rem' : '14rem' }}
-        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+      <aside
+        className={`${isCompact && !isCollapsed ? 'absolute left-0 top-0 z-40 shadow-xl' : 'relative'} ${isCollapsed ? 'w-14' : 'w-56'} agent-ui-sidebar flex h-full shrink-0 grow-0 flex-col overflow-hidden border-r border-[#354352] px-2 py-5 font-dmmono`}
       >
       <motion.button
         ref={sidebarToggleRef}
@@ -510,16 +507,11 @@ const Sidebar = () => {
           ))}
         </nav>
       )}
-      <motion.div
+      <div
         ref={expandedContentRef}
+        hidden={isCollapsed}
         aria-hidden={isCollapsed}
         className="w-full space-y-5 overflow-y-auto px-1 pb-2"
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: isCollapsed ? 0 : 1, x: isCollapsed ? -20 : 0 }}
-        transition={{ duration: 0.3, ease: 'easeInOut' }}
-        style={{
-          pointerEvents: isCollapsed ? 'none' : 'auto'
-        }}
       >
         <SidebarHeader />
         <nav aria-label="Workspace" className="mt-5 space-y-3 font-sans">
@@ -591,8 +583,8 @@ const Sidebar = () => {
             )}
           </>
         )}
-      </motion.div>
-      </motion.aside>
+      </div>
+      </aside>
     </>
   )
 }

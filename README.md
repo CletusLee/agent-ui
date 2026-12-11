@@ -140,6 +140,8 @@ Before setting up Agent UI, you need a running AgentOS instance. If you haven't 
 
 For the integrated Factory deployment, follow the POC README in `AI-Software-Factory-Lab/pocs/agno`. Its Compose file builds the pinned fork and applies `agent-ui.patch`; the development overlay mounts this checkout's source for iteration.
 
+To offer links from native Trace details to the same trace ID in Langfuse, set `NEXT_PUBLIC_LANGFUSE_PROJECT_URL` to the browser-accessible Langfuse project URL (for example, `http://localhost:3001/project/<project-id>`) before building the UI image. Rebuild the image after changing it; Next.js embeds this public value at build time. Leave it empty to hide the link. Native AgentOS and external Langfuse traces are separate sources, so a matching ID does not guarantee an external trace exists.
+
 ### Upstream template installation
 
 The upstream generator creates the standard Agent UI template and does not include this fork's POC features.

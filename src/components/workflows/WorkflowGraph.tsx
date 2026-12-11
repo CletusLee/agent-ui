@@ -149,6 +149,67 @@ function GraphStep({
   )
 }
 
+function MobileGraphSteps({
+  steps,
+  prefix,
+  selectedPath,
+  statuses,
+  hasResults,
+  onSelect
+}: {
+  steps: WorkflowStepDefinition[]
+  prefix: string
+  selectedPath: string
+  statuses: Record<string, string>
+  hasResults: boolean
+  onSelect: (step: WorkflowStepDefinition, path: string) => void
+}) {
+  return (
+    <ol className="space-y-2">
+      {steps.map((step, index) => {
+        const path = `${prefix}.${index}`
+        const { Icon, label } = STEP_TYPES[step.type] ?? STEP_TYPES.runtime_step
+        const status = statuses[path] ?? (hasResults ? 'No unique result' : undefined)
+        const children = (items: WorkflowStepDefinition[], childPrefix: string) =>
+          items.length ? (
+            <MobileGraphSteps steps={items} prefix={childPrefix} selectedPath={selectedPath} statuses={statuses} hasResults={hasResults} onSelect={onSelect} />
+          ) : (
+            <p className="rounded-md border border-dashed border-input bg-card px-3 py-2 text-xs text-muted">Continue · no steps</p>
+          )
+        return (
+          <li key={path} className="min-w-0 space-y-2">
+            <button
+              type="button"
+              aria-pressed={path === selectedPath}
+              onClick={() => onSelect(step, path)}
+              className={`flex w-full min-w-0 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${path === selectedPath ? 'border-brand ring-2 ring-brand/20' : 'border-slate-300'}`}
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0 text-brand" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-mono text-[10px] uppercase text-muted">{label}</span>
+                <span className="block break-words text-sm font-semibold text-primary [overflow-wrap:anywhere]">{step.name}</span>
+              </span>
+              {status && <NodeOutcome status={status} />}
+            </button>
+            {step.type === 'condition' && (
+              <div className="ml-3 space-y-2 border-l-2 border-brand/25 pl-3">
+                <div><p className="mb-1 font-mono text-[11px] text-muted">True branch</p>{children(step.steps || [], `${path}.then`)}</div>
+                <div><p className="mb-1 font-mono text-[11px] text-muted">False branch</p>{children(step.else_steps || [], `${path}.else`)}</div>
+              </div>
+            )}
+            {step.type === 'parallel' && (step.steps || []).length > 0 && (
+              <div className="ml-3 border-l-2 border-brand/25 pl-3">
+                <p className="mb-1 font-mono text-[11px] text-muted">Parallel branches</p>
+                {children(step.steps || [], `${path}.parallel`)}
+              </div>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 const zoomButton =
   'grid size-8 place-items-center rounded border border-input bg-card text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40'
 
@@ -339,7 +400,7 @@ export default function WorkflowGraph({
 
   return (
     <div className="min-w-0 border-y border-primary/10 bg-primaryAccent">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 pt-3 text-xs text-muted">
+      <div className="hidden flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 pt-3 text-xs text-muted sm:flex">
         <span className="min-w-0 flex-1 basis-44 break-words font-mono [overflow-wrap:anywhere]">
           <span className="font-semibold text-primary">{workflowName}</span>
           {' / '}{graph.nodes.length} {graph.nodes.length === 1 ? 'step' : 'steps'}
@@ -367,6 +428,10 @@ export default function WorkflowGraph({
           </label>
         ) : null}
       </div>
+      <div className="space-y-3 p-3 sm:hidden" aria-label="Workflow graph, mobile layout">
+        <p className="break-words font-mono text-xs font-semibold text-primary [overflow-wrap:anywhere]">{workflowName}</p>
+        <MobileGraphSteps steps={steps} prefix="root" selectedPath={selectedPath} statuses={statuses} hasResults={hasResults} onSelect={onSelect} />
+      </div>
       <span id={helpId} className="sr-only">
         Use arrow keys or drag the canvas to pan. Use plus or minus to zoom, or zero to fit the whole graph.
       </span>
@@ -377,7 +442,7 @@ export default function WorkflowGraph({
         aria-label="Workflow graph canvas"
         aria-describedby={helpId}
         style={{ height: viewportHeight }}
-        className={`mt-2 overflow-auto overscroll-contain bg-[#eff4f8] bg-[radial-gradient(circle,#b8c7d6_0.8px,transparent_0.9px)] [background-size:14px_14px] [overflow-anchor:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+        className={`mt-2 hidden overflow-auto overscroll-contain bg-[#eff4f8] bg-[radial-gradient(circle,#b8c7d6_0.8px,transparent_0.9px)] [background-size:14px_14px] [overflow-anchor:none] sm:block focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
           dragging
             ? 'cursor-grabbing select-none'
             : overflow
@@ -490,7 +555,7 @@ export default function WorkflowGraph({
         ) : (
           <span className="text-[11px] text-muted">Workflow definition</span>
         )}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
           {overflow && (
             <svg
               aria-hidden="true"

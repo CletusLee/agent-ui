@@ -246,9 +246,26 @@ try {
     .getByPlaceholder(/Describe the work item/)
     .fill('Say hello in five words.')
   if (process.argv.includes('--runs')) {
-    await run('/workflows/draft/runs', 'WorkflowCompleted', () =>
+    const details = []
+    const observeDetail = (response) => {
+      const url = new URL(response.url())
+      if (url.origin === api && /^\/sessions\/[^/]+\/runs\/[^/]+$/.test(url.pathname))
+        details.push(response)
+    }
+    page.on('response', observeDetail)
+    const workflow = await run('/workflows/draft/runs', 'WorkflowCompleted', () =>
       click('Run once')
     )
+    if (fixture) {
+      const matches = (r) => new URL(r.url()).pathname === '/sessions/' + workflow.session + '/runs/' + workflow.id
+      const detail = details.find(matches) ?? await page.waitForResponse(matches)
+      assert.equal(detail.status(), 200, 'New workflow detail was read before it was saved')
+      const record = await detail.json()
+      assert.equal(record.run_id, workflow.id)
+      if (record.session_id) assert.equal(record.session_id, workflow.session)
+      console.log('Workflow detail matched the completed root run')
+    }
+    page.off('response', observeDetail)
     await page.keyboard.press('Escape')
     for (const [kind, id] of [
       ['agents', 'writer'],

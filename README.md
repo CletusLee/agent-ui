@@ -18,7 +18,7 @@ On 2026-12-12 we verified [frontend revision d89af71](https://github.com/CletusL
 
 Optional extensions are enabled individually per connection. Native workspaces can still show a read error when a service is unavailable. **Compare runs** stays disabled if AgentOS omits the session ID needed to verify a run. See the [compatibility matrix and test instructions](docs/native-agentos.md) for details.
 
-Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. [Capability states and browser checks](docs/native-agentos.md#capabilities) describe the behavior verified on Agno 3.2.1. Other Agno versions remain unverified.
+Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. See [capability states and browser checks](docs/native-agentos.md#capabilities) for the Agno 3.2.1 tests and the narrower 2.9.0 read-only check.
 
 ## Quick start
 

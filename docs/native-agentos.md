@@ -29,7 +29,9 @@ Open **Agents** directly. Expect **Writer**, then **Teams → Editors → Writer
 
 ## Compatibility and permissions
 
-Verified on 2026-12-12 with Agno 3.2.1, Node 22.17.0, pnpm 9.15.5 and Chrome. Other Agno versions are unverified. The [106 paths](native-paths.txt) reflect this example's OpenAPI document. Servers may expose different routes.
+Verified on 2026-12-12 with Agno 3.2.1, Node 22.17.0 and Chrome. The [106 paths](native-paths.txt) reflect this example's OpenAPI document. Servers may expose different routes.
+
+We also checked public, read-only access on Agno 2.9.0 with SQLite. All ten workspaces opened, including the native workflow graph and the 375 px component directory. Queue statistics and jobs returned 404. We did not verify execution, authenticated access or extensions on that version.
 
 | Area | Required access and data | Result with the example |
 | --- | --- | --- |

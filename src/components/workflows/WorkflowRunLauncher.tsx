@@ -246,11 +246,12 @@ const WorkflowRunLauncher = ({
 
   useEffect(() => {
     if (!receipt.runId || !receipt.sessionId) return
-    const settled = phase === 'finished' || phase === 'uncertain'
+    // A streaming receipt identifies the run before AgentOS persists it.
+    // Keep showing the live receipt, then refresh history once per operation.
+    if (phase !== 'finished' && phase !== 'uncertain') return
     const isExistingRun = initialRun?.runId === receipt.runId && initialRun?.sessionId === receipt.sessionId
-    if (isExistingRun && (!settled || operationSequence.current === 0)) return
-    const update = settled ? `settled:${operationSequence.current}:${receipt.status}` : 'identified'
-    const key = `${receipt.sessionId}:${receipt.runId}:${update}`
+    if (isExistingRun && operationSequence.current === 0) return
+    const key = `${receipt.sessionId}:${receipt.runId}:${operationSequence.current}`
     if (announcedReceipts.current.has(key)) return
     announcedReceipts.current.add(key)
     onRunIdentified({ runId: receipt.runId, sessionId: receipt.sessionId })
@@ -258,7 +259,6 @@ const WorkflowRunLauncher = ({
     phase,
     receipt.runId,
     receipt.sessionId,
-    receipt.status,
     initialRun?.runId,
     initialRun?.sessionId,
     onRunIdentified

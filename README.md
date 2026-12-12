@@ -12,6 +12,14 @@ Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, o
 
 *The header shows where the next request will go. Selecting a row shows its checks. Choose **Switch** to make that connection active.*
 
+## Native AgentOS compatibility
+
+On 2026-12-12 we verified [frontend revision d89af71](https://github.com/CletusLee/agent-ui/commit/d89af7198e7c7dde01a28084534cd640595814fd) against **Agno 3.2.1** with both Bearer authentication and explicit public access. The [standalone example](examples/native.py) runs without a backend patch. All ten workspaces opened without calling `/factory/*`. We streamed agent, team and workflow runs, reopened agent and team sessions, and checked run IDs against the stored records.
+
+Optional extensions are enabled individually per connection. Native workspaces can still show a read error when a service is unavailable. **Compare runs** stays disabled if AgentOS omits the session ID needed to verify a run. See the [compatibility matrix and test instructions](docs/native-agentos.md) for details.
+
+Automatic navigation based on server capabilities and a diagnostics page are [planned](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-capability-plan.md#capability-aware-ui-scope). Other Agno versions remain unverified.
+
 ## Quick start
 
 **Already running AgentOS?** Start this frontend, open Connections and enter your server URL. By default the client uses native APIs only. For a runnable server with one agent, team and workflow, see the [native example and compatibility matrix](docs/native-agentos.md).

@@ -32,7 +32,7 @@ const SessionItem = ({
   const [, setSessionId] = useQueryState('session')
   const [, setRunId] = useQueryState('run_id')
   const authToken = useStore((state) => state.authToken)
-  const { selectedEndpoint, sessionsData, setSessionsData } = useStore()
+  const { selectedEndpoint, setSessionsData } = useStore()
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const { clearChat } = useChatActions()
@@ -57,6 +57,8 @@ const SessionItem = ({
   const handleDeleteSession = async () => {
     if (!(agentId || teamId || dbId)) return
     const activeState = useStore.getState()
+    const deleted = activeState.sessionsData?.find((row) => row.session_id === session_id)
+    if (!deleted) return
     if (
       currentSessionId === session_id &&
       activeState.streamController &&
@@ -81,11 +83,12 @@ const SessionItem = ({
         authToken
       )
 
-      if (activeState.scope.signal.aborted) return
-      if (response?.ok && sessionsData) {
-        setSessionsData(sessionsData.filter((s) => s.session_id !== session_id))
-        // If the deleted session was the active one, clear the chat
-        if (currentSessionId === session_id) {
+      // A later request for another component or database replaces row objects.
+      // A concurrent stream can also prepend a row while this delete is pending.
+      if (activeState.scope.signal.aborted || !useStore.getState().sessionsData?.includes(deleted)) return
+      if (response?.ok) {
+        setSessionsData((current) => current?.filter((row) => row !== deleted) ?? null)
+        if (new URLSearchParams(window.location.search).get('session') === session_id) {
           setSessionId(null)
           clearChat()
         }

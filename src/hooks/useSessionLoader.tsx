@@ -10,6 +10,7 @@ import {
   ChatEntry
 } from '@/types/os'
 import { getJsonMarkdown } from '@/lib/utils'
+import { mergeSessionList } from './sessionList'
 
 interface SessionResponse {
   session_id: string
@@ -126,6 +127,7 @@ const useSessionLoader = () => {
         setIsSessionsLoading(true)
         setSessionsError(null)
 
+        const atRequest = useStore.getState().sessionsData
         const sessions = await getAllSessionsAPI(
           selectedEndpoint,
           entityType,
@@ -134,13 +136,14 @@ const useSessionLoader = () => {
           authToken
         )
         if (scope.signal.aborted || requestId !== sessionsRequestIdRef.current) return
-        setSessionsData(sessions.data ?? [])
+        setSessionsData((current) =>
+          mergeSessionList(atRequest, current, sessions.data)
+        )
       } catch (error) {
         if (scope.signal.aborted || requestId !== sessionsRequestIdRef.current) return
         setSessionsError(
           error instanceof Error ? error.message : 'Unable to load sessions.'
         )
-        setSessionsData([])
       } finally {
         if (!scope.signal.aborted && requestId === sessionsRequestIdRef.current) {
           setIsSessionsLoading(false)

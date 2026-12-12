@@ -39,6 +39,77 @@ test('CP-RUN.01 requires a complete parent identity for all three component type
   }
 })
 
+test('CP-RUN.01 verifies a completed native workflow from its two persisted root events', () => {
+  const target = {
+    db: 'main',
+    type: 'workflow',
+    component: 'review',
+    session: 's',
+    run: 'b'
+  }
+  const root = {
+    run_id: 'b',
+    session_id: 's',
+    workflow_id: 'review',
+    nested_depth: 0
+  }
+  const start = { ...root, event: 'WorkflowStarted' }
+  const finish = { ...root, event: 'WorkflowCompleted' }
+  const member = { ...root, run_id: 'member', event: 'RunCompleted' }
+  const detail = {
+    run_id: 'b',
+    workflow_id: 'review',
+    status: 'COMPLETED',
+    events: [start, member, finish]
+  }
+  assert.ok(matchesRun(detail, target))
+  assert.ok(
+    matchesRun(
+      { ...detail, events: [start, { ...finish, db_id: 'main' }] },
+      target
+    )
+  )
+  for (const change of [
+    { session_id: 'foreign' },
+    { session_id: '' },
+    { session_id: null },
+    { session_id: undefined },
+    { parent_run_id: 'other' },
+    { db_id: 'foreign' },
+    { workflow_id: 'other' },
+    { run_id: 'other' },
+    { status: 'ERROR' }
+  ])
+    assert.equal(matchesRun({ ...detail, ...change }, target), false)
+  for (const bad of [
+    undefined,
+    null,
+    [],
+    {},
+    [start],
+    [finish],
+    [finish, start],
+    [start, start, finish],
+    [start, finish, finish],
+    [start, member],
+    [start, { ...root, event: 'WorkflowError' }, finish],
+    [start, { ...finish, nested_depth: 1 }],
+    [start, { ...finish, nested_depth: undefined }],
+    [start, { ...finish, run_id: 'other' }],
+    [{ ...start, session_id: 'other' }, finish],
+    [start, { ...finish, session_id: undefined }],
+    [start, { ...finish, workflow_id: 'other' }],
+    [start, { ...finish, parent_run_id: 'foreign' }],
+    [{ ...start, db_id: 'foreign' }, finish]
+  ])
+    assert.equal(matchesRun({ ...detail, events: bad }, target), false)
+  assert.equal(matchesRun(detail, { ...target, db: '' }), false)
+  for (const type of ['agent', 'team']) {
+    const other = { ...detail, [type + '_id']: 'review' }
+    assert.equal(matchesRun(other, { ...target, type }), false)
+  }
+})
+
 test('CP-RUN.02 normalizes compatible durations, preserves zero and refuses invalid metrics', () => {
   const a = { metrics: { duration_seconds: 16, total_tokens: 8240 } }
   const b = { duration_ms: 38000 }

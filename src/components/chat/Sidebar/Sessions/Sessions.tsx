@@ -166,7 +166,7 @@ const Sessions = () => {
 
   if (issue || (hasSelectedComponent && !dbId)) return null
 
-  if (isSessionsLoading || isEndpointLoading) {
+  if (isEndpointLoading || (isSessionsLoading && !sessionsData?.length)) {
     return (
       <div className="w-full">
         <div className="mb-2 text-xs font-medium uppercase">Sessions</div>
@@ -205,12 +205,13 @@ const Sessions = () => {
         onMouseOver={() => setIsScrolling(true)}
         onMouseLeave={handleScroll}
       >
-        {sessionsError ? (
+        {sessionsError && (
           <SessionBlankState errorMessage={sessionsError} onRetry={handleRetry} />
-        ) : !isEndpointActive ||
-        (!isSessionsLoading &&
-          (!sessionsData || sessionsData?.length === 0)) ? (
-          <SessionBlankState showNoSessionsTitle={hasLoadedSessionScope} />
+        )}
+        {!isEndpointActive || !sessionsData?.length ? (
+          !isSessionsLoading && !sessionsError && (
+            <SessionBlankState showNoSessionsTitle={hasLoadedSessionScope} />
+          )
         ) : (
           <div className="flex flex-col gap-y-1 pr-1">
             {sessionsData?.map((entry, idx) => (

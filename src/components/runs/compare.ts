@@ -12,6 +12,51 @@ export type Identity = {
   run: string
 }
 
+// Native WorkflowRunSchema in Agno 3.2.1 omits session_id. With store_events,
+// the two root lifecycle events can independently confirm the session. Never
+// infer it from a request URL, a nested step or another session in the list.
+function matchesSession(r: SessionRunRecord, expected: Identity) {
+  if ('session_id' in r) return r.session_id === expected.session
+  if (
+    expected.type !== 'workflow' ||
+    r.status !== 'COMPLETED' ||
+    !Array.isArray(r.events)
+  )
+    return false
+
+  let started = false
+  let completed = false
+  for (const entry of r.events) {
+    if (!entry || typeof entry !== 'object') continue
+    const event = entry as Record<string, unknown>
+    if (event.event === 'WorkflowError' || event.event === 'WorkflowCancelled')
+      return false
+    if (
+      event.event !== 'WorkflowStarted' &&
+      event.event !== 'WorkflowCompleted'
+    )
+      continue
+    if (
+      event.nested_depth !== 0 ||
+      event.parent_run_id ||
+      event.run_id !== expected.run ||
+      event.session_id !== expected.session ||
+      event.workflow_id !== expected.component ||
+      ('db_id' in event && event.db_id !== expected.db)
+    )
+      return false
+
+    if (event.event === 'WorkflowStarted') {
+      if (started) return false
+      started = true
+    } else {
+      if (!started || completed) return false
+      completed = true
+    }
+  }
+  return completed
+}
+
 export function matchesRun(r: SessionRunRecord, expected: Identity) {
   return (
     !!r &&
@@ -19,11 +64,11 @@ export function matchesRun(r: SessionRunRecord, expected: Identity) {
     !!expected.run &&
     !!expected.db &&
     !!expected.component &&
-    r.session_id === expected.session &&
     r.run_id === expected.run &&
     r[expected.type + '_id'] === expected.component &&
     (!('db_id' in r) || r.db_id === expected.db) &&
-    !r.parent_run_id
+    !r.parent_run_id &&
+    matchesSession(r, expected)
   )
 }
 

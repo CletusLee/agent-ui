@@ -44,6 +44,10 @@ We also checked public, read-only access on Agno 2.9.0 with SQLite. All ten work
 
 ## Capabilities
 
+For Agno 3.2.1 Workflow runs that omit a top-level session ID, comparison is also available when stored root start and completion events both independently confirm the same run, session and workflow. Missing, repeated or conflicting events keep comparison disabled. Run comparison does not guess that same-named steps belong together when their IDs differ.
+
+The deterministic 3.2.1 tests include `tests/native-compare.mjs` and `tests/native-history-race.mjs`. Their header comments describe the isolated services and commands. The comparison test creates three temporary workflow runs only when `--seed` is explicitly supplied. The history test submits two runs to its isolated SQLite instance and delays a read to check concurrent session updates.
+
 Open **System → Capabilities** to filter operations by name, workspace or status. Each card shows the latest evidence for one operation on the active connection. A detail or database result describes the last request in that scope. Results are held in this tab. Switching connections or credentials discards them.
 
 | Status | What to do |

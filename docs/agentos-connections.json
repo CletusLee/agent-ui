@@ -3,16 +3,16 @@
   "version": 1,
   "connections": [
     {
-      "id": "7c82cae39ed0b83a9b835c22aec8359d",
-      "name": "Factory Primary",
+      "id": "example-local-a",
+      "name": "Local A",
       "environment": "LOCAL",
-      "baseUrl": "http://127.0.0.1:7787"
+      "baseUrl": "http://127.0.0.1:7777"
     },
     {
-      "id": "eed98b14388df4064c30eeef74e69745",
-      "name": "Factory Secondary",
+      "id": "example-local-b",
+      "name": "Local B",
       "environment": "LOCAL",
-      "baseUrl": "http://127.0.0.1:7779"
+      "baseUrl": "http://127.0.0.1:8888"
     }
   ]
 }

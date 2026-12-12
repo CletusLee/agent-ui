@@ -81,7 +81,7 @@ function Workspace() {
         <header className="agent-ui-topbar">
           <div className="agent-ui-context" aria-label="Current workspace">
             <span className="hidden whitespace-nowrap min-[420px]:inline">
-              Agno Factory
+              Agent UI
             </span>
             <span
               className="agent-ui-separator hidden min-[420px]:inline"

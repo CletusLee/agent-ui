@@ -6,9 +6,11 @@ Use one browser tab to switch between AgentOS deployments, chat with agents and 
 
 [Quick start](#quick-start) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
 
-![Control Plane with Factory Secondary active, Factory Primary available and three successful checks](docs/screenshots/dual-secondary.png)
+Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, or try the built-in demo without a backend. The screenshots use example data.
 
-*Live Factory deployment. The header shows where the next request will go. Selecting a row shows its checks. Choose **Switch** to make that connection active.*
+![Two local profiles in Control Plane with Local B active and Local A available](docs/screenshots/example-connections.png)
+
+*The header shows where the next request will go. Selecting a row shows its checks. Choose **Switch** to make that connection active.*
 
 ## Quick start
 
@@ -21,7 +23,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [Control Plane](http://localhost:3000/?view=control). For live requests, the browser must be able to reach AgentOS, and AgentOS must allow the UI origin through CORS. The live examples below use **Agno 3.2.1**.
+Open [Control Plane](http://localhost:3000/?view=control). For live requests, the browser must be able to reach AgentOS, and AgentOS must allow the UI origin through CORS. The client has been tested with Agno 3.2.1. Available features depend on the endpoints and permissions your server provides.
 
 | Goal | Command | What to expect |
 | --- | --- | --- |
@@ -47,27 +49,27 @@ In the demo, try **Test scenarios** to simulate a missing credential, a denied r
 
 ### Switch between two live AgentOS instances
 
-The [Factory Compose guide](https://github.com/CletusLee/AI-Software-Factory-Lab/tree/main/pocs/agno#two-local-agentos-instances) starts two backends with separate session storage. Run the frontend from this checkout on port 3000. The older Factory Docker UI image predates Control Plane.
+One connection is enough for everyday use. To compare deployments, add a second profile in **Connections**. Each profile has its own URL, environment and in-memory token.
 
-1. Download [the two LOCAL profiles](docs/agentos-connections.json). Choose **Import**, review the destinations and confirm. This file contains no credentials.
-2. The live test used **7787** for Factory Primary and **7779** for Factory Secondary. If you use the default Compose ports, edit the primary URL to use **7777** before adding a token.
-3. Choose **Add token** for each profile and enter the Factory `OS_SECURITY_KEY`. Switch to the secondary, open **Operations**, then [switch back to the primary](docs/screenshots/dual-primary.png).
+1. Choose **Add AgentOS** for each server, or import [two sample LOCAL profiles](docs/agentos-connections.json). The file uses `http://127.0.0.1:7777` for **Local A** and `http://127.0.0.1:8888` for **Local B**. Both addresses are examples. Importing saves settings only and starts no services.
+2. Review the URLs and edit them to match servers you trust. Choose **Add token** for each profile and enter the credential for that server.
+3. Switch from **Local A** to **Local B**. Check the header and the URL in **Operations** before sending a message. Switch back to return to the first server.
 
-During verification, each instance completed a separate `PONG` request through the agent API. Each could read its own test session and returned HTTP 404 for the other instance’s session. A fresh browser context imported both profiles.
+Session visibility depends on how your servers store data and authorize access. Two profiles can point to the same server or share a database.
 
 ### Back up connections
 
 **Export → Download JSON** saves every profile’s ID, name, environment and base URL. Tokens stay in memory in the current tab and clear on reload. For a portable copy with credentials, choose **Include tokens in an encrypted backup** and confirm a password of at least 12 characters. Keep the password separately. Encryption requires localhost or HTTPS.
 
-Review the [import preview](docs/screenshots/control-import.jpg) before confirming. The UI keeps existing settings and tokens, skips conflicts and lets you choose when to connect. To remove credentials while keeping profiles, use **Clear all tokens**.
+Review the [import preview](docs/screenshots/example-import.png) before confirming. The UI keeps existing settings and tokens, skips conflicts and lets you choose when to connect. To remove credentials while keeping profiles, use **Clear all tokens**.
 
 ## Compare two deployments
 
 In **Control Plane → Configuration Diff**, choose a scope and select **Capture & keep A**. Switch to another AgentOS in the header and choose **Capture B**. Search for a component or tool, then expand its row to inspect the fields and references.
 
-![Live configuration comparison of Factory Primary and Factory Secondary with 31 visible components each](docs/screenshots/live-config-diff.png)
+![Configuration Diff showing the Research Agent settings on Local A and Local B](docs/screenshots/example-diff.png)
 
-*Both live instances exposed 26 agents, 3 teams and 2 workflows. **Unknown** means the available fields or references were insufficient for a comparison. Equal counts alone cannot establish identical settings.*
+*Expand Research Agent to see which model each deployment uses. **Unknown** means there is too little information to compare a field.*
 
 Only snapshot A survives a switch. Reloading clears both snapshots. They exclude prompts and credentials and describe current settings. Use run history to investigate what happened during an earlier execution.
 
@@ -75,9 +77,9 @@ Only snapshot A survives a switch. Reloading clears both snapshots. They exclude
 
 Press **Ctrl+K** or **⌘K** to search names and IDs already loaded for the active connection. Use the arrow keys and **Enter** to open a result. For an exact lookup, choose **Find Run ID** or **Find Trace ID** and supply the requested scope.
 
-![Global Search on Factory Secondary finding the Software Delivery workflow for the query delivery](docs/screenshots/live-search.png)
+![Search results for digest on Local B](docs/screenshots/example-search.png)
 
-*The live search found Software Delivery. The footer lists resources the tab has yet to load.*
+*Searching for `digest` finds the Weekly Digest workflow. The footer lists resources the tab has yet to load.*
 
 For a recurring investigation, set filters in **Runs** or **Observe → Traces / Metrics**, then choose **Save view**. Open **My views** to pin, rename, update or share a view. Filters belong to a connection. A shared link asks the recipient to confirm a destination, and a restored Runs view requires a session selection.
 
@@ -85,11 +87,11 @@ For a recurring investigation, set filters in **Runs** or **Observe → Traces /
 
 Choose a workflow and open **Graph** or **Step list**. Select a node to see its type, reference and neighboring steps. Use **Expand canvas** for larger graphs. Choose a database, session and run to overlay recorded results on the definition.
 
-![Live Continuous Improvement workflow with the Observability team selected and Observability Check shown as the next step](docs/screenshots/live-workflows.png)
+![Weekly Digest workflow displayed from the AgentOS runtime with three agent steps](docs/screenshots/example-workflow.png)
 
-*Factory Secondary exposes the six-step Continuous Improvement definition even though the selected database has no saved sessions for it.*
+*Weekly Digest collects sources, drafts a summary and reviews the result. The graph uses the AgentOS runtime response. The server in this example has no extended workflow definition.*
 
-Use **Run workflow** to preview the request before starting an execution. For examples with synthetic data, see the [launcher](docs/screenshots/workflow-launcher-desktop-2026-12-10.jpg) and [parallel branches with step evidence](docs/screenshots/workflow-graph-desktop-2026-12-10.jpg).
+Use **Run workflow** to preview the request before starting an execution. See [workflow and agent details](docs/workflow-explorer.md) for the runtime endpoints and optional metadata.
 
 ## Investigate a run
 
@@ -97,50 +99,46 @@ Use **Run workflow** to preview the request before starting an execution. For ex
 2. Open **Runs** for the full history available to your credential. Select a session and parent run, then choose **Compare runs**. Pick a baseline for the same component and database. Inspect status, duration, tokens, step attempts and tool errors.
 3. Follow **View traces** when available. Verify the run and session IDs before inspecting the relevant span.
 
-![Live Operations page for Factory Secondary with one sampled session, no pending approvals and no scheduled jobs](docs/screenshots/dual-operations.png)
+![Operations on Local B showing two queued jobs](docs/screenshots/example-operations.png)
 
-*The secondary returned an empty queue counts object. The dash means the API supplied no count. The refresh succeeded.*
+*Local B reports two queued jobs. Choose **View jobs** for details. A dash indicates that the server supplied no count.*
 
 ### Observe
 
-Use **Traces** to follow a request through its spans. **Metrics** shows activity and usage over time. **Evaluations** lets you inspect recorded results. The Factory Langfuse integration also supports read-only comparisons when the backend exposes the required routes.
+Use **Traces** to follow a request through its spans. **Metrics** shows activity and usage over time. **Evaluations** lets you inspect recorded results. Read-only Langfuse comparisons require an optional backend integration.
 
-![Synthetic trace waterfall with a selected span and its details](docs/screenshots/observe-trace-workbench-2026-12-11.jpg)
-
-*Example with synthetic records. Select a span in the waterfall to inspect its timing and details. See also the [metrics dashboard](docs/screenshots/observe-metrics-dashboard-2026-12-11.jpg), [evaluation inspector](docs/screenshots/observe-evaluations-desktop-2026-12-10.jpg) and [Langfuse comparison](docs/screenshots/observe-comparison-desktop-2026-12-10.jpg).*
+The trace waterfall shows the timing of each span. Select a span to inspect its details, then use **Metrics** to check whether the issue also appears across a longer period.
 
 ## Workspace guide
 
-The sidebar has ten destinations. The examples linked in this table use synthetic data.
-
 | Workspace | What you can do |
 | --- | --- |
-| [Overview](docs/screenshots/overview-desktop-workspaces-2026-12-10.jpg) | Check deployment health, component counts and recent activity. |
-| [Chat](docs/screenshots/chat-desktop-workspaces-2026-12-10.jpg) | Stream an agent or team conversation and reopen a saved session. |
-| [Workflows](docs/screenshots/workflow-graph-desktop-2026-12-10.jpg) | Inspect branches, launch a workflow and review step outcomes. |
-| [Runs](docs/screenshots/runs-history-desktop-2026-12-10.jpg) | Filter session history, inspect errors and compare executions. |
-| [Agents](docs/screenshots/agents-desktop-workspaces-2026-12-10.jpg) | Inspect runtime settings, linked workflows and [team membership](docs/screenshots/teams-desktop-workspaces-2026-12-10.jpg). |
-| [Tools](docs/screenshots/catalog-tools-desktop-workspaces-2026-12-10.jpg) | Explore tool schemas, [skills](docs/screenshots/catalog-skills-desktop-workspaces-2026-12-10.jpg) and [model usage](docs/screenshots/catalog-models-desktop-workspaces-2026-12-10.jpg). |
-| [Data](docs/screenshots/data-knowledge-desktop-workspaces-2026-12-10.jpg) | Browse available knowledge, memory, learnings and files. |
-| [Observe](docs/screenshots/observe-trace-focus-2026-12-11.jpg) | Investigate traces, metrics and evaluations. |
-| [System](docs/screenshots/system-registry-desktop-2026-12-11.jpg) | Review deployment details, registry records, approvals, schedules and queue jobs. |
-| [Control Plane](docs/screenshots/control-connections.jpg) | Manage profiles, monitor operations and compare configuration snapshots. |
+| Overview | Check deployment health, component counts and recent activity. |
+| Chat | Stream an agent or team conversation and reopen a saved session. |
+| [Workflows](#workflows) | Inspect branches, launch a workflow and review step outcomes. |
+| [Runs](#investigate-a-run) | Filter session history, inspect errors and compare executions. |
+| Agents | Inspect runtime settings, team membership and available workflow references. |
+| Tools | Explore tool schemas, skills and model usage when available. |
+| Data | Browse available knowledge, memory, learnings and files. |
+| [Observe](#observe) | Investigate traces, metrics and evaluations. |
+| System | Review deployment details, registry records, approvals, schedules and queue jobs. |
+| [Control Plane](#connecting-to-your-agentos) | Manage profiles, monitor operations and compare configuration snapshots. |
 
 ### Mobile layouts
 
-These 375 px examples use synthetic data. Open the connection editor to check the full destination before saving, or inspect a workflow step from the narrow layout.
+At 375 px, use the connection list to check the active profile and the full-width editor to review a new destination.
 
-| Connections | Add AgentOS | Workflow step |
-| --- | --- | --- |
-| ![Mobile connection list](docs/screenshots/control-mobile.jpg) | ![Mobile connection editor](docs/screenshots/control-editor-mobile.jpg) | ![Mobile step inspector](docs/screenshots/workflow-node-mobile-2026-12-11.jpg) |
+| Connections | Add AgentOS |
+| --- | --- |
+| ![Mobile list with two local connections](docs/screenshots/example-mobile.png) | ![Mobile Add AgentOS form](docs/screenshots/example-editor.png) |
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| Unreachable | Verify the URL from the browser, the allowed CORS origin, TLS and mixed-content restrictions. Direct requests do not fall back to a Compose proxy. |
+| Unreachable | Verify the URL from the browser, the allowed CORS origin, TLS and mixed-content restrictions. The browser contacts the selected URL directly. |
 | HTTP 401 or 403 | Re-enter the token for a 401. For a 403, check access to that specific resource. |
-| Missing data or HTTP 404 | Confirm the selected deployment, database and endpoint. Factory definitions and Langfuse comparisons require compatible backend routes. |
+| Missing data or HTTP 404 | Confirm the selected deployment, database and endpoint. Check which [optional endpoints](docs/workflow-explorer.md#optional-endpoints) your server implements. |
 | Profiles remain but tokens disappear | Reloading clears in-memory credentials. Choose **Add token** or import your encrypted backup. |
 
 ## Development

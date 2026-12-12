@@ -623,7 +623,7 @@ const WorkflowExplorer = () => {
           setRevisionError(
             revisionResult.reason instanceof Error
               ? revisionResult.reason.message
-              : 'Factory revision is unavailable.'
+              : 'Definition revision is unavailable.'
           )
         }
       })
@@ -679,18 +679,18 @@ const WorkflowExplorer = () => {
           db_id: runtime.status === 'fulfilled' ? runtime.value.db_id ?? factory.value.db_id : factory.value.db_id
         })
         if (runtime.status === 'rejected') {
-          setDefinitionNotice('AgentOS runtime details are unavailable. Showing the Factory definition.')
+          setDefinitionNotice('AgentOS runtime details are unavailable. Showing the extended definition.')
         }
       } else if (runtime.status === 'fulfilled') {
         showDefinition(runtime.value)
-        setDefinitionNotice('Factory definition details are unavailable. Showing the AgentOS runtime workflow.')
+        setDefinitionNotice('Showing the AgentOS runtime workflow. The optional extended definition is unavailable.')
       } else {
         const runtimeMessage = runtime.reason instanceof Error
           ? runtime.reason.message
           : 'AgentOS workflow details are unavailable.'
         const factoryMessage = factory.reason instanceof Error
           ? factory.reason.message
-          : 'Factory workflow details are unavailable.'
+          : 'Extended workflow details are unavailable.'
         setDefinitionError(runtimeMessage + ' ' + factoryMessage)
       }
       setDefinitionLoading(false)
@@ -828,10 +828,10 @@ const WorkflowExplorer = () => {
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
           {revision && revision !== definition?.revision && (
             <span className="max-w-full break-all rounded-md bg-accent px-2 py-1 font-mono text-[11px] text-muted">
-              Factory {revision}
+              Revision {revision}
             </span>
           )}
-          {revisionError && <span className="text-xs text-muted">Factory revision unavailable</span>}
+          {revisionError && <span className="text-xs text-muted">Revision unavailable</span>}
           <Button
             type="button"
             variant="outline"

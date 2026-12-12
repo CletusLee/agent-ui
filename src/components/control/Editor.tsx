@@ -216,7 +216,7 @@ export default function Editor({
               readOnly={tokenOnly || switching}
               maxLength={80}
               placeholder={
-                target ? new URL(target).hostname : 'e.g. Factory Staging'
+                target ? new URL(target).hostname : 'e.g. Staging'
               }
               value={name}
               onChange={(e) => setName(e.target.value)}

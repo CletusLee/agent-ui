@@ -1,30 +1,33 @@
-# Workflow and Agent explorer
+# Workflows, agents and teams
 
-This fork adds read-only **Workflows** and **Agents** views to Agent UI. The workflow view shows the deployed workflow definition, its revision, sequential steps, conditions and parallel groups. Selecting an Agent or Team opens its definition and available AgentOS runtime details; Team members link to their Agent details. The full workflow definition is also available in the view.
+Choose **Workflows** to inspect a workflow published by your AgentOS server. Switch between **Graph** and **Step list**, then select a node to inspect the agent, team or function it calls. Use **Agents** to browse runtime details and follow team membership.
 
-The layout responds to the space available inside each branch. Parallel members stack in narrow containers, and step details open in a separate panel on narrow screens. Switching between Agent and Team lists clears stale selections and resets detail state. Runtime tools support both the array and `{ tools: [...] }` response shapes.
+![Three steps of Weekly Digest loaded from the AgentOS runtime](screenshots/example-workflow.png)
 
-## Screenshots
+## Runtime data
 
-The screenshots show the Docker deployment with the Software Delivery workflow. The sidebar is collapsed.
+Agent UI reads the lists and details from the active connection. The server determines which components the current credential can see.
 
-![Parallel verification on a narrow viewport](screenshots/workflow-parallel-narrow.jpg)
+| Resource | List | Details |
+| --- | --- | --- |
+| Workflows | `GET /workflows` | `GET /workflows/{id}` |
+| Agents | `GET /agents` | `GET /agents/{id}` |
+| Teams | `GET /teams` | `GET /teams/{id}` |
 
-![Testing Agent details](screenshots/workflow-agent-details.jpg)
+A workflow definition describes what can run. To inspect what happened, choose a database, session and run. The diagram can still show the runtime definition when there are no recorded runs.
 
-## Backend requirements
+## Optional endpoints
 
-Agent and Team runtime information comes from AgentOS. The workflow step tree and Factory-specific summaries, skills, instructions, members and revision require additional authenticated endpoints on the configured AgentOS server:
+Some servers provide extra metadata through the following extensions. The client requests these paths on the selected server. You can use the frontend without installing a backend patch.
 
-- `GET /factory/revision`
-- `GET /factory/workflows/{workflow_id}`
-- `GET /factory/agents/{agent_id}`
-- `GET /factory/teams/{team_id}`
+| Extension | Additional information |
+| --- | --- |
+| `/factory/revision` | Definition revision |
+| `/factory/workflows/{id}` | Extended step tree and references |
+| `/factory/agents/{id}`, `/factory/teams/{id}` | Descriptions, instructions and relationships |
+| `/factory/catalog`, `/factory/work-items` | Skill catalog and work item choices |
+| `/factory/experiments/runs` and individual run details | Read-only experiment comparisons |
 
-These `/factory` endpoints are specific to the [AI Software Factory Lab](https://github.com/CletusLee/AI-Software-Factory-Lab) integration; they are not standard AgentOS endpoints. The companion [backend patch](integration/agno-factory-backend.patch) adds the three detail routes to that project's `pocs/agno-tempo/app.py`; the base project already provides the revision endpoint and registry. Apply it from that project's root against commit `b671c63` with `git apply --unidiff-zero /path/to/agno-factory-backend.patch`, or adapt it to the current backend. Rebuild the AgentOS image after applying it. AgentOS authentication must cover these routes. Avoid exposing secrets in returned definitions.
+When an extension is missing, the corresponding detail may be unavailable. If the extended workflow endpoint returns 404 and the runtime detail request succeeds, the graph uses the steps returned by AgentOS. Check the source label above the canvas. Agent and team runtime details also load independently of the extended definitions.
 
-On a server without the Factory endpoints, the UI reports that the Factory definition is unavailable; AgentOS runtime details can still load separately where supported. Knowledge and memory configuration are marked unavailable when the component API does not supply them.
-
-## Validation and limitations
-
-The UI patch was built in the Docker Compose deployment using the pinned upstream commit. TypeScript, ESLint, Prettier and the production build passed. Browser checks covered both workflows, Team-to-Agent navigation, Agent details and the parallel group at narrow widths, including a 590 px CSS viewport. Actual browser zoom at 125% and the missing-workflow and disconnected-server error screens have not yet been checked in the browser. Workflow editing, publishing and execution tracing are outside this read-only view.
+[Return to Agent UI](../README.md#workflows)

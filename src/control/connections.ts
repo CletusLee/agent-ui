@@ -23,7 +23,19 @@ export type Profile = {
   environment: Environment
   baseUrl: string
 }
+export const extensions = [
+  'agents',
+  'teams',
+  'workflows',
+  'revision',
+  'catalog',
+  'work-items',
+  'experiments'
+] as const
+export type Extension = (typeof extensions)[number]
 export type Connection = Profile & {
+  extensions?: Extension[]
+  anonymous?: boolean
   token: string
   revision: number
   checks: Checks
@@ -154,9 +166,14 @@ export function restoreConnections() {
 export function connectionStatus(row: Connection, active: boolean) {
   const { config, health, info } = row.checks
   if (config?.pending) return 'Checking'
+  if (
+    row.anonymous &&
+    (config?.status === 401 || config?.label === 'Token rejected')
+  )
+    return 'Token required'
   if (config?.status === 401 || config?.label === 'Token rejected')
     return 'Token rejected'
-  if (!row.token) {
+  if (!row.token && !row.anonymous) {
     if (health?.label === 'Unreachable' && info?.label === 'Unreachable')
       return 'Unreachable'
     if (health?.status || info?.status) return 'Reachable · token required'

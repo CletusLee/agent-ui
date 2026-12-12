@@ -125,9 +125,23 @@ export const getCanonicalViewQuery = (
   overviewDb?: string | null
 ): RouteQueryValues => {
   const next: RouteQueryValues = { ...ROUTE_QUERY_RESET, view }
-  VIEW_QUERY_ALLOWLIST[view].forEach((key) => {
-    next[key] = current[key] ?? null
-  })
+  // A sidebar switch starts a new selection. Explicit links already name
+  // their destination view and retain that view's own resource identifiers.
+  if ((current.view || 'chat') === view) {
+    VIEW_QUERY_ALLOWLIST[view].forEach((key) => {
+      next[key] = current[key] ?? null
+    })
+  }
+  if (
+    (view === 'agents' &&
+      next.factory_kind &&
+      !['agent', 'team'].includes(next.factory_kind)) ||
+    (view === 'workflows' &&
+      next.factory_kind &&
+      next.factory_kind !== 'workflow')
+  ) {
+    next.factory_kind = next.factory_id = next.factory_return_team = null
+  }
   if (view === 'overview') {
     next.overview_db =
       overviewDb ?? current.overview_db ?? current.db_id ?? null

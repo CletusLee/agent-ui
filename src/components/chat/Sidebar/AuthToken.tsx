@@ -11,7 +11,13 @@ export default function AuthToken() {
         onClick={() => edit(active, true)}
       >
         <KeyRound size={14} />
-        {active?.token ? 'In memory' : active ? 'Add token' : 'Add AgentOS'}
+        {active?.anonymous
+          ? 'Public access'
+          : active?.token
+            ? 'In memory'
+            : active
+              ? 'Add token'
+              : 'Add AgentOS'}
         <Pencil size={13} className="ml-auto" />
       </button>
     </div>

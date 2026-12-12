@@ -235,7 +235,7 @@ export function commitConnections(
   const state = useStore.getState()
   const active = connections.find((c) => c.id === activeId)
   const old = state.connections.find((c) => c.id === state.activeId)
-  const readable = Boolean(active?.token && active.checks.config?.ok)
+  const readable = Boolean((active?.token || active?.anonymous) && active.checks.config?.ok)
   const changed =
     old?.id !== active?.id ||
     old?.revision !== active?.revision ||
@@ -246,7 +246,7 @@ export function commitConnections(
     const source = connections.find((c) => c.id === item?.id)
     if (
       item &&
-      source?.token &&
+      (source?.token || source?.anonymous) &&
       source.revision === item.revision &&
       (side === 'A' || !changed)
     )

@@ -89,7 +89,7 @@ async function probe(
   source: Source,
   caller: AbortSignal
 ): Promise<Check> {
-  if (source === 'config' && !row.token)
+  if (source === 'config' && !row.token && !row.anonymous)
     return { label: 'Skipped · token required' }
   const timeout = AbortSignal.timeout(15000)
   const signal = AbortSignal.any([caller, timeout])
@@ -100,13 +100,15 @@ async function probe(
       method: 'GET',
       signal,
       headers:
-        source === 'config' ? { Authorization: 'Bearer ' + row.token } : {}
+        source === 'config' && row.token
+          ? { Authorization: 'Bearer ' + row.token }
+          : {}
     })
     status = response.status
     if (status !== 200)
       return {
         label:
-          status === 401 && source !== 'config'
+          status === 401 && (source !== 'config' || !row.token)
             ? 'Authentication required'
             : (errors[status] ?? 'Unexpected status')
       }

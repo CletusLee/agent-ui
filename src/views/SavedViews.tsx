@@ -239,7 +239,7 @@ export function ViewsProvider({ children }: { children: ReactNode }) {
     setError(message)
   }
   async function applyConditions(c: Conditions) {
-    if (!row?.token || !config || scope.signal.aborted)
+    if ((!row?.token && !row?.anonymous) || !config || scope.signal.aborted)
       return failed('Connect to the saved AgentOS first.')
     if (unsafe(Object.values(c))) return failed('Check your selected filters.')
     open('checking')

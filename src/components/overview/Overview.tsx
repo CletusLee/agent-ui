@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -144,6 +145,7 @@ function activityHref(row: RecentActivity, databaseId?: string) {
 }
 
 const Overview = () => {
+  const hasRevision = useExtension('revision')
   const { selectedEndpoint, authToken } = useStore()
   const [dbId, setDbId] = useQueryState('overview_db', { history: 'push' })
   const [legacyDbId] = useQueryState('db_id')
@@ -158,7 +160,7 @@ const Overview = () => {
   const readConfig = useCallback((signal: AbortSignal) =>
     getAgentOSConfigSummaryAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
   const readRevision = useCallback((signal: AbortSignal) =>
-    getFactoryRevisionAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
+    hasRevision ? getFactoryRevisionAPI(selectedEndpoint, authToken, signal) : Promise.resolve(null), [selectedEndpoint, authToken, hasRevision])
   const readApprovals = useCallback((signal: AbortSignal) =>
     getSystemApprovals(selectedEndpoint, { page: 1, limit: 1, status: 'pending' }, authToken, signal),
     [selectedEndpoint, authToken])
@@ -221,7 +223,7 @@ const Overview = () => {
             </div>
             <span className="break-all font-mono text-xs text-muted">{selectedEndpoint}</span>
           </div>
-          <div className="grid grid-cols-1 divide-primary/10 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x">
+          <div className={'grid grid-cols-1 divide-primary/10 sm:grid-cols-2 lg:divide-x ' + (hasRevision ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
             <DeploymentValue title="AgentOS health" source={health}>
               <span className={`inline-flex items-center gap-2 rounded-md px-2 py-1 text-xs ${healthy ? 'bg-positive/10 text-positive' : 'bg-accent text-muted'}`}>
                 <span className={`size-2 rounded-full ${healthy ? 'bg-positive' : 'bg-muted'}`} aria-hidden="true" />
@@ -233,9 +235,9 @@ const Overview = () => {
               {info.data?.agno_version || 'Not returned'}
               {info.data?.os_id && <p className="mt-1 font-mono text-xs font-normal text-muted">{info.data.os_id}</p>}
             </DeploymentValue>
-            <DeploymentValue title="Factory revision" source={revision}>
+            {hasRevision && <DeploymentValue title="Factory revision" source={revision}>
               <span className="font-mono text-sm">{revision.data?.revision || 'Not returned'}</span>
-            </DeploymentValue>
+            </DeploymentValue>}
             <div className="min-w-0 p-4 sm:p-5">
               <h3 className="text-xs font-medium text-muted">Activity database</h3>
               <p className="mt-2 font-semibold text-primary [overflow-wrap:anywhere]">{scopeName}</p>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   AlertCircle,
@@ -452,6 +453,8 @@ const StepRelationshipsPanel = ({
 }
 
 const WorkflowExplorer = () => {
+  const hasRevision = useExtension('revision')
+  const hasWorkflows = useExtension('workflows')
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
   const [{ factory_kind: workflowKindQuery, factory_id: workflowIdQuery }, setWorkflowQuery] = useQueryStates({
     factory_kind: parseAsString,
@@ -490,6 +493,9 @@ const WorkflowExplorer = () => {
   const [workflowView, setWorkflowView] = useState<'tree' | 'graph'>('graph')
   const [canvasExpanded, setCanvasExpanded] = useState(false)
   const [launcher, setLauncher] = useState<LauncherState | null>(null)
+  const configWorkflows = useStore(state => state.connections.find(row => row.id === state.activeId)?.checks.config?.config?.workflows)
+  const workflowMismatch = configWorkflows && !listLoading && !listError &&
+    (configWorkflows.length !== workflows.length || configWorkflows.some(item => !workflows.some(w => w.id === item.id)))
   const requestedWorkflowId =
     workflowIdQuery && (!workflowKindQuery || workflowKindQuery === 'workflow')
       ? workflowIdQuery
@@ -601,32 +607,13 @@ const WorkflowExplorer = () => {
       return () => controller.abort()
     }
 
-    Promise.allSettled([
-      getWorkflowsAPI(selectedEndpoint, authToken, controller.signal),
+    if (hasRevision) {
       getFactoryRevisionAPI(selectedEndpoint, authToken, controller.signal)
-    ])
-      .then(([workflowResult, revisionResult]) => {
-        if (controller.signal.aborted) return
-
-        if (workflowResult.status === 'fulfilled') {
-          setWorkflows(workflowResult.value)
-        } else {
-          setListError(
-            workflowResult.reason instanceof Error
-              ? workflowResult.reason.message
-              : 'Unable to load workflows.'
-          )
-        }
-        if (revisionResult.status === 'fulfilled') {
-          setRevision(revisionResult.value.revision)
-        } else {
-          setRevisionError(
-            revisionResult.reason instanceof Error
-              ? revisionResult.reason.message
-              : 'Definition revision is unavailable.'
-          )
-        }
-      })
+        .then(data => { if (!controller.signal.aborted) setRevision(data.revision) })
+        .catch(error => { if (!controller.signal.aborted) setRevisionError(error.message) })
+    }
+    getWorkflowsAPI(selectedEndpoint, authToken, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setWorkflows(items) })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
           setListError(
@@ -639,7 +626,7 @@ const WorkflowExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, hasRevision, refreshKey])
 
   useEffect(() => {
     if (!listLoading && !listError && isEndpointActive && !requestedWorkflowId && selectedWorkflowId) {
@@ -668,36 +655,37 @@ const WorkflowExplorer = () => {
       setSelectedPath(workflow.steps.length > 0 ? 'root.0' : '')
     }
 
-    Promise.allSettled([
-      getWorkflowRuntimeDetailsAPI(selectedEndpoint, selectedWorkflowId, authToken, controller.signal),
-      getFactoryWorkflowDefinitionAPI(selectedEndpoint, selectedWorkflowId, authToken, controller.signal)
-    ]).then(([runtime, factory]) => {
-      if (controller.signal.aborted) return
-      if (factory.status === 'fulfilled') {
-        showDefinition({
-          ...factory.value,
-          db_id: runtime.status === 'fulfilled' ? runtime.value.db_id ?? factory.value.db_id : factory.value.db_id
-        })
-        if (runtime.status === 'rejected') {
-          setDefinitionNotice('AgentOS runtime details are unavailable. Showing the extended definition.')
-        }
-      } else if (runtime.status === 'fulfilled') {
-        showDefinition(runtime.value)
-        setDefinitionNotice('Showing the AgentOS runtime workflow. The optional extended definition is unavailable.')
-      } else {
-        const runtimeMessage = runtime.reason instanceof Error
-          ? runtime.reason.message
-          : 'AgentOS workflow details are unavailable.'
-        const factoryMessage = factory.reason instanceof Error
-          ? factory.reason.message
-          : 'Extended workflow details are unavailable.'
-        setDefinitionError(runtimeMessage + ' ' + factoryMessage)
-      }
+    const { signal } = controller
+    let extended: WorkflowDefinition | undefined
+    let native: WorkflowDefinition | undefined
+    let failure = ''
+    let extensionFailure = ''
+    let shown: WorkflowDefinition | undefined
+    const update = () => {
+      if (signal.aborted) return
+      if (native || extended) {
+        const data = extended ? { ...extended, db_id: native?.db_id ?? extended.db_id } : native!
+        if (shown !== (extended || native)) {
+          shown = extended || native
+          showDefinition(data)
+        } else setDefinition(data)
+        setDefinitionNotice([failure, extensionFailure].filter(Boolean).join(' '))
+      } else if (failure && (!hasWorkflows || extensionFailure)) {
+        setDefinitionError([failure, extensionFailure].join(' '))
+      } else return
       setDefinitionLoading(false)
-    })
+    }
+    getWorkflowRuntimeDetailsAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
+      .then(data => { native = data }, error => { failure = error.message || 'Runtime unavailable.' })
+      .then(update)
+    if (hasWorkflows) {
+      getFactoryWorkflowDefinitionAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
+        .then(data => { extended = data }, error => { extensionFailure = error.message || 'Extended definition unavailable.' })
+        .then(update)
+    }
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, definitionRetry])
+  }, [selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, hasWorkflows, definitionRetry])
 
   const handleSelectStep = (step: WorkflowStepDefinition, path: string) => {
     const activeElement = document.activeElement
@@ -831,7 +819,7 @@ const WorkflowExplorer = () => {
               Revision {revision}
             </span>
           )}
-          {revisionError && <span className="text-xs text-muted">Revision unavailable</span>}
+          {revisionError && <span className="text-xs text-muted">{revisionError}</span>}
           <Button
             type="button"
             variant="outline"
@@ -843,6 +831,7 @@ const WorkflowExplorer = () => {
             Refresh
           </Button>
         </div>
+        {workflowMismatch && <p role="status" className="basis-full text-xs text-muted">The current /workflows list differs from the connection check. Showing the live list.</p>}
         {listLoading && <p role="status" className="basis-full text-xs text-muted">Loading workflows…</p>}
         {listError && <p role="alert" className="basis-full text-xs text-destructive">{listError}</p>}
       </header>
@@ -887,7 +876,7 @@ const WorkflowExplorer = () => {
           <div className="mx-auto w-full max-w-[100rem]">
             {definitionNotice && (
               <div className="mb-4 rounded-lg border border-primary/15 bg-accent px-3 py-2 text-xs leading-5 text-muted">
-                {definitionNotice}
+                {definitionNotice} <button className="underline" onClick={() => setDefinitionRetry(n => n+1)}>Retry details</button>
               </div>
             )}
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -901,9 +890,9 @@ const WorkflowExplorer = () => {
                 {counts && (
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-muted">
                     <span>ID {definition.id}</span>
-                    <span>{counts.count} steps</span>
-                    <span>{counts.agents} agents</span>
-                    <span>{counts.teams} teams</span>
+                    <span>{counts.count} {counts.count === 1 ? 'step' : 'steps'}</span>
+                    <span>{counts.agents} {counts.agents === 1 ? 'agent' : 'agents'}</span>
+                    <span>{counts.teams} {counts.teams === 1 ? 'team' : 'teams'}</span>
                     {definition.revision ? (
                       <span>Revision {definition.revision}</span>
                     ) : (
@@ -1021,7 +1010,7 @@ const WorkflowExplorer = () => {
                   <WorkflowResultContext.Provider value={{ statuses: execution.statuses, hasResults: Boolean(execution.run) }}>
                     {definition.steps.length === 0 ? (
                       <p className="border-t border-primary/10 p-4 text-sm text-muted">
-                        This workflow has no steps.
+                        AgentOS returned no displayable steps. You can still run this workflow.
                       </p>
                     ) : workflowView === 'graph' ? (
                       <WorkflowGraph
@@ -1188,9 +1177,7 @@ const WorkflowExplorer = () => {
                       <div className="mt-2 text-xs text-primary">
                         {definition.name || definition.id}
                       </div>
-                      <div className="mt-1 font-mono text-[11px] text-muted">
-                        {definition.revision}
-                      </div>
+                      {definition.revision && <div className="mt-1 font-mono text-[11px] text-muted">{definition.revision}</div>}
                     </div>
                   </div>
                 ) : (

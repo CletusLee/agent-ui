@@ -8,6 +8,7 @@ import { parseAsString, useQueryStates } from 'nuqs'
 import { Button } from '@/components/ui/button'
 import ComponentDetails from '@/components/factory/ComponentDetails'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
+import { getAgentsAPI, getTeamsAPI } from '@/api/os'
 import { useStore } from '@/store'
 
 type ComponentKind = 'agent' | 'team'
@@ -18,7 +19,7 @@ const kindOptions = [
 ] as const
 
 const AgentExplorer = () => {
-  const { agents, teams, isEndpointActive, isEndpointLoading } = useStore()
+  const { agents, teams, isEndpointActive, scope, selectedEndpoint, authToken, setAgents, setTeams } = useStore()
   const router = useRouter()
   const { prepareForTransition } = usePrepareChatTransition()
   const [query, setQuery] = useQueryStates({
@@ -30,8 +31,38 @@ const AgentExplorer = () => {
   const detailRef = useRef<HTMLElement>(null)
   const focusDetails = useRef(false)
   const kind: ComponentKind = query.factory_kind === 'team' ? 'team' : 'agent'
+  const [retry, setRetry] = useState(0)
+  const [result, setResult] = useState<{kind: ComponentKind; error?: string}>()
+  const isEndpointLoading = isEndpointActive && result?.kind !== kind
+  const error = result?.kind === kind && result.error
+  useEffect(() => {
+    setResult(undefined)
+    if (!isEndpointActive) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, scope.signal])
+    async function load() {
+      try {
+        if (kind === 'agent') {
+          const items = await getAgentsAPI(selectedEndpoint, authToken, signal)
+          if (!signal.aborted) setAgents(items)
+        } else {
+          const items = await getTeamsAPI(selectedEndpoint, authToken, signal)
+          if (!signal.aborted) setTeams(items)
+        }
+        if (!signal.aborted) setResult({kind})
+      } catch (cause) {
+        if (!signal.aborted) setResult({ kind, error: cause instanceof Error ? cause.message : 'Directory unavailable' })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [kind, scope, selectedEndpoint, authToken, isEndpointActive, setAgents, setTeams, retry])
   const search = searches[kind]
   const components = kind === 'agent' ? agents : teams
+  const summary = useStore(state => state.connections.find(row => row.id === state.activeId)?.checks.config?.config)
+  const expected = kind === 'agent' ? summary?.agents : summary?.teams
+  const differs = expected && !isEndpointLoading && !error &&
+    (expected.length !== components.length || expected.some(item => !components.some(c => c.id === item.id)))
   const searchQuery = search.trim().toLowerCase()
   const filteredComponents = components.filter((component) =>
     [
@@ -42,7 +73,8 @@ const AgentExplorer = () => {
       component.model?.provider
     ].filter(Boolean).join(' ').toLowerCase().includes(searchQuery)
   )
-  const selectedId = query.factory_id || filteredComponents[0]?.id || ''
+  const requested = !query.factory_kind || query.factory_kind === kind ? query.factory_id : null
+  const selectedId = requested || (!isEndpointLoading && !error && filteredComponents[0]?.id) || ''
   const returnTeam = kind === 'agent' ? query.factory_return_team : null
 
   useEffect(() => {
@@ -98,12 +130,13 @@ const AgentExplorer = () => {
           <div className="space-y-3 border-b border-primary/10 px-3 py-3">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="component-directory" className="text-sm font-semibold text-primary">Component directory</h2>
-              {isEndpointActive && !isEndpointLoading && (
+              {isEndpointActive && !isEndpointLoading && !error && (
                 <span className="shrink-0 text-xs tabular-nums text-muted" role="status">
                   {searchQuery ? filteredComponents.length + ' / ' : ''}{components.length}
                 </span>
               )}
             </div>
+            {differs && <p role="status" className="text-xs text-muted">The current /{kind}s list differs from the connection check. Showing the live list.</p>}
             <div role="group" aria-label="Component type" className="grid grid-cols-2 gap-1 rounded-lg bg-primaryAccent p-1">
               {kindOptions.map(({ key, label, Icon }) => (
                 <Button
@@ -143,6 +176,8 @@ const AgentExplorer = () => {
               <p role="status" className="px-3 py-4 text-xs text-muted">Loading components…</p>
             ) : !isEndpointActive ? (
               <p className="px-3 py-4 text-xs text-muted">Connect to AgentOS to browse components.</p>
+            ) : error ? (
+              <p role="alert" className="p-3 text-xs">{error} <button className="underline" onClick={() => setRetry(n => n+1)}>Retry</button></p>
             ) : filteredComponents.length === 0 ? (
               <p role="status" className="px-3 py-4 text-xs text-muted">
                 {components.length === 0 ? 'AgentOS has no registered ' + kind + 's.' : 'No components match this search.'}

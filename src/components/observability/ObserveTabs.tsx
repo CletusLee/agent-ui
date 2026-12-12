@@ -50,7 +50,7 @@ export function ObserveTabs<T extends string>({
           role="tab"
           aria-controls={`${id}-${value}-panel`}
           aria-selected={selected === value}
-          tabIndex={selected === value ? 0 : -1}
+          tabIndex={selected === value || tabs.length === 1 ? 0 : -1}
           onClick={() => onSelect(value)}
           className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-0.5 text-[13px] font-semibold text-muted hover:text-brand aria-selected:border-brand aria-selected:text-brand sm:px-1 sm:text-sm"
         >

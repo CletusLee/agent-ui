@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -133,7 +134,11 @@ const ComponentDetails = ({
   backLabel,
   showWorkspaceActions = false
 }: ComponentDetailsProps) => {
+  const hasAgents = useExtension('agents')
+  const hasTeams = useExtension('teams')
+  const hasWorkflows = useExtension('workflows')
   const { selectedEndpoint, authToken, isEndpointActive, agents, teams } = useStore()
+  const hasDefinition = kind === "agent" ? hasAgents : hasTeams
   const [definition, setDefinition] = useState<
     FactoryAgentDefinition | FactoryTeamDefinition | null
   >(null)
@@ -159,6 +164,7 @@ const ComponentDetails = ({
     const controller = new AbortController()
     setDefinition(null)
     setDefinitionError('')
+    if (!hasDefinition) { setDefinitionLoading(false); return }
     setDefinitionLoading(true)
 
     if (!isEndpointActive) {
@@ -200,7 +206,7 @@ const ComponentDetails = ({
     return () => controller.abort()
   }, [
     authToken,
-    definitionRetryCount,
+    hasDefinition, definitionRetryCount,
     id,
     isEndpointActive,
     kind,
@@ -259,6 +265,7 @@ const ComponentDetails = ({
     setWorkflowTotal(0)
     setWorkflowFailureCount(0)
     setWorkflowError('')
+    if (!hasWorkflows) { setWorkflowLoading(false); return }
     setWorkflowLoading(true)
 
     if (!isEndpointActive) {
@@ -305,9 +312,9 @@ const ComponentDetails = ({
       })
 
     return () => controller.abort()
-  }, [authToken, id, isEndpointActive, kind, selectedEndpoint, workflowRetryCount])
+  }, [authToken, id, isEndpointActive, kind, selectedEndpoint, hasWorkflows, workflowRetryCount])
 
-  const loading = definitionLoading || runtimeLoading
+  const loading = runtimeLoading || (hasDefinition && definitionLoading && !runtime)
 
   const tools = runtime?.tools
     ? Array.isArray(runtime.tools)
@@ -364,7 +371,7 @@ const ComponentDetails = ({
             <Users className="size-4 text-muted" />
           )}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="text-[10px] font-medium uppercase tracking-wide text-muted">
             {isAgent ? 'Agent' : 'Team'} details
           </div>
@@ -401,12 +408,12 @@ const ComponentDetails = ({
           )}
           {runtime?.role && <p className="max-w-prose break-words text-sm font-medium text-primary">{runtime.role}</p>}
           <dl className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
-            <div className="min-w-0">
+            {(!isAgent || agentDefinition?.group) && <div className="min-w-0">
               <dt className="text-muted">{isAgent ? 'Role group' : 'Delegation mode'}</dt>
               <dd className="break-words font-medium text-primary [overflow-wrap:anywhere]">
                 {(isAgent ? agentDefinition?.group : teamRuntime?.mode) || (loading ? 'Loading…' : 'Not provided')}
               </dd>
-            </div>
+            </div>}
             <div className="min-w-0">
               <dt className="text-muted">Model</dt>
               <dd className="break-words font-medium text-primary [overflow-wrap:anywhere]">
@@ -415,7 +422,7 @@ const ComponentDetails = ({
             </div>
           </dl>
           <div className="flex flex-wrap gap-1.5">
-            {runtime && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{tools.length} runtime {tools.length === 1 ? 'tool' : 'tools'}</span>}
+            {runtime?.tools && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{tools.length} runtime {tools.length === 1 ? 'tool' : 'tools'}</span>}
             {isAgent && definition && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{skills.length} {skills.length === 1 ? 'skill' : 'skills'}</span>}
             {!isAgent && (definition || teamRuntime?.members) && <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-primary">{members.length} {members.length === 1 ? 'member' : 'members'}</span>}
           </div>
@@ -480,7 +487,9 @@ const ComponentDetails = ({
         </Section>
       )}
 
-      <Section title={`Factory Workflow references · ${workflowsUsingComponent.length}`}>
+      {!isAgent && runtime && !teamRuntime?.members && !teamDefinition?.members && <p className="text-xs text-muted">AgentOS did not provide team membership.</p>}
+      {!hasWorkflows ? <p className="text-xs text-muted">Workflow references require extended workflow definitions.</p> :
+      <Section title={workflowLoading || workflowError || workflowFailureCount ? 'Workflow references' : `Workflow references · ${workflowsUsingComponent.length}`}>
         <p className="text-[10px] leading-4 text-muted">
           Source: AgentOS GET /workflows and Factory GET /factory/workflows/{'{workflow_id}'}.
         </p>
@@ -542,7 +551,7 @@ const ComponentDetails = ({
             )}
           </>
         )}
-      </Section>
+      </Section>}
 
       {!isAgent && teamDefinition && (
         <Section title="Factory definition">
@@ -699,8 +708,7 @@ const ComponentDetails = ({
           </>
         ) : (
           <p className="text-xs leading-5 text-muted">
-            Runtime details are unavailable. Factory definition data remains
-            visible when it loaded.
+            {runtimeLoading ? 'Loading runtime details…' : 'Runtime details are unavailable.'}
           </p>
         )}
       </Section>

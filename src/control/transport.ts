@@ -63,8 +63,10 @@ export async function workspaceFetch(
   const isPublic = path === '/health' || path === '/info'
   if (isPublic) headers.delete('Authorization')
   else if (
-    !profile.token ||
-    headers.get('Authorization') !== 'Bearer ' + profile.token
+    profile.anonymous && !profile.token
+      ? headers.has('Authorization')
+      : !profile.token ||
+        headers.get('Authorization') !== 'Bearer ' + profile.token
   ) {
     throw new DOMException('AgentOS credentials changed', 'AbortError')
   }

@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   parseAsInteger,
@@ -80,6 +81,7 @@ const getDefaultRange = () => {
 }
 
 const ObservabilityExplorer = () => {
+  const hasExperiments = useExtension('experiments')
   const { selectedEndpoint, authVersion, authToken, isEndpointActive } = useStore()
   const [dbId, setDbId] = useQueryState('db_id')
   const [view, setView] = useQueryState(
@@ -547,7 +549,7 @@ const ObservabilityExplorer = () => {
               <ObserveTabs
                 id="evaluation"
                 label="Evaluation sources"
-                tabs={EVALUATION_TABS}
+                tabs={EVALUATION_TABS.filter(tab => hasExperiments || tab.id !== 'experiments')}
                 selected={source}
                 onSelect={(next) => { if (next !== source) void setEvaluationSource(next) }}
               />
@@ -567,7 +569,7 @@ const ObservabilityExplorer = () => {
               )}
             </ObserveTabPanel>
             <ObserveTabPanel id="evaluation" value="experiments" active={source === 'experiments'}>
-              {isEndpointActive && <ExperimentComparePanel refreshKey={refreshKey} />}
+              {!hasExperiments ? <p>Experiment comparison requires the optional experiments endpoints. Choose native evaluations to continue.</p> : isEndpointActive && <ExperimentComparePanel refreshKey={refreshKey} />}
             </ObserveTabPanel>
           </ObserveTabPanel>
         </div>

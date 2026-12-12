@@ -82,7 +82,7 @@ const useChatActions = () => {
     const controller = new AbortController()
     initializeControllerRef.current = controller
     const signal = AbortSignal.any([controller.signal, scope.signal])
-    if (signal.aborted || !authToken) return
+    if (signal.aborted || !useStore.getState().isEndpointActive) return
     setIsEndpointLoading(true)
     try {
       const [teams, agents] = await Promise.all([
@@ -168,7 +168,6 @@ const useChatActions = () => {
     }
   }, [
     scope,
-    authToken,
     getAgents,
     getTeams,
     setIsEndpointLoading,

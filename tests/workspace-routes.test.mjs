@@ -52,3 +52,53 @@ test('leaving Runs clears pending session selection, saved filters and record fl
     overview_db: 'main'
   })
 })
+
+test('directory navigation keeps only compatible component selections', () => {
+  const workflow = {
+    ...ROUTE_QUERY_RESET,
+    view: 'workflows',
+    factory_kind: 'workflow',
+    factory_id: 'draft'
+  }
+  const agent = {
+    ...ROUTE_QUERY_RESET,
+    view: 'agents',
+    factory_kind: 'agent',
+    factory_id: 'writer',
+    factory_return_team: 'editors'
+  }
+  for (const [target, source] of [
+    ['agents', workflow],
+    ['workflows', agent]
+  ]) {
+    assert.equal(getCanonicalViewQuery(target, source).factory_id, null)
+    assert.equal(
+      getCanonicalViewQuery(target, { ...source, factory_kind: null })
+        .factory_id,
+      null
+    )
+    assert.deepEqual(getCanonicalViewQuery(source.view, source), source)
+  }
+  assert.equal(
+    getCanonicalViewQuery('agents', { ...agent, factory_kind: null })
+      .factory_id,
+    'writer'
+  )
+})
+
+test('sidebar switches do not reuse a run across different kinds of sessions', () => {
+  for (const from of ['runs', 'workflows', 'chat']) {
+    const before = {
+      ...ROUTE_QUERY_RESET,
+      view: from,
+      db_id: 'db',
+      run_id: 'run',
+      session_id: 'session'
+    }
+    for (const view of ['runs', 'workflows', 'chat']) {
+      const query = getCanonicalViewQuery(view, before)
+      assert.equal(query.run_id, from === view ? 'run' : null)
+      if (from !== view) assert.equal(query.session_id, null)
+    }
+  }
+})

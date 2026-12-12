@@ -14,6 +14,8 @@ Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, o
 
 ## Quick start
 
+**Already running AgentOS?** Start this frontend, open Connections and enter your server URL. By default the client uses native APIs only. For a runnable server with one agent, team and workflow, see the [native example and compatibility matrix](docs/native-agentos.md).
+
 Use Node.js 20+ and pnpm 9.15.5. The frontend uses Next.js, TypeScript and Tailwind CSS. Clone this fork to get the Control Plane and the other workspaces shown here.
 
 ```sh
@@ -36,7 +38,7 @@ In the demo, try **Test scenarios** to simulate a missing credential, a denied r
 ## Connecting to your AgentOS
 
 1. In **Control Plane → Connections**, choose **Add AgentOS**. Enter a name, environment and base URL. For local development, choose **LOCAL** and use a loopback address such as `http://127.0.0.1:7777`. Use HTTPS for remote deployments and for **PROD**.
-2. Paste the token without the `Bearer` prefix. **Test connection** checks the draft while keeping the current workspace active. **Save** also works offline.
+2. Paste the AgentOS token without the `Bearer` prefix, or select **Connect without a token** for a public server. Leave **Optional /factory endpoints** unchecked unless you know which extensions your server provides. **Test connection** checks the draft while keeping the current workspace active. **Save** also works offline.
 3. Choose **Save & switch**. Check the active name in the header and click the **Direct** badge to review the destination and latest results.
 
 | Check | What it tells you |

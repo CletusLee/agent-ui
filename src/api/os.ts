@@ -1,5 +1,4 @@
 import { workspaceFetch } from '@/control/transport'
-import { toast } from 'sonner'
 
 import { APIRoutes, resolveAgentOSRequestUrl } from './routes'
 
@@ -158,18 +157,21 @@ export const getAgentRuntimeDetailsAPI = (
     'Agent runtime details'
   )
 
-export const getFactoryAgentDefinitionAPI = (
+export const getFactoryAgentDefinitionAPI = async (
   endpoint: string,
   agentId: string,
   authToken?: string,
   signal?: AbortSignal
-): Promise<FactoryAgentDefinition> =>
-  fetchDetails(
+): Promise<FactoryAgentDefinition> => {
+  const data = await fetchDetails<FactoryAgentDefinition>(
     APIRoutes.GetFactoryAgentDefinition(endpoint, agentId),
     authToken,
     signal,
     'Factory Agent definition'
   )
+  if (data?.id !== agentId || !validRows(data.skills)) throw Error('Invalid FactoryAgentDefinition response.')
+  return data
+}
 
 export const getTeamRuntimeDetailsAPI = (
   endpoint: string,
@@ -184,41 +186,48 @@ export const getTeamRuntimeDetailsAPI = (
     'Team runtime details'
   )
 
-export const getFactoryTeamDefinitionAPI = (
+export const getFactoryTeamDefinitionAPI = async (
   endpoint: string,
   teamId: string,
   authToken?: string,
   signal?: AbortSignal
-): Promise<FactoryTeamDefinition> =>
-  fetchDetails(
+): Promise<FactoryTeamDefinition> => {
+  const data = await fetchDetails<FactoryTeamDefinition>(
     APIRoutes.GetFactoryTeamDefinition(endpoint, teamId),
     authToken,
     signal,
     'Factory Team definition'
   )
+  if (data?.id !== teamId || !validRows(data.members)) throw Error('Invalid FactoryTeamDefinition response.')
+  return data
+}
+
+function validRows(items: unknown): items is { id: string }[] {
+  return Array.isArray(items) && items.every(item => typeof item?.id === 'string' && item.id.trim())
+}
+
+function validSteps(steps: unknown): boolean {
+  return Array.isArray(steps) && steps.every(step =>
+    typeof step?.type === 'string' && typeof step.name === 'string' &&
+    (step.steps == null || validSteps(step.steps)) &&
+    (step.else_steps == null || validSteps(step.else_steps))
+  )
+}
+
+async function readDirectory<T>(url: string, token?: string, signal?: AbortSignal): Promise<T[]> {
+  const items = await fetchDetails<unknown>(url, token, signal, 'Directory')
+  if (!validRows(items) || new Set(items.map(item => item.id)).size !== items.length) {
+    throw new Error('Invalid component directory response.')
+  }
+  return items as T[]
+}
 
 export const getAgentsAPI = async (
   endpoint: string,
   authToken?: string,
   signal?: AbortSignal
 ): Promise<AgentDetails[]> => {
-  const url = APIRoutes.GetAgents(endpoint)
-  try {
-    const response = await workspaceFetch(url, {
-      method: 'GET',
-      headers: createHeaders(authToken),
-      signal
-    })
-    if (!response.ok) {
-      toast.error(`Failed to fetch  agents: ${response.statusText}`)
-      return []
-    }
-    const data = await response.json()
-    return data
-  } catch {
-    if (!signal?.aborted) toast.error('Error fetching agents')
-    return []
-  }
+  return readDirectory<AgentDetails>(APIRoutes.GetAgents(endpoint), authToken, signal)
 }
 
 export const getStatusAPI = async (
@@ -1133,31 +1142,37 @@ export const getEvaluationRunAPI = (
   return fetchDetails(url.toString(), authToken, signal, 'Evaluation run')
 }
 
-export const getFactoryExperimentRunsAPI = (
+export const getFactoryExperimentRunsAPI = async (
   endpoint: string,
   authToken?: string,
   signal?: AbortSignal
-): Promise<FactoryExperimentRunsPage> =>
-  fetchDetails(
+): Promise<FactoryExperimentRunsPage> => {
+  const data = await fetchDetails<FactoryExperimentRunsPage>(
     APIRoutes.GetFactoryExperimentRuns(endpoint),
     authToken,
     signal,
     'Langfuse experiment runs'
   )
+  if (!validRows(data?.data) || !data.meta || data.data.some(run => !run.dataset_name || !run.name || !run.metadata)) throw Error('Invalid FactoryExperimentRuns response.')
+  return data
+}
 
-export const getFactoryExperimentRunAPI = (
+export const getFactoryExperimentRunAPI = async (
   endpoint: string,
   datasetName: string,
   runName: string,
   authToken?: string,
   signal?: AbortSignal
-): Promise<FactoryExperimentRunDetail> =>
-  fetchDetails(
+): Promise<FactoryExperimentRunDetail> => {
+  const data = await fetchDetails<FactoryExperimentRunDetail>(
     APIRoutes.GetFactoryExperimentRun(endpoint, datasetName, runName),
     authToken,
     signal,
     'Langfuse experiment run'
   )
+  if (!Array.isArray(data?.items) || !data.meta || data.items.some(item => !item?.dataset_item_id || !Array.isArray(item.scores))) throw Error('Invalid FactoryExperimentRun response.')
+  return data
+}
 
 export const getRegistryAPI = async (
   base: string,
@@ -1595,24 +1610,7 @@ export const getTeamsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<TeamDetails[]> => {
-  const url = APIRoutes.GetTeams(endpoint)
-  try {
-    const response = await workspaceFetch(url, {
-      method: 'GET',
-      headers: createHeaders(authToken),
-      signal
-    })
-    if (!response.ok) {
-      toast.error(`Failed to fetch  teams: ${response.statusText}`)
-      return []
-    }
-    const data = await response.json()
-
-    return data
-  } catch {
-    if (!signal?.aborted) toast.error('Error fetching teams')
-    return []
-  }
+  return readDirectory<TeamDetails>(APIRoutes.GetTeams(endpoint), authToken, signal)
 }
 
 export const getWorkflowsAPI = async (
@@ -1620,17 +1618,7 @@ export const getWorkflowsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<WorkflowSummary[]> => {
-  const response = await fetchWithTimeout(APIRoutes.GetWorkflows(endpoint), {
-    method: 'GET',
-    headers: createHeaders(authToken),
-    signal
-  })
-
-  if (!response.ok) {
-    throw new Error(`Failed to load workflows (${response.status})`)
-  }
-
-  return response.json()
+  return readDirectory<WorkflowSummary>(APIRoutes.GetWorkflows(endpoint), authToken, signal)
 }
 
 export type WorkflowRunSubmission = {
@@ -1850,6 +1838,7 @@ export const getWorkflowRuntimeDetailsAPI = async (
   signal?: AbortSignal
 ): Promise<WorkflowDefinition> => {
   const workflow = await getWorkflowRuntimeSourceAPI(endpoint, workflowId, authToken, signal)
+  if (workflow?.id !== workflowId || (workflow.steps != null && !validSteps(workflow.steps))) throw Error('Invalid runtime workflow.')
   const normalizeSteps = (
     steps: AgentOSWorkflowDetails['steps'] = []
   ): WorkflowDefinition['steps'] =>
@@ -1892,7 +1881,7 @@ export const getWorkflowRuntimeDetailsAPI = async (
     name: workflow.name,
     description: workflow.description,
     db_id: workflow.db_id,
-    steps: normalizeSteps(workflow.steps),
+    steps: normalizeSteps(workflow.steps ?? []),
     source: 'AgentOS runtime'
   }
 }
@@ -1920,7 +1909,8 @@ export const getFactoryWorkflowDefinitionAPI = async (
     )
   }
 
-  const workflow = (await response.json()) as WorkflowDefinition
+  const workflow = await readJson<WorkflowDefinition>(response)
+  if (workflow?.id !== workflowId || !validSteps(workflow.steps)) throw Error('Invalid workflow definition.')
   return { ...workflow, source: 'Factory definition registry' }
 }
 
@@ -1939,7 +1929,9 @@ export const getFactoryRevisionAPI = async (
     throw new Error(`Failed to load definition revision (${response.status})`)
   }
 
-  return response.json()
+  const result = await readJson<FactoryRevision>(response)
+  if (typeof result?.revision !== 'string') throw Error('Invalid revision response.')
+  return result
 }
 
 export const getAgentOSEndpointStatusAPI = async (

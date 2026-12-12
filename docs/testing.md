@@ -2,6 +2,8 @@
 
 Run these checks from the repository root after [installing dependencies](../README.md#quick-start). Use a separate browser profile and synthetic credentials for the isolated suites.
 
+See [native AgentOS checks](native-agentos.md#repeat-the-browser-checks) for real streaming and session tests, per-profile extensions and fault injection.
+
 ## Verify separation before release
 
 The direct commands check application inputs before development and production builds. The production build and start scripts also scan the server and client bundles, manifests and public assets. A failed check stops the command. Keep `scripts/check-direct-build.mjs` with the checkout. Never publish `coverage/` or `tests/`.

@@ -20,6 +20,10 @@
 # production
 /build
 
+# Local SQLite data for the standalone example
+/examples/example.db*
+/examples/__pycache__/
+
 # misc
 .DS_Store
 *.pem

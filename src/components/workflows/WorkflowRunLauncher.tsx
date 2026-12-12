@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { cursorPrefix, useStore } from '@/store'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { AlertCircle, LoaderCircle, Play, Workflow as WorkflowIcon } from 'lucide-react'
@@ -117,6 +118,7 @@ const WorkflowRunLauncher = ({
   onRunIdentified,
   onViewGraph
 }: WorkflowRunLauncherProps) => {
+  const hasWorkItems = useExtension('work-items')
   const scope = useStore(state => state.scope)
   const [message, setMessage] = useState('')
   const [workItems, setWorkItems] = useState<FactoryWorkItem[]>([])
@@ -207,7 +209,7 @@ const WorkflowRunLauncher = ({
   }, [])
 
   useEffect(() => {
-    if (initialRun?.runId) {
+    if (!hasWorkItems || initialRun?.runId) {
       setWorkItemsLoading(false)
       return
     }
@@ -218,7 +220,10 @@ const WorkflowRunLauncher = ({
     setSelectedWorkItemId('')
     setSelectedScenarioId('')
     getFactoryWorkItemsAPI(endpoint, authToken, controller.signal)
-      .then((catalog) => setWorkItems(catalog.work_items))
+      .then((catalog) => {
+        if (!Array.isArray(catalog?.work_items) || catalog.work_items.some(item => !item?.id || !Array.isArray(item.scenarios))) throw Error('Invalid work items response.')
+        if (!controller.signal.aborted) setWorkItems(catalog.work_items)
+      })
       .catch((loadError) => {
         if (!controller.signal.aborted) {
           setWorkItems([])
@@ -231,7 +236,7 @@ const WorkflowRunLauncher = ({
         if (!controller.signal.aborted) setWorkItemsLoading(false)
       })
     return () => controller.abort()
-  }, [endpoint, authToken, initialRun?.runId, workItemsRequest])
+  }, [endpoint, authToken, initialRun?.runId, hasWorkItems, workItemsRequest])
 
   useEffect(() => {
     if (!receipt.runId || !receipt.sessionId) return
@@ -706,7 +711,7 @@ const WorkflowRunLauncher = ({
 
         <form onSubmit={handleSubmit} className="space-y-4 px-4 py-4 sm:px-5">
           <fieldset hidden={Boolean(initialRun)} disabled={!formEditable} className="min-w-0 space-y-4">
-            <div className="grid gap-3 md:grid-cols-2">
+            {hasWorkItems && <><div className="grid gap-3 md:grid-cols-2">
               <label className="block text-xs font-medium text-primary" htmlFor="workflow-run-work-item">
                 Local work item (optional)
                 <select
@@ -753,6 +758,7 @@ const WorkflowRunLauncher = ({
                 </Button>
               </div>
             )}
+            </>}
             {selectedWorkItem && (
               <div className="rounded-xl border border-primary/10 bg-background p-3 text-xs leading-5">
                 <p className="font-medium text-primary">{selectedWorkItem.title}</p>

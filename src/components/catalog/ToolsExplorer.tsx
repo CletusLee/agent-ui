@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bot,
@@ -163,6 +164,7 @@ const SourceError = ({
 )
 
 const ToolsExplorer = () => {
+  const hasCatalog = useExtension('catalog')
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } =
     useStore()
   const [, setComponentQuery] = useQueryStates(
@@ -402,9 +404,13 @@ const ToolsExplorer = () => {
   useEffect(() => {
     if (!isEndpointActive) return
     const controller = new AbortController()
+    if (!hasCatalog) {
+      setSkillState({status:'error',message:'Skills directory requires the optional /factory/catalog endpoint.'})
+      return
+    }
     void loadSkills(controller.signal)
     return () => controller.abort()
-  }, [isEndpointActive, loadSkills, skillRetry])
+  }, [isEndpointActive, loadSkills, hasCatalog, skillRetry])
 
   useEffect(() => {
     if (!isEndpointActive) return
@@ -629,7 +635,7 @@ const ToolsExplorer = () => {
           className="flex flex-wrap gap-x-5 border-b border-primary/10"
           aria-label="Catalog type"
         >
-          {directoryTabs.map(({ id, label, icon: Icon }) => (
+          {directoryTabs.filter(tab => hasCatalog || tab.id !== "skills").map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"

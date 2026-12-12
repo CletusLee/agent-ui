@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { CheckRunner, rejectSavedToken } from '@/control/checks'
 import {
+  extensions,
+  type Extension,
   environments,
   newId,
   normalizeBase,
@@ -31,6 +33,8 @@ export default function Editor({
   const [name, setName] = useState(row?.name ?? '')
   const [environment, setEnvironment] = useState(row?.environment ?? 'DEV')
   const [url, setUrl] = useState(row?.baseUrl ?? '')
+  const [enabled, setEnabled] = useState<Extension[]>(row?.extensions ?? [])
+  const [anonymous, setAnonymous] = useState(row?.anonymous ?? false)
   const [secret, setSecret] = useState('')
   const [detached, setDetached] = useState(false)
   const [checks, setChecks] = useState<Checks>({})
@@ -47,9 +51,14 @@ export default function Editor({
     checks.config?.status !== 401 &&
     row?.baseUrl === target &&
     row.token
-  const token = secret.trim() || inherited || ''
+  const token = anonymous ? '' : secret.trim() || inherited || ''
   const changed =
-    !!row && (detached || !!secret.trim() || target !== row.baseUrl)
+    !!row &&
+    (enabled.join() !== (row.extensions ?? []).join() ||
+      anonymous !== !!row.anonymous ||
+      detached ||
+      !!secret.trim() ||
+      target !== row.baseUrl)
   const pending = Object.values(checks).some((c) => c.pending)
   const mounted = useRef(false)
   useEffect(() => {
@@ -89,6 +98,8 @@ export default function Editor({
       reset()
       setSecret('')
       setDetached(true)
+      setEnabled([])
+      setAnonymous(false)
     }
     setUrl(next)
   }
@@ -125,6 +136,8 @@ export default function Editor({
       environment,
       baseUrl: target,
       token,
+      anonymous,
+      extensions: enabled,
       revision: (row?.revision ?? 0) + (changed || !row ? 1 : 0),
       checks: {}
     }
@@ -152,7 +165,7 @@ export default function Editor({
       setError('Replace or clear the rejected token before saving.')
       return
     }
-    if (activate && !token) {
+    if (activate && !token && !anonymous) {
       setError('Enter a token to switch, or save the connection for later.')
       return
     }
@@ -193,7 +206,7 @@ export default function Editor({
     else void commit()
   }
   const activateOnSave =
-    active && (changed || !row?.checks.config?.ok) && !!token
+    active && (changed || !row?.checks.config?.ok) && (!!token || anonymous)
   return (
     <Dialog title={title} close={close} drawer>
       <form
@@ -215,9 +228,7 @@ export default function Editor({
               data-start={!tokenOnly ? true : undefined}
               readOnly={tokenOnly || switching}
               maxLength={80}
-              placeholder={
-                target ? new URL(target).hostname : 'e.g. Staging'
-              }
+              placeholder={target ? new URL(target).hostname : 'e.g. Staging'}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -233,6 +244,8 @@ export default function Editor({
                   reset()
                   setSecret('')
                   setDetached(true)
+                  setEnabled([])
+                  setAnonymous(false)
                 }
                 setEnvironment(env)
               }}
@@ -265,10 +278,24 @@ export default function Editor({
           {environment === 'PROD' && (
             <p className="cp-warning">Production · HTTPS required</p>
           )}
+          <label className="cp-checkbox">
+            <input
+              type="checkbox"
+              disabled={switching}
+              checked={anonymous}
+              onChange={(e) => {
+                reset()
+                setSecret('')
+                setAnonymous(e.target.checked)
+              }}
+            />
+            Connect without a token (public AgentOS)
+          </label>
           <label>
             Auth token
             <input
               type="password"
+              disabled={anonymous}
               autoComplete="new-password"
               data-start={tokenOnly ? true : undefined}
               readOnly={switching}
@@ -284,6 +311,31 @@ export default function Editor({
               }}
             />
           </label>
+          <details>
+            <summary>Optional /factory endpoints ({enabled.length})</summary>
+            <small>
+              Enable only routes your server provides. Applies to this tab until
+              reload.
+            </small>
+            {extensions.map((key) => (
+              <label className="cp-checkbox" key={key}>
+                <input
+                  type="checkbox"
+                  disabled={switching}
+                  checked={enabled.includes(key)}
+                  onChange={(event) => {
+                    reset()
+                    setEnabled(
+                      event.target.checked
+                        ? [...enabled, key]
+                        : enabled.filter((k) => k !== key)
+                    )
+                  }}
+                />
+                /factory/{key}
+              </label>
+            ))}
+          </details>
           {detached && row && (
             <small>URL changed. The saved token cannot be reused.</small>
           )}

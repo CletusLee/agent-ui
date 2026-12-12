@@ -202,7 +202,7 @@ export default function Connections() {
                     In memory
                   </>
                 ) : (
-                  '—  Not set'
+                  row.anonymous ? 'Public' : '—  Not set'
                 )}
               </span>
               <span>
@@ -221,7 +221,7 @@ export default function Connections() {
                     disabled={row.checks.config?.pending}
                     onClick={() => choose(row)}
                   >
-                    {!row.token
+                    {!row.token && (!row.anonymous || row.checks.config?.status === 401)
                       ? 'Add token'
                       : row.checks.config && !row.checks.config.ok
                         ? 'Retry'

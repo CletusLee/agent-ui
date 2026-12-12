@@ -1,5 +1,6 @@
 'use client'
 
+import { useExtension } from '@/hooks/useExtension'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Boxes, Database, RefreshCw, Server, Settings2, Sparkles } from 'lucide-react'
 import { useQueryState } from 'nuqs'
@@ -169,6 +170,7 @@ const ComponentList = ({
 )
 
 const SystemExplorer = () => {
+  const hasRevision = useExtension('revision')
   const { selectedEndpoint, authToken } = useStore()
   const [sectionQuery] = useQueryState('system_section')
   const [sectionSelection, setSectionSelection] = useState<SectionId | null>(null)
@@ -278,6 +280,7 @@ const SystemExplorer = () => {
   }, [selectedEndpoint, authToken])
 
   const loadRevision = useCallback(async () => {
+    if (!hasRevision) return
     revisionController.current?.abort()
     const controller = new AbortController()
     revisionController.current = controller
@@ -292,7 +295,7 @@ const SystemExplorer = () => {
       if (controller.signal.aborted || currentSequence !== revisionSequence.current) return
       setRevision((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
     }
-  }, [selectedEndpoint, authToken])
+  }, [selectedEndpoint, authToken, hasRevision])
 
   const load = useCallback(async () => {
     await Promise.allSettled([loadDeployment(), loadConfig(true), loadRevision()])
@@ -485,13 +488,13 @@ const SystemExplorer = () => {
                 </div>
               </Panel>
 
-              <Panel title="Factory registry snapshot" description="GET /factory/revision" icon={Boxes} state={revision} onRetry={() => void loadRevision()}>
+              {hasRevision && <Panel title="Factory registry snapshot" description="GET /factory/revision" icon={Boxes} state={revision} onRetry={() => void loadRevision()}>
                 {revisionData && <div className="rounded-lg border border-primary/10 bg-background p-3 text-xs">
                   <p className="font-medium text-primary">Factory definitions</p>
                   <p className="mt-1 break-all font-mono text-[10px] text-muted">Revision {revisionData.revision || 'Not returned'}</p>
                   <p className="mt-1 text-[10px] text-muted">{revisionData.agents ?? '—'} agents · {revisionData.teams ?? '—'} teams · {revisionData.workflows ?? '—'} workflows</p>
                 </div>}
-              </Panel>
+              </Panel>}
 
               <Panel title="Session storage" description="Safe projection of GET /config.session.dbs" icon={Database} state={config} onRetry={() => void loadConfig()}>
                 <p className="text-xs text-muted">{configData?.session_db_ids.length ?? '—'} session database(s) configured.</p>

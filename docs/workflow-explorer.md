@@ -18,7 +18,7 @@ A workflow definition describes what can run. To inspect what happened, choose a
 
 ## Optional endpoints
 
-Some servers provide extra metadata through the following extensions. The client requests these paths on the selected server. You can use the frontend without installing a backend patch.
+Some servers provide extra metadata through the following extensions. In **Control Plane → Connections → Edit connection**, expand **Optional /factory endpoints** and enable only the routes provided by this server. The client starts with all extensions off. These choices apply to one profile and clear on reload or URL change. You can use the frontend without installing a backend patch.
 
 | Extension | Additional information |
 | --- | --- |

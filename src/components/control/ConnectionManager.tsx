@@ -220,7 +220,7 @@ export default function ConnectionManager({
   }
 
   function choose(row: Connection) {
-    if (!row.token) return edit(row, true)
+    if (!row.token && (!row.anonymous || connectionStatus(row, false) === 'Token required')) return edit(row, true)
     if (active?.id === row.id && row.checks.config?.ok)
       return useStore.setState({ blockedView: null })
     confirm(row, async () => {

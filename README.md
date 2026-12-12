@@ -14,11 +14,11 @@ Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, o
 
 ## Native AgentOS compatibility
 
-On 2026-12-12 we verified [frontend revision d89af71](https://github.com/CletusLee/agent-ui/commit/d89af7198e7c7dde01a28084534cd640595814fd) against **Agno 3.2.1** with both Bearer authentication and explicit public access. The [standalone example](examples/native.py) runs without a backend patch. All ten workspaces opened without calling `/factory/*`. We streamed agent, team and workflow runs, reopened agent and team sessions, and checked run IDs against the stored records.
+On 2026-12-13 we verified [frontend revision 9c000b7](https://github.com/CletusLee/agent-ui/commit/9c000b73267256e3d37e920644821b3d0f560d22) against **Agno 3.2.1** with both Bearer authentication and explicit public access. The [standalone example](examples/native.py) runs without a backend patch. All ten workspaces opened without calling `/factory/*` in native mode. Agent, Team and Workflow streaming and session history were checked with SQLite and PostgreSQL, and live Chat was checked without session storage.
 
-Optional extensions are enabled individually per connection. Native workspaces can still show a read error when a service is unavailable. **Compare runs** stays disabled if AgentOS omits the session ID needed to verify a run. See the [compatibility matrix and test instructions](docs/native-agentos.md) for details.
+Optional extensions are enabled individually per connection. All seven Factory extension groups were checked against an isolated deployment, including synthetic Langfuse A/B results. The 51-capability interface matrix used intercepted responses. **Compare runs** requires verified run and session identity. For a Workflow without a top-level session ID, matching stored root start and completion events can supply that evidence. Missing or conflicting evidence keeps comparison disabled. See the [compatibility matrix and test instructions](docs/native-agentos.md) for details.
 
-Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. See [capability states and browser checks](docs/native-agentos.md#capabilities) for the Agno 3.2.1 tests and the narrower 2.9.0 read-only check.
+Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. The supported and verified target for this release is Agno 3.2.1. External Trace pages and links to existing production runs were not verified.
 
 ## Quick start
 

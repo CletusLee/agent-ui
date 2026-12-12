@@ -5,6 +5,7 @@ import { useQueryState } from 'nuqs'
 import { getOSMetricsAPI, OSMetricsHttpError } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import type { DayAggregatedMetrics, MetricsResponse } from '@/types/os'
 import { count, dailyRuns, dailySessions, duration, getFailureRateMetric, numeric, records, runColors, tokenColors } from './metricsData'
 import MetricsTrends from './MetricsTrends'
@@ -35,11 +36,13 @@ type Operation = {
 const pending: Operation = { loading: true, status: null, error: null, result: null }
 
 function useOperational(name: Name, dbId: string | null, start: string, end: string, refreshKey: number) {
+  const enabled = useCapabilities().allowed('osMetrics')
   const { selectedEndpoint, authVersion, authToken } = useStore()
   const [retry, setRetry] = useState(0)
   const scope = JSON.stringify([selectedEndpoint, authVersion, dbId, start, end, refreshKey, retry])
   const [state, setState] = useState({ scope: '', ...pending })
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     setState({ scope, ...pending })
     getOSMetricsAPI(selectedEndpoint, name, { dbId: dbId || undefined, startingDate: start, endingDate: end }, authToken, controller.signal)
@@ -57,7 +60,7 @@ function useOperational(name: Name, dbId: string | null, start: string, end: str
         })
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, name, dbId, start, end, scope])
+  }, [selectedEndpoint, authToken, name, dbId, start, end, scope, enabled])
 
   return { ...(state.scope === scope ? state : pending), retry: () => setRetry((value) => value + 1) }
 }
@@ -199,6 +202,7 @@ type Props = {
 }
 
 export default function MetricsDashboard(props: Props) {
+  const caps = useCapabilities()
   const { dbId, refreshKey, appliedStartDate: start, appliedEndDate: end } = props
   const { selectedEndpoint, authVersion } = useStore()
   const [, setObserveView] = useQueryState('observability_view')
@@ -228,7 +232,7 @@ export default function MetricsDashboard(props: Props) {
   const outputTotal = tokenPartsComplete ? rows.reduce((sum, row) => sum + (row.token_metrics?.output_tokens ?? 0), 0) : null
   const rate = getFailureRateMetric(runs.result)
   const rangeDays = (Date.parse(props.endDate) - Date.parse(props.startDate)) / DAY_MS + 1
-  const unavailableDaily = props.loading ? 'Loading…' : 'No data'
+  const unavailableDaily = props.loading ? 'Loading…' : props.error ? 'Unavailable' : 'No data'
 
   function quick(days: number) {
     const nextEnd = props.endDate || end
@@ -306,7 +310,7 @@ export default function MetricsDashboard(props: Props) {
           latencyError={latency.error}
           selected={selected}
           onSelect={selectDay}
-          onTraces={() => void setObserveView('traces', { history: 'push' })}
+          onTraces={caps.allowed('traces') ? () => void setObserveView('traces', { history: 'push' }) : undefined}
         />
         <ModelsCard operation={models} />
       </div>
@@ -334,7 +338,7 @@ export default function MetricsDashboard(props: Props) {
           })}
         </section>
       </div>
-      <DailyRecords rows={rows} selected={selected} onSelect={selectDay} start={start} end={end} table={props.tableName} />
+      {props.result && <DailyRecords rows={rows} selected={selected} onSelect={selectDay} start={start} end={end} table={props.tableName} />}
     </div>
   )
 }

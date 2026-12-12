@@ -11,11 +11,13 @@ import {
 import { useStore } from '@/store'
 import { useQueryState } from 'nuqs'
 import useChatActions from '@/hooks/useChatActions'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 
 export function ModeSelector() {
   const { mode, setMode, setMessages, setSelectedModel } = useStore()
   const { clearChat } = useChatActions()
+  const caps = useCapabilities()
   const { prepareForTransition, isStopping } = usePrepareChatTransition()
   const [, setAgentId] = useQueryState('agent')
   const [, setTeamId] = useQueryState('team')
@@ -49,13 +51,13 @@ export function ModeSelector() {
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="border-none bg-primaryAccent font-dmmono shadow-lg">
-          <SelectItem value="agent" className="cursor-pointer">
+          {caps.visible('agents') && <SelectItem value="agent" disabled={!caps.allowed('agents')} className="cursor-pointer">
             <div className="text-xs font-medium uppercase">Agent</div>
-          </SelectItem>
+          </SelectItem>}
 
-          <SelectItem value="team" className="cursor-pointer">
+          {caps.visible('teams') && <SelectItem value="team" disabled={!caps.allowed('teams')} className="cursor-pointer">
             <div className="text-xs font-medium uppercase">Team</div>
-          </SelectItem>
+          </SelectItem>}
         </SelectContent>
       </Select>
     </>

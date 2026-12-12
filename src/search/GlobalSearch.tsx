@@ -11,6 +11,8 @@ import { ArrowUpRight, Search, X } from 'lucide-react'
 import { getSessionRunAPI, getTraceDetailsAPI } from '@/api/os'
 import { useStore } from '@/store'
 import { useNavigate } from '@/control/useNavigate'
+import { componentSource, workspaceAccess, workspaceName, type WorkspaceView } from '@/control/workspaceRoutes'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useViews } from '@/views/SavedViews'
 import { Dialog } from '@/components/control/Controls'
 import {
@@ -24,6 +26,7 @@ import {
   verified,
   workspaceItems,
   type Destination,
+  type Kind,
   type SearchItem,
   type Source,
   type Status
@@ -37,13 +40,37 @@ const statusNames = {
   restricted: 'Restricted',
   error: 'Unavailable'
 }
+
+function searchable(type: Kind, caps: ReturnType<typeof useCapabilities>) {
+  switch (type) {
+    case 'agent':
+    case 'team':
+    case 'workflow':
+      return caps.allowed(componentSource[type])
+    case 'tool':
+      return caps.allowed('agentDetail') || caps.allowed('teamDetail')
+    case 'skill':
+      return caps.allowed('catalog')
+    case 'model':
+      return caps.allowed('models')
+    case 'session':
+      return caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
+    case 'run':
+      return caps.allowed('runDetail') && caps.status('runDetail') !== 'notConfigured'
+    case 'trace':
+      return caps.allowed('traceDetail') && caps.allowed('traces')
+  }
+}
+
 function Coverage({
   sources
 }: {
   sources: Partial<Record<keyof typeof labels, Source>>
 }) {
   const groups = new Map<Status, string[]>()
+  const caps = useCapabilities()
   for (const type of kinds) {
+    if (!searchable(type, caps)) continue
     const status = sources[type]?.status ?? 'idle'
     if (status !== 'ready')
       groups.set(status, [...(groups.get(status) || []), labels[type]])
@@ -89,6 +116,7 @@ function failure(error: unknown) {
 }
 
 function SearchPanel({ close }: { close: () => void }) {
+  const caps = useCapabilities()
   const owner = useStore((s) => s.scope)
   const profile = useStore((s) =>
     s.isEndpointActive
@@ -111,7 +139,11 @@ function SearchPanel({ close }: { close: () => void }) {
   const results = useRef<HTMLDivElement>(null)
   const sources =
     profile && config ? sourcesFor(data, config, profile.token) : {}
-  const items: Destination[] = [...workspaceItems]
+  const items: Destination[] = workspaceItems.flatMap((item) => {
+    const view = item.id as WorkspaceView
+    if (!workspaceAccess(view, caps).visible) return []
+    return [{ ...item, name: workspaceName(view, caps) || item.name }]
+  })
   if (profile && config) {
     items.push(
       ...views.map((v) => ({
@@ -122,7 +154,13 @@ function SearchPanel({ close }: { close: () => void }) {
         db: v.dbId
       }))
     )
-    for (const type of kinds) items.push(...(sources[type]?.items ?? []))
+    for (const type of kinds) {
+      if (searchable(type, caps)) {
+        items.push(...(sources[type]?.items ?? []).filter((item) =>
+          !item.componentType || caps.allowed(componentSource[item.componentType])
+        ))
+      }
+    }
   }
   const list = matches(query, items, data.recent)
   const selected = active < list.length ? active : 0
@@ -177,7 +215,12 @@ function SearchPanel({ close }: { close: () => void }) {
       !exactReady(item, databases)
     )
       return
+    if (!searchable(item.type, caps) || (item.componentType && !caps.allowed(componentSource[item.componentType]))) {
+      setError('This lookup is unavailable. Check System → Capabilities.')
+      return
+    }
     if (
+      profile.token &&
       Object.values(item).some(
         (v) => typeof v === 'string' && v.includes(profile.token)
       )
@@ -312,18 +355,18 @@ function SearchPanel({ close }: { close: () => void }) {
             </div>
             {profile && term && (
               <div className={styles.actions}>
-                <button
+                {searchable('run', caps) && <button
                   className="cp-btn"
                   onClick={() => reset({ type: 'run', id: term })}
                 >
                   Find Run ID
-                </button>
-                <button
+                </button>}
+                {searchable('trace', caps) && <button
                   className="cp-btn"
                   onClick={() => reset({ type: 'trace', id: term })}
                 >
                   Find Trace ID
-                </button>
+                </button>}
               </div>
             )}
             {!list.length && (
@@ -406,9 +449,9 @@ function SearchPanel({ close }: { close: () => void }) {
                     }
                   >
                     <option value="">Choose type</option>
-                    <option value="workflow">Workflow</option>
-                    <option value="agent">Agent</option>
-                    <option value="team">Team</option>
+                    {caps.allowed('workflows') && <option value="workflow">Workflow</option>}
+                    {caps.allowed('agents') && <option value="agent">Agent</option>}
+                    {caps.allowed('teams') && <option value="team">Team</option>}
                   </select>
                 </label>
                 <label>

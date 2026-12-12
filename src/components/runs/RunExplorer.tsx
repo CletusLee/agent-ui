@@ -20,6 +20,8 @@ import { SaveViewButton } from '@/views/SavedViews'
 import { useSearchIndex } from '@/search/useSearchIndex'
 import { sourceStatus } from '@/search/useActivityIndex'
 import { useStore } from '@/store'
+import { componentSource } from '@/control/workspaceRoutes'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { flattenWorkflowStepResults, stepStatus, matchesRun } from './compare'
 import RunCompare from './RunCompare'
 import BackToOperations from '../control/BackToOperations'
@@ -188,6 +190,12 @@ const summarizeStepOutcomes = (steps?: WorkflowStepResult[] | null) => {
 }
 
 const RunExplorer = () => {
+  const caps = useCapabilities()
+  const evidenceScope = useStore((state) => state.evidenceScope)
+  const readSessions = caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
+  const readHistory = caps.allowed('history') && caps.status('history') !== 'notConfigured'
+  const readDetails = caps.allowed('runDetail') && caps.status('runDetail') !== 'notConfigured'
+  const readCompactions = caps.allowed('compactions') && caps.status('compactions') !== 'notConfigured'
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
   const [query, setQuery] = useQueryStates({
     db_id: parseAsString,
@@ -218,7 +226,10 @@ const RunExplorer = () => {
     sessionTypeQuery === 'team' ||
     sessionTypeQuery === 'workflow'
       ? sessionTypeQuery
-      : 'workflow'
+      : componentIdQuery || selectedSessionId || selectedRunId || caps.allowed('workflows')
+        ? 'workflow'
+        : caps.allowed('agents') ? 'agent' : 'team'
+  const readDirectory = caps.allowed(componentSource[componentType])
   const exactParent = query.exact_record === '1'
   const pickSession = query.runs_pick === '1'
   const selectedComponentId = componentIdQuery || ''
@@ -245,6 +256,7 @@ const RunExplorer = () => {
   const [runDetailsResult, setRunDetailsResult] = useState<{
     key: string
     run: SessionRunRecord
+    owner: AbortController
   } | null>(null)
   const [databasesLoading, setDatabasesLoading] = useState(false)
   const [componentsError, setComponentsError] = useState('')
@@ -302,9 +314,9 @@ const RunExplorer = () => {
     new Date(createdAfterQuery) > new Date(createdBeforeQuery))
   const invalidRunFilter = invalidCreatedAfterQuery || invalidCreatedBeforeQuery ||
     unsupportedRunStatusQuery || reversedDateRange
-  const componentsLoading = isEndpointActive && componentsLoadedKey !== componentsRequestKey
+  const componentsLoading = readDirectory && isEndpointActive && componentsLoadedKey !== componentsRequestKey
   const currentComponentsError = !componentsLoading ? componentsError : ''
-  const currentComponents = componentsLoadedKey === componentsRequestKey ? components : []
+  const currentComponents = readDirectory && componentsLoadedKey === componentsRequestKey ? components : []
   const selectedComponent = currentComponents.find(
     (component) => component.id === selectedComponentId
   )
@@ -314,14 +326,14 @@ const RunExplorer = () => {
     : sessionOptions
   const firstSessionId = currentSessions[0]?.session_id
   const selectedSession = currentSessions.find((session) => session.session_id === selectedSessionId)
-  const sessionsLoading = Boolean(isEndpointActive && selectedComponent && sessionsLoadedKey !== sessionsQueryKey)
+  const sessionsLoading = Boolean(readSessions && isEndpointActive && selectedComponent && sessionsLoadedKey !== sessionsQueryKey)
   const selectedSessionType: SessionComponentType =
     selectedSession?.session_type === 'agent' || selectedSession?.session_type === 'team'
       ? selectedSession.session_type
       : componentType
   const currentRuns = runsLoadedKey === runsQueryKey ? runs : []
   const showWorkItem = componentType === 'workflow' || currentRuns.some(workItemForRun)
-  const runsLoading = Boolean(isEndpointActive && selectedSession && runsLoadedKey !== runsQueryKey && !invalidRunFilter)
+  const runsLoading = Boolean(readHistory && isEndpointActive && selectedSession && runsLoadedKey !== runsQueryKey && !invalidRunFilter)
   const currentRunsError = runsLoadedKey === runsQueryKey ? runsError : ''
   const searchScope = { componentType, component: selectedComponentId, page }
   useSearchIndex('session', currentSessions.map((item) => ({
@@ -346,7 +358,7 @@ const RunExplorer = () => {
     status: sourceStatus(runsLoading || sessionsLoading, componentsError || sessionsError || currentRunsError)
   })
   const compactionsQueryKey = JSON.stringify([componentsRequestKey, dbId, selectedSessionId, selectedSessionType, compactionsRetry])
-  const compactionsLoading = Boolean(isEndpointActive && selectedSession && compactionsLoadedKey !== compactionsQueryKey)
+  const compactionsLoading = Boolean(readCompactions && isEndpointActive && selectedSession && compactionsLoadedKey !== compactionsQueryKey)
   const currentCompactions = compactionsLoadedKey === compactionsQueryKey ? compactions : []
   const currentCompactionsError = compactionsLoadedKey === compactionsQueryKey ? compactionsError : ''
   const componentNotFound =
@@ -359,7 +371,7 @@ const RunExplorer = () => {
     sessionsLoadedKey === sessionsQueryKey &&
     !sessionsError &&
     !selectedSession
-  const runDetailLookupReady = Boolean(selectedComponent && selectedSessionId && selectedRunId)
+  const runDetailLookupReady = Boolean(readDetails && selectedComponent && selectedSessionId && selectedRunId)
   const directRunLookup = runDetailLookupReady && !selectedSession
 
   useEffect(() => {
@@ -388,7 +400,7 @@ const RunExplorer = () => {
     setComponents([])
     setComponentsLoadedKey('')
     setComponentsError('')
-    if (!isEndpointActive) {
+    if (!isEndpointActive || !readDirectory) {
       return () => controller.abort()
     }
 
@@ -414,7 +426,7 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, componentType, componentsRequestKey, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, componentType, componentsRequestKey, refreshKey, readDirectory])
 
   useEffect(() => {
     if (
@@ -466,7 +478,7 @@ const RunExplorer = () => {
     setSessionsLoadedKey('')
     setPagination(null)
     setSessionsError('')
-    if (!isEndpointActive || !selectedComponentId || !selectedComponent) {
+    if (!isEndpointActive || !readSessions || !selectedComponentId || !selectedComponent) {
       return () => controller.abort()
     }
 
@@ -514,7 +526,7 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, page, sessionsQueryKey, setQuery])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedComponent, page, sessionsQueryKey, setQuery, readSessions])
 
   useEffect(() => {
     if (
@@ -538,6 +550,7 @@ const RunExplorer = () => {
     setRunsError('')
     if (
       !isEndpointActive ||
+      !readHistory ||
       !selectedSessionId ||
       !selectedSession ||
       invalidRunFilter
@@ -580,7 +593,7 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, createdAfterQuery, createdBeforeQuery, invalidRunFilter, normalizedRunStatus, runsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedSessionId, selectedSession, createdAfterQuery, createdBeforeQuery, invalidRunFilter, normalizedRunStatus, runsQueryKey, readHistory])
 
   const applyRunFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -633,7 +646,7 @@ const RunExplorer = () => {
     setCompactions([])
     setCompactionsLoadedKey('')
     setCompactionsError('')
-    if (!isEndpointActive || !selectedSessionId || sessionsLoading || !selectedSession) {
+    if (!isEndpointActive || !readCompactions || !selectedSessionId || sessionsLoading || !selectedSession) {
       return () => controller.abort()
     }
 
@@ -659,11 +672,12 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, compactionsQueryKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, selectedSessionType, selectedSessionId, selectedSession, sessionsLoading, compactionsQueryKey, readCompactions])
 
   useEffect(() => {
     if (
       !isEndpointActive ||
+      !readDetails ||
       runsLoading ||
       runsLoadedKey !== runsQueryKey ||
       runsError ||
@@ -673,7 +687,7 @@ const RunExplorer = () => {
       return
     }
     void setQuery({ run_id: runs[0].run_id })
-  }, [isEndpointActive, runs, runsError, runsLoadedKey, runsLoading, runsQueryKey, selectedRunId, setQuery])
+  }, [isEndpointActive, runs, runsError, runsLoadedKey, runsLoading, runsQueryKey, selectedRunId, setQuery, readDetails])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -719,7 +733,7 @@ const RunExplorer = () => {
         })) {
           throw new Error('The selected parent run could not be verified.')
         }
-        setRunDetailsResult({ key: runDetailsKey, run })
+        setRunDetailsResult({ key: runDetailsKey, run, owner: evidenceScope })
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -730,7 +744,7 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, runDetailsKey, exactParent])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, runDetailsKey, exactParent, evidenceScope])
 
   const databaseIds = Array.from(
     new Set([
@@ -817,7 +831,25 @@ const RunExplorer = () => {
     session: selectedSessionId || '',
     run: selectedRunId || ''
   }
-  const canCompare = runDetails && matchesRun(runDetails, identity)
+  const canCompare = readSessions && readHistory && runDetails && matchesRun(runDetails, identity)
+  useEffect(() => {
+    if (!runDetails || runDetailsResult?.owner !== evidenceScope || evidenceScope.signal.aborted) return
+    useStore.setState((state) => ({
+      evidence: {
+        ...state.evidence,
+        compare: {
+          status: canCompare ? 'available' : 'unknown',
+          time: Date.now(),
+          source: 'Run identity',
+          reason: canCompare
+            ? 'The last inspected run has a verified session and component.'
+            : !readSessions || !readHistory
+              ? 'Comparison needs access to sessions and run history.'
+              : 'The last inspected run lacks a verified database, session or component identity.'
+        }
+      }
+    }))
+  }, [canCompare, evidenceScope, runDetailsResult, runDetails, readSessions, readHistory])
   if (comparison && canCompare && matchesRun(runDetails, comparison.origin) &&
       confirmedDb === comparison.origin.db && componentType === comparison.origin.type) {
     return (
@@ -851,7 +883,7 @@ const RunExplorer = () => {
               Browse recorded runs and follow their workflow paths or traces.
             </p>
           </div>
-          <SaveViewButton />
+          {readHistory && readSessions && <SaveViewButton />}
           <Button
             type="button"
             variant="outline"
@@ -877,7 +909,7 @@ const RunExplorer = () => {
                 <label className="min-w-0 text-xs font-medium text-muted">
                   Session type
                   <select
-                    value={componentType}
+                    value={readDirectory ? componentType : ''}
                     onChange={(event) =>
                       void setQuery(
                         {
@@ -892,9 +924,12 @@ const RunExplorer = () => {
                     }
                     className={scopeControlClass}
                   >
-                    <option value="agent">Agent</option>
-                    <option value="team">Team</option>
-                    <option value="workflow">Workflow</option>
+                    {!readDirectory && <option value="" disabled>Choose a type</option>}
+                    {(['agent', 'team', 'workflow'] as const).filter((type) => caps.visible(componentSource[type])).map((type) => (
+                      <option key={type} value={type} disabled={!caps.allowed(componentSource[type])}>
+                        {componentTypeLabel[type]}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="min-w-0 text-xs font-medium text-muted">
@@ -967,7 +1002,12 @@ const RunExplorer = () => {
                     />
                   </div>
                 )}
-                {currentComponentsError && (
+                {!readDirectory && (
+                  <p className="col-span-full text-sm text-muted" role="status">
+                    {caps.reason(componentSource[componentType])} Choose another session type.
+                  </p>
+                )}
+                {currentComponentsError && readDirectory && (
                   <div className="col-span-full">
                     <ErrorState
                       message={currentComponentsError}
@@ -976,7 +1016,7 @@ const RunExplorer = () => {
                   </div>
                 )}
               </div>
-              <form
+              {readHistory && readSessions && <form
                 className="flex min-w-0 flex-wrap items-end gap-3 border-t border-primary/10 p-4"
                 onSubmit={applyRunFilters}
               >
@@ -1052,7 +1092,7 @@ const RunExplorer = () => {
                     {runFilterError}
                   </p>
                 )}
-              </form>
+              </form>}
             </section>
 
             {pickSession && !selectedSessionId && (
@@ -1080,7 +1120,9 @@ const RunExplorer = () => {
                     </span>
                   )}
                 </div>
-                {sessionsLoading || componentsLoading ? (
+                {!readSessions ? (
+                  <p role="status" className="p-4 text-sm text-muted">{caps.reason('sessions')}</p>
+                ) : sessionsLoading || componentsLoading ? (
                   <p role="status" className="p-4 text-sm text-muted">
                     Loading sessions…
                   </p>
@@ -1207,7 +1249,7 @@ const RunExplorer = () => {
                 )}
               </aside>
 
-              <div className="grid min-w-0 items-start gap-4 min-[1280px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+              <div className={'grid min-w-0 items-start gap-4 ' + (readDetails || selectedRunId ? 'min-[1280px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : '')}>
                 <div className="min-w-0 space-y-4">
                   <section
                     id="run-history"
@@ -1232,7 +1274,7 @@ const RunExplorer = () => {
                           </p>
                         )}
                       </div>
-                      {selectedSession && !invalidRunFilter && !currentRunsError && (
+                      {readHistory && selectedSession && !invalidRunFilter && !currentRunsError && (
                         <span className="rounded bg-primaryAccent px-1.5 py-0.5 font-mono text-[11px] text-muted">
                           {runsLoading
                             ? 'Loading…'
@@ -1241,7 +1283,9 @@ const RunExplorer = () => {
                         </span>
                       )}
                     </div>
-                    {!selectedSession ? (
+                    {!readHistory ? (
+                      <p role="status" className="px-4 py-5 text-sm text-muted">{caps.reason('history')}</p>
+                    ) : !selectedSession ? (
                       <p role="status" className="px-4 py-5 text-sm text-muted">
                         {sessionsLoading || componentsLoading
                           ? 'Loading sessions…'
@@ -1337,6 +1381,8 @@ const RunExplorer = () => {
                                     <button
                                       type="button"
                                       aria-pressed={selected}
+                                      disabled={!readDetails}
+                                      title={!readDetails ? caps.reason('runDetail') : undefined}
                                       aria-controls="selected-run-details"
                                       onClick={() => {
                                         if (!selected) {
@@ -1413,7 +1459,7 @@ const RunExplorer = () => {
                       </div>
                     </details>
                   )}
-                  {selectedSessionId && selectedSession && (
+                  {caps.visible('compactions') && selectedSessionId && selectedSession && (
                     <details
                       key={`compactions-${selectedSessionId}`}
                       className="min-w-0 rounded-xl border border-primary/10 bg-card"
@@ -1424,7 +1470,9 @@ const RunExplorer = () => {
                           Session compactions
                         </span>
                         <span className="ml-2 text-xs font-normal text-muted">
-                          {compactionsLoading
+                          {!readCompactions
+                            ? 'Unavailable'
+                            : compactionsLoading
                             ? 'Loading'
                             : currentCompactionsError
                               ? 'Error'
@@ -1432,7 +1480,9 @@ const RunExplorer = () => {
                         </span>
                       </summary>
                       <div className="border-t border-primary/10 px-4 pb-4 sm:px-5">
-                        {compactionsLoading ? (
+                        {!readCompactions ? (
+                          <p role="status" className="p-3 text-xs text-muted">{caps.reason('compactions')}</p>
+                        ) : compactionsLoading ? (
                           <p className="mt-3 rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">
                             Loading session compactions…
                           </p>
@@ -1519,7 +1569,11 @@ const RunExplorer = () => {
                     </details>
                   )}
                 </div>
-                <section
+                {!readDetails ? (
+                  (selectedRunId || caps.visible('runDetail')) && (
+                    <p id="selected-run-details" role="status" className="p-3 text-sm text-muted">{caps.reason('runDetail')}</p>
+                  )
+                ) : <section
                   id="selected-run-details"
                   ref={runDetailsRef}
                   tabIndex={-1}
@@ -1601,14 +1655,17 @@ const RunExplorer = () => {
                             </Button>
                             {!canCompare && (
                               <p className="text-xs text-muted">
-                                {!confirmedDb
+                                {!readSessions || !readHistory
+                                  ? 'Comparison needs access to sessions and run history.'
+                                  : !confirmedDb
                                   ? 'Select a database above to compare runs.'
                                   : 'Comparison requires a parent run with verified session and component IDs.'}
                               </p>
                             )}
-                            {componentType === 'workflow' && (
+                            {componentType === 'workflow' && caps.visible('workflows') && (
                               <Button
                                 type="button"
+                                disabled={!caps.allowed('workflows')}
                                 size="sm"
                                 onClick={() =>
                                   openWorkflowRun(runDetails.run_id)
@@ -1618,15 +1675,16 @@ const RunExplorer = () => {
                                 workflow path
                               </Button>
                             )}
-                            <Button
+                            {caps.visible('traces') && <Button
                               type="button"
+                              disabled={!caps.allowed('traces')}
                               variant="outline"
                               size="sm"
                               onClick={() => openRunTraces(runDetails.run_id)}
                             >
                               <Activity className="size-3.5" /> View traces for
                               this run
-                            </Button>
+                            </Button>}
                           </div>
 
                           <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
@@ -1931,7 +1989,7 @@ const RunExplorer = () => {
                       </p>
                     ) : null}
                   </div>
-                </section>
+                </section>}
               </div>
             </div>
           </>

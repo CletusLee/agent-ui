@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { SourceUnavailable } from '../control/WorkspaceSource'
 import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 
@@ -194,6 +196,7 @@ const ChangeBadge = ({ change, reason }: { change: keyof typeof CASE_CHANGES; re
 
 const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
+  const canReadDetail = useCapabilities().allowed('experimentDetail')
   const [selectedRunAQuery, setSelectedRunAQuery] = useQueryState('experiment_a', parseAsString)
   const [selectedRunBQuery, setSelectedRunBQuery] = useQueryState('experiment_b', parseAsString)
   const [scoreQuery, setScoreQuery] = useQueryState('experiment_score', parseAsString)
@@ -287,12 +290,16 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const runB = loadedRunB?.id === selectedRunB?.id ? loadedRunB : null
 
   useEffect(() => {
-    if (runsLoading || runsError || scopes.length === 0) return
+    if (!canReadDetail || runsLoading || runsError || scopes.length === 0) return
+    // An explicit bookmark must keep the chosen run pair, even if an older
+    // run is no longer in the current sample. Never replace the missing side.
+    if (selectedRunAQuery || selectedRunBQuery) return
     const scope = scopes.find((item) => item.key === scopeKey) || scopes[0]
     if (!selectedRunAQuery && availableRunsA[0]) void setSelectedRunAQuery(availableRunsA[0].id)
     if (!selectedRunBQuery && availableRunsB[0]) void setSelectedRunBQuery(availableRunsB[0].id)
     if (!selectedScopeKey) setSelectedScopeKey(scope.key)
   }, [
+    canReadDetail,
     runsLoading,
     runsError,
     scopes,
@@ -307,7 +314,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   ])
 
   useEffect(() => {
-    if (!isEndpointActive || (!selectedRunA && !selectedRunB)) {
+    if (!isEndpointActive || !canReadDetail || (!selectedRunA && !selectedRunB)) {
       setRunA(null)
       setRunB(null)
       setRunAError(null)
@@ -350,7 +357,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, selectedRunA, selectedRunB, detailRetry])
+  }, [selectedEndpoint, authToken, isEndpointActive, canReadDetail, selectedRunA, selectedRunB, detailRetry])
 
   const chooseScope = (nextKey: string) => {
     const nextScope = scopes.find((scope) => scope.key === nextKey)
@@ -455,8 +462,8 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
         <ErrorPanel message={runsError} onRetry={retryRuns} />
       ) : runsPage.length === 0 ? (
         <div className="space-y-2 rounded-xl border border-primary/10 bg-primaryAccent/10 p-4 text-sm text-muted">
-          <p>No Agno POC dataset runs were returned by Langfuse.</p>
-          <p className="text-[10px]">The request succeeded with {runsMeta?.dataset_count ?? 0} datasets and 0 matching runs. This page does not seed datasets or start evaluations.</p>
+          <p>No dataset runs were returned by Langfuse.</p>
+          <p className="text-[10px]">The request succeeded with {runsMeta?.dataset_count ?? '—'} datasets and 0 matching runs. This page does not seed datasets or start evaluations.</p>
         </div>
       ) : (
         <>
@@ -550,7 +557,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
             </p>
           )}
 
-          {detailsLoading ? (
+          {!canReadDetail ? <SourceUnavailable source="experimentDetail" /> : detailsLoading ? (
             <div className="py-8 text-center text-sm text-muted">Loading paired dataset items…</div>
           ) : runAError && runBError && !runA && !runB ? (
             <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">

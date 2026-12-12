@@ -1,4 +1,16 @@
-import { commitConnections, previousResource, useStore } from '@/store'
+import {
+  commitConnections,
+  previousResource,
+  resetEvidence,
+  useStore
+} from '@/store'
+import {
+  type Capability,
+  type Evidence,
+  describeAccess,
+  evidenceFor,
+  operation
+} from './capabilities'
 import type { Connection } from './connections'
 
 export const directOptions: RequestInit = {
@@ -74,11 +86,39 @@ export async function workspaceFetch(
     ? AbortSignal.any([state.scope.signal, init.signal])
     : state.scope.signal
   signal.throwIfAborted()
-  const response = await fetch(url, {
-    ...init,
-    ...directOptions,
-    headers,
-    signal
+  const method = (init.method ?? 'GET').toUpperCase()
+  const key = operation(method, path)
+  if (method === 'POST' && state.blockedRuns.has(path))
+    throw new Error(state.blockedRuns.get(path))
+  const access = describeAccess(
+    state.evidence,
+    profile.extensions ?? [],
+    'automatic'
+  )
+  if ((key && !access.allowed(key)) || (!key && path.startsWith('/factory/'))) {
+    throw new Error(key ? access.reason(key) : 'Unknown optional operation.')
+  }
+  const options = { ...init, ...directOptions, headers }
+  if (method === 'GET' && key) {
+    return sharedRead(
+      state.evidenceScope.signal,
+      profile,
+      url,
+      options,
+      signal,
+      key
+    )
+  }
+  // Never pool or replay writes, or buffer a streaming response.
+  const response = await fetch(url, { ...options, signal }).catch((error) => {
+    if (key && !signal.aborted)
+      publish(state.evidenceScope.signal, key, {
+        status: 'error',
+        source: 'User action',
+        time: Date.now(),
+        reason: 'Request failed. Check the result before submitting again.'
+      })
+    throw error
   })
   signal.throwIfAborted()
   if (response.status === 401 && !isPublic) {
@@ -86,8 +126,179 @@ export async function workspaceFetch(
     signal.throwIfAborted()
   }
   // Never pass an arbitrary server error body or status text to a toast or log.
+  if (key) {
+    const body = response.ok
+      ? undefined
+      : await response.json().catch(() => undefined)
+    signal.throwIfAborted()
+    const evidence = evidenceFor(
+      key,
+      response.status,
+      body,
+      response.headers.get('Allow')
+    )
+    if (
+      !state.evidenceScope.signal.aborted &&
+      (key === 'agentRun' || key === 'teamRun' || key === 'workflowRun') &&
+      (evidence?.status === 'restricted' ||
+        evidence?.status === 'notConfigured')
+    ) {
+      // Never extend a denial for one component to the rest of its directory.
+      useStore.setState((current) => ({
+        blockedRuns: new Map(current.blockedRuns).set(
+          path,
+          evidence.reason + ' Re-check in System → Capabilities.'
+        )
+      }))
+    }
+    publish(state.evidenceScope.signal, key, evidence)
+  }
   if (!response.ok) {
     return new Response(null, { status: response.status })
   }
   return response
+}
+
+function publish(scope: AbortSignal, key: Capability, result?: Evidence) {
+  if (scope.aborted) return
+  useStore.setState((state) => ({
+    evidence: { ...state.evidence, [key]: result }
+  }))
+}
+
+export function recordRunResult(
+  scope: AbortSignal,
+  key: 'agentRun' | 'teamRun' | 'workflowRun',
+  success: boolean
+) {
+  publish(scope, key, {
+    status: success ? 'available' : 'error',
+    time: Date.now(),
+    source: 'Run stream',
+    reason: success
+      ? 'Run completed.'
+      : 'Run reported an error. Check the run before submitting again.'
+  })
+}
+
+type Flight = {
+  controller: AbortController
+  subscribers: number
+  promise: Promise<Response>
+}
+// Nothing is cached after settlement. Scope changes discard both credentials
+// and in-flight results. Distinct DBs, filters and resource IDs never coalesce.
+const flights = new WeakMap<AbortSignal, Map<string, Flight>>()
+
+async function sharedRead(
+  scope: AbortSignal,
+  profile: Connection,
+  url: URL,
+  options: RequestInit,
+  caller: AbortSignal,
+  key: Capability
+) {
+  const pool = flights.get(scope) ?? new Map<string, Flight>()
+  flights.set(scope, pool)
+  let flight = pool.get(url.href)
+  if (!flight || flight.controller.signal.aborted) {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([
+      scope,
+      controller.signal,
+      AbortSignal.timeout(15000)
+    ])
+    const promise = read(scope, profile, url, options, signal, key).finally(
+      () => {
+        if (pool.get(url.href)?.controller === controller) pool.delete(url.href)
+      }
+    )
+    flight = { controller, promise, subscribers: 0 }
+    pool.set(url.href, flight)
+  }
+  const current = flight
+  current.subscribers++
+  return new Promise<Response>((resolve, reject) => {
+    const cancel = () => {
+      if (--current.subscribers === 0) current.controller.abort(caller.reason)
+      reject(caller.reason)
+    }
+    caller.addEventListener('abort', cancel, { once: true })
+    current.promise
+      .then((response) => {
+        if (!caller.aborted) resolve(response.clone())
+      }, reject)
+      .finally(() => caller.removeEventListener('abort', cancel))
+  })
+}
+
+async function read(
+  scope: AbortSignal,
+  profile: Connection,
+  url: URL,
+  options: RequestInit,
+  signal: AbortSignal,
+  key: Capability
+) {
+  const previous = useStore.getState().evidence[key]
+  const checking: Evidence = {
+    status: 'checking',
+    source: 'Workspace read',
+    reason: 'Reading from AgentOS.',
+    time: Date.now()
+  }
+  publish(scope, key, checking)
+  const finish = (result?: Evidence) => {
+    // The inspector reports the last selected scope. A slower resource read
+    // must not override a newer result for the same operation.
+    if (useStore.getState().evidence[key] === checking)
+      publish(scope, key, result)
+  }
+  try {
+    const response = await fetch(url, { ...options, signal })
+    signal.throwIfAborted()
+    if (response.status === 401 && key !== 'health' && key !== 'info') {
+      invalidateToken(profile, key === 'config' ? 'config' : 'resource')
+      signal.throwIfAborted()
+    }
+    const bytes = await response.arrayBuffer()
+    signal.throwIfAborted()
+    let body: unknown
+    try {
+      body = JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      /* invalid JSON */
+    }
+    const evidence = evidenceFor(
+      key,
+      response.status,
+      body,
+      response.headers.get('Allow')
+    )
+    if (key === 'info' && evidence?.status === 'available') {
+      const version = (body as { agno_version?: unknown }).agno_version
+      const last = useStore.getState().evidenceVersion
+      if (
+        typeof version === 'string' &&
+        /^[\w.+-]{1,48}$/.test(version) &&
+        !version.includes(profile.token || '\0')
+      ) {
+        if (last && version !== last) {
+          resetEvidence(version)
+          publish(useStore.getState().evidenceScope.signal, key, evidence)
+        } else if (!last) useStore.setState({ evidenceVersion: version })
+      }
+    }
+    finish(evidence ?? (previous?.status === 'checking' ? undefined : previous))
+    if (!response.ok) return new Response(null, { status: response.status })
+    return new Response([204, 205].includes(response.status) ? null : bytes, {
+      status: response.status,
+      headers: response.headers
+    })
+  } catch (error) {
+    if (signal.aborted && signal.reason?.name !== 'TimeoutError') {
+      finish(previous?.status === 'checking' ? undefined : previous)
+    } else finish(evidenceFor(key))
+    throw error
+  }
 }

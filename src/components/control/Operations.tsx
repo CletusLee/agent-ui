@@ -1,4 +1,5 @@
 import { useActivityIndex } from '@/search/useActivityIndex'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useCallback, useState, useEffect, useRef } from 'react'
 import { useStore } from '@/store'
 import { readRecentActivity } from '../overview/recentActivity'
@@ -140,6 +141,9 @@ function Refresh({ name, refresh }: { name: string; refresh: () => void }) {
 
 export default function Operations({ row }: { row: Connection }) {
   const { baseUrl, token, checks } = row
+  const caps = useCapabilities()
+  const canReadRuns = caps.allowed('sessions') && caps.allowed('previews') &&
+    caps.status('sessions') !== 'notConfigured'
   const databases = checks.config?.config?.session_db_ids ?? []
   const previous = useStore.getState().operationsReturn
   const origin = useRef(
@@ -170,7 +174,7 @@ export default function Operations({ row }: { row: Connection }) {
       [baseUrl, db, token]
     ),
     0,
-    !!db
+    !!db && canReadRuns
   )
   const approvals = useSystemRead(
     useCallback(
@@ -178,14 +182,16 @@ export default function Operations({ row }: { row: Connection }) {
         getSystemApprovals(baseUrl, { page, status: 'pending' }, token, signal),
       [baseUrl, page, token]
     ),
-    0
+    0,
+    caps.allowed('approvals')
   )
   const queue = useSystemRead(
     useCallback(
       (signal: AbortSignal) => getQueueStatsAPI(baseUrl, token, signal),
       [baseUrl, token]
     ),
-    0
+    0,
+    caps.allowed('queue')
   )
   const schedules = useSystemRead(
     useCallback(
@@ -193,7 +199,8 @@ export default function Operations({ row }: { row: Connection }) {
         getSystemSchedules(baseUrl, schedulePage, undefined, token, signal),
       [baseUrl, schedulePage, token]
     ),
-    0
+    0,
+    caps.allowed('schedules')
   )
   const jobs = useSystemRead(
     useCallback(
@@ -202,7 +209,7 @@ export default function Operations({ row }: { row: Connection }) {
       [baseUrl, jobsPage, token]
     ),
     0,
-    !!jobsPage
+    !!jobsPage && caps.allowed('jobs')
   )
   const pending =
     approvals.result.status === 'ready' ? approvals.result.data : undefined
@@ -231,12 +238,12 @@ export default function Operations({ row }: { row: Connection }) {
       [baseUrl, expanded, token, historyPage]
     ),
     0,
-    readHistory
+    readHistory && caps.allowed('schedules') && caps.allowed('scheduleHistory')
   )
   const sample =
     recent.result.status === 'ready' ? recent.result.data : undefined
   useActivityIndex(
-    db,
+    canReadRuns ? db : undefined,
     sample,
     recent.result.status === 'error' ? recent.result.message : undefined
   )
@@ -264,7 +271,7 @@ export default function Operations({ row }: { row: Connection }) {
     schedule
   })
   const sources = [
-    ...(db
+    ...(canReadRuns && db
       ? [
           {
             ...recent,
@@ -280,7 +287,7 @@ export default function Operations({ row }: { row: Connection }) {
           }
         ]
       : []),
-    {
+    ...(caps.allowed('approvals') ? [{
       ...approvals,
       label: 'Approvals',
       scope:
@@ -289,13 +296,13 @@ export default function Operations({ row }: { row: Connection }) {
         ' · ' +
         (pending?.totalCount ?? '—') +
         ' pending'
-    },
-    {
+    }] : []),
+    ...(caps.allowed('queue') ? [{
       ...queue,
       label: 'Queue',
       scope: 'Deployment · ' + (queued ?? '—') + ' queued'
-    },
-    ...(jobsPage
+    }] : []),
+    ...(jobsPage && caps.allowed('jobs')
       ? [
           {
             ...jobs,
@@ -304,7 +311,7 @@ export default function Operations({ row }: { row: Connection }) {
           }
         ]
       : []),
-    {
+    ...(caps.allowed('schedules') ? [{
       ...schedules,
       label: 'Schedules',
       scope:
@@ -313,8 +320,8 @@ export default function Operations({ row }: { row: Connection }) {
         ' · ' +
         (list?.totalCount ?? '—') +
         ' total'
-    },
-    ...(schedule
+    }] : []),
+    ...(schedule && caps.allowed('scheduleHistory')
       ? [
           {
             ...history,
@@ -375,10 +382,10 @@ export default function Operations({ row }: { row: Connection }) {
             Overview
           </Link>
         </div>
-        <div className="cp-metrics">
+        <div className="cp-metrics" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))' }}>
           {[
-            ['Pending approvals', pending?.totalCount],
-            ['Queued jobs', queued],
+            ...(caps.allowed('approvals') ? [['Pending approvals', pending?.totalCount]] : []),
+            ...(caps.allowed('queue') ? [['Queued jobs', queued]] : []),
             ['Agno version', checks.info?.version],
             ['Last check', formatTime(checkedAt(checks))]
           ].map(([label, value]) => (
@@ -392,9 +399,10 @@ export default function Operations({ row }: { row: Connection }) {
           Read only · Deployment totals across visible records · {baseUrl}
         </p>
       </section>
-      <Attention
+      {(sources.length > 0 || canReadRuns) && <Attention
         events={events}
         sources={sources}
+        canReadRuns={canReadRuns}
         db={db}
         databases={databases}
         changeDb={(v) => {
@@ -408,8 +416,15 @@ export default function Operations({ row }: { row: Connection }) {
         setOrder={setOrder}
         saved={saved}
         save={save}
-      />
-      <section className="cp-panel">
+      />}
+      {(['sessions', 'approvals', 'queue', 'jobs', 'schedules', 'scheduleHistory'] as const).map((key) =>
+        caps.visible(key) && (!caps.allowed(key) || caps.status(key) === 'notConfigured') && (
+          <p key={key} className="cp-panel cp-footnote" role="status">
+            {key === 'scheduleHistory' ? 'Schedule history' : key} · {caps.reason(key)}
+          </p>
+        )
+      )}
+      {caps.allowed('approvals') && <section className="cp-panel">
         <div className="cp-head">
           <h2>
             <FileCheck2 />
@@ -463,8 +478,8 @@ export default function Operations({ row }: { row: Connection }) {
           totalPages={pending?.totalPages}
           onChange={setPage}
         />
-      </section>
-      <section className="cp-panel">
+      </section>}
+      {(caps.allowed('queue') || caps.allowed('jobs')) && <section className="cp-panel">
         <div className="cp-head">
           <h2>
             <Layers />
@@ -473,22 +488,22 @@ export default function Operations({ row }: { row: Connection }) {
           <Link className="cp-link" href="/?view=system&system_section=queue">
             Open queue
           </Link>
-          <Refresh name="queue" refresh={queue.refresh} />
+          {caps.allowed('queue') && <Refresh name="queue" refresh={queue.refresh} />}
         </div>
-        <SourceResult {...queue} label="queue" onRetry={queue.refresh} />
+        {caps.allowed('queue') && <SourceResult {...queue} label="queue" onRetry={queue.refresh} />}
         <div className="cp-item">
-          <strong>{queued ?? '—'} queued</strong>
-          <button
+          {caps.allowed('queue') && <strong>{queued ?? '—'} queued</strong>}
+          {caps.allowed('jobs') && <button
             className="cp-btn"
             aria-expanded={!!jobsPage}
             onClick={() => setJobsPage(jobsPage ? undefined : 1)}
           >
             {jobsPage ? 'Hide jobs' : 'View jobs'}
-          </button>
+          </button>}
         </div>
-        {jobsPage && <Jobs {...jobs} page={jobsPage} setPage={setJobsPage} />}
-      </section>
-      <section className="cp-panel">
+        {caps.allowed('jobs') && jobsPage && <Jobs {...jobs} page={jobsPage} setPage={setJobsPage} />}
+      </section>}
+      {caps.allowed('schedules') && <section className="cp-panel">
         <div className="cp-head">
           <h2>
             <CalendarClock />
@@ -527,7 +542,7 @@ export default function Operations({ row }: { row: Connection }) {
                     ? 'Enabled'
                     : 'Disabled'}
               </span>
-              <button
+              {caps.allowed('scheduleHistory') && <button
                 className="cp-btn"
                 aria-expanded={expanded === schedule.id}
                 onClick={() => {
@@ -536,9 +551,9 @@ export default function Operations({ row }: { row: Connection }) {
                 }}
               >
                 Run history
-              </button>
+              </button>}
             </div>
-            {expanded === schedule.id && (
+            {caps.allowed('scheduleHistory') && expanded === schedule.id && (
               <History
                 {...history}
                 target={schedule.target}
@@ -558,7 +573,7 @@ export default function Operations({ row }: { row: Connection }) {
             setSchedulePage(v)
           }}
         />
-      </section>
+      </section>}
     </>
   )
 }

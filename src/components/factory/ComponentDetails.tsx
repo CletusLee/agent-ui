@@ -1,6 +1,7 @@
 'use client'
 
 import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -136,7 +137,11 @@ const ComponentDetails = ({
 }: ComponentDetailsProps) => {
   const hasAgents = useExtension('agents')
   const hasTeams = useExtension('teams')
-  const hasWorkflows = useExtension('workflows')
+  const caps = useCapabilities()
+  const hasWorkflows = useExtension('workflows') && caps.allowed('workflows')
+  const detail = kind === 'agent' ? 'agentDetail' : 'teamDetail'
+  const canReadDetail = caps.allowed(detail)
+  const canChat = caps.allowed(kind === 'agent' ? 'agentRun' : 'teamRun')
   const { selectedEndpoint, authToken, isEndpointActive, agents, teams } = useStore()
   const hasDefinition = kind === "agent" ? hasAgents : hasTeams
   const [definition, setDefinition] = useState<
@@ -217,6 +222,10 @@ const ComponentDetails = ({
     const controller = new AbortController()
     setRuntime(null)
     setRuntimeError('')
+    if (!canReadDetail) {
+      setRuntimeLoading(false)
+      return
+    }
     setRuntimeLoading(true)
 
     if (!isEndpointActive) {
@@ -257,7 +266,7 @@ const ComponentDetails = ({
       })
 
     return () => controller.abort()
-  }, [authToken, id, isEndpointActive, kind, runtimeRetryCount, selectedEndpoint])
+  }, [authToken, id, isEndpointActive, kind, runtimeRetryCount, selectedEndpoint, canReadDetail])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -384,19 +393,19 @@ const ComponentDetails = ({
         </div>
         {showWorkspaceActions && (runtime || listedComponent) && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm">
+            {canChat && <Button asChild size="sm">
               <Link href={chatHref} onNavigate={onOpenChat ? (event) => {
                 event.preventDefault()
                 onOpenChat(chatHref)
               } : undefined}>
                 <MessageSquare aria-hidden="true" className="size-3.5" /> Open Chat
               </Link>
-            </Button>
-            <Button asChild variant="outline" size="sm">
+            </Button>}
+            {caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured' && <Button asChild variant="outline" size="sm">
               <Link href={'/?' + runsQuery.toString()}>
                 <History aria-hidden="true" className="size-3.5" /> View Runs
               </Link>
-            </Button>
+            </Button>}
           </div>
         )}
       </header>
@@ -446,6 +455,7 @@ const ComponentDetails = ({
           }
         />
       )}
+      {!canReadDetail && <p className="text-sm text-muted">{caps.reason(detail)}</p>}
       {runtimeError && (
         <ErrorMessage
           message={'AgentOS runtime · ' + runtimeError}

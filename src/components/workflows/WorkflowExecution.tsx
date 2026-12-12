@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { ChevronRight, History } from 'lucide-react'
 import { parseAsString, useQueryStates } from 'nuqs'
 import { getSessionDatabaseOptionsAPI, getSessionRunAPI, getSessionRunsAPI, getWorkflowSessionsAPI } from '@/api/os'
@@ -164,6 +165,7 @@ const inspectionQuery = {
 const sessionPageSize = 20
 
 export function useWorkflowExecution(endpoint: string, token: string | undefined, active: boolean, workflowId: string, steps: WorkflowStepDefinition[], definitionRevision?: string) {
+  const caps = useCapabilities()
   const [{ db_id: dbId, session_id: linkedSessionId, run_id: linkedRunId }, setQuery] =
     useQueryStates(inspectionQuery, { history: 'push' })
   const nodes = useMemo(() => flatten(steps), [steps])
@@ -178,7 +180,7 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
     }),
     [endpoint, workflowId, dbId, token]
   )
-  const sessionList = useInspectionResource(active && workflowId ? loadSessions : null)
+  const sessionList = useInspectionResource(active && caps.allowed('sessions') && workflowId ? loadSessions : null)
   const allSessions = sessionList.data?.data ?? []
   const sessionId = linkedSessionId ?? (linkedRunId ? null : allSessions[0]?.session_id ?? null)
   const sessionIndex = allSessions.findIndex(item => item.session_id === sessionId)
@@ -196,7 +198,7 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
     },
     [endpoint, sessionId, dbId, token, workflowId]
   )
-  const runList = useInspectionResource(active && sessionIndex >= 0 ? loadRuns : null)
+  const runList = useInspectionResource(active && caps.allowed('history') && sessionIndex >= 0 ? loadRuns : null)
   const runs = runList.data ?? []
   const runId = linkedRunId ?? runs[0]?.run_id ?? null
   const loadRun = useCallback(
@@ -211,7 +213,7 @@ export function useWorkflowExecution(endpoint: string, token: string | undefined
     },
     [endpoint, sessionId, runId, dbId, token, workflowId, directRunLookup]
   )
-  const runDetail = useInspectionResource(active && workflowId && (sessionIndex >= 0 || directRunLookup) && runId ? loadRun : null)
+  const runDetail = useInspectionResource(active && caps.allowed('runDetail') && workflowId && (sessionIndex >= 0 || directRunLookup) && runId ? loadRun : null)
   const run = runDetail.data
   const selectionError = sessionList.data && sessionIndex < 0 && !directRunLookup
     ? linkedSessionId ? 'Session not found for this workflow and database.' :

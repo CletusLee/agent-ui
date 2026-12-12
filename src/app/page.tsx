@@ -7,12 +7,14 @@ import ConnectionManager, {
 import ConnectionSource from '@/components/control/ConnectionSource'
 import ControlPlane from '@/components/control/ControlPlane'
 import './control.css'
-import { NavigationProvider, useWorkspaceRevision } from '@/control/useNavigate'
+import { NavigationProvider, useNavigate, useWorkspaceRevision } from '@/control/useNavigate'
+import { runsIssue, workspaceAccess, workspaceName } from '@/control/workspaceRoutes'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { ViewsProvider, MyViews, SharedView } from '@/views/SavedViews'
 import GlobalSearch from '@/search/GlobalSearch'
 import Sidebar from '@/components/chat/Sidebar/Sidebar'
 import { ChatArea } from '@/components/chat/ChatArea'
-import { Fragment, Suspense, useRef } from 'react'
+import { Fragment, Suspense, useEffect, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { previousResource, useStore } from '@/store'
 import WorkflowExplorer from '@/components/workflows/WorkflowExplorer'
@@ -39,6 +41,30 @@ const viewLabels = {
 
 type WorkspaceView = keyof typeof viewLabels
 
+function Unavailable({ title, reason }: { title: string; reason: string }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (!document.querySelector('[aria-modal=true]')) heading.current?.focus()
+  }, [])
+  return (
+    <main className="cp cp-page">
+      <section className="cp-panel mx-auto max-w-2xl p-5">
+        <h1 ref={heading} tabIndex={-1}>{title} unavailable</h1>
+        <p role="status" className="my-4">{reason}</p>
+        <div className="cp-flex flex-wrap">
+          <button className="cp-btn" onClick={() => void navigate(new URLSearchParams({ view: 'overview' }))}>
+            Open Overview
+          </button>
+          <button className="cp-btn" onClick={() => void navigate(new URLSearchParams({ view: 'system', system_section: 'capabilities' }))}>
+            Check capabilities
+          </button>
+        </div>
+      </section>
+    </main>
+  )
+}
+
 function Workspace() {
   const searchParams = useSearchParams()
   const revision = useWorkspaceRevision()
@@ -64,6 +90,10 @@ function Workspace() {
     !previousResource(scope)
   const isConnected = isEndpointActive && ready
   const blocked = useStore((state) => state.blockedView !== null)
+  const caps = useCapabilities()
+  const access = workspaceAccess(activeView, caps)
+  const issue = access.reason || (activeView === 'runs' && runsIssue(searchParams, caps))
+  const title = workspaceName(activeView, caps) || viewLabels[activeView]
   return (
     <div className="agent-ui-shell relative flex h-screen min-h-0 overflow-hidden bg-background/80 supports-[height:100dvh]:h-dvh">
       <a
@@ -89,7 +119,7 @@ function Workspace() {
             >
               /
             </span>
-            <span className="truncate">{shared ? 'Shared view' : viewLabels[activeView]}</span>
+            <span className="truncate">{shared ? 'Shared view' : title}</span>
           </div>
           <div className="agent-ui-actions">
             <GlobalSearch />
@@ -125,6 +155,8 @@ function Workspace() {
             </main>
           ) : blocked ? (
             <HistoryPrompt />
+          ) : issue ? (
+            <Unavailable title={viewLabels[activeView]} reason={issue} />
           ) : (
             <Fragment key={`${authVersion}-${revision}`}>
               {activeView === 'overview' ? (

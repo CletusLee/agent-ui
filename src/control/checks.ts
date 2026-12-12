@@ -241,11 +241,7 @@ export function testSaved(row: Connection, only?: Source) {
         rows[index] = settlePending(withChecks(current, rows[index].checks))
         discardChecks(row.id)
       }
-      if (
-        source === 'config' &&
-        !check.pending &&
-        (activeId === row.id || check.status === 401)
-      ) {
+      if (!check.pending && (activeId === row.id || (source === 'config' && check.status === 401))) {
         commitConnections(rows, activeId, selectedId)
       } else {
         useStore.setState({ connections: rows })

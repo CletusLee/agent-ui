@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { BookOpen, ChevronRight, History, Wrench } from 'lucide-react'
 import { useQueryState } from 'nuqs'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { chatHistoryIssue } from '@/control/workspaceRoutes'
 
 import type { ChatMessage, ReferenceData, ToolCall } from '@/types/os'
 import { AgentMessage, UserMessage } from './MessageItem'
@@ -59,6 +61,8 @@ function Messages({ messages }: { messages: ChatMessage[] }) {
   const [session] = useQueryState('session')
   const [dbId] = useQueryState('db_id')
   const componentId = team || agent
+  const caps = useCapabilities()
+  const canOpenRun = !chatHistoryIssue(caps) && caps.allowed('runDetail')
 
   if (messages.length === 0) return <ChatBlankState />
 
@@ -70,7 +74,7 @@ function Messages({ messages }: { messages: ChatMessage[] }) {
 
         const references = message.extra_data?.references
         const reasoning = message.extra_data?.reasoning_steps
-        const runParams = componentId && session && message.run_id
+        const runParams = canOpenRun && componentId && session && message.run_id
           ? new URLSearchParams({
               view: 'runs', session_type: team ? 'team' : 'agent', component_id: componentId,
               session_id: session, run_id: message.run_id

@@ -118,6 +118,9 @@ imports['./views/conditions'] = load('views/conditions.ts')
 imports['./routes'] = load('api/routes.ts')
 const connections = load('control/connections.ts')
 imports['./control/connections'] = imports['./connections'] = connections
+imports['./control/capabilities'] = imports['./capabilities'] = load(
+  'control/capabilities.ts'
+)
 const files = load('control/connectionFile.ts')
 const store = (imports['@/store'] = load('store.ts'))
 imports['./transport'] = imports['@/control/transport'] = load(
@@ -335,4 +338,169 @@ test('CP-MOCK.02 Chat 401 invalidates credentials without inventing /config evid
   assert.equal(state.connections[0].token, '')
   assert.equal(state.connections[0].checks.config?.status, undefined)
   assert.equal(state.connections[0].checks.config?.time, undefined)
+})
+
+const get = (path, signal) =>
+  imports['./transport'].workspaceFetch(profile.baseUrl + path, {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + token },
+    signal
+  })
+async function connected() {
+  activate()
+  await checkConfig(valid, true)
+}
+
+test('CAP-02/03 shared reads have independent cancellation and no persistent response cache', async () => {
+  await connected()
+  let finish
+  respond = () =>
+    new Promise((resolve) => {
+      finish = resolve
+    })
+  const controller = new AbortController()
+  const first = get('/teams', controller.signal)
+  const second = get('/teams')
+  const status = () => store.useStore.getState().evidence.teams?.status
+  assert.equal(status(), 'checking')
+  oneRequest('GET', '/teams')
+  controller.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  assert.equal(calls[0].signal.aborted, false)
+  finish(Response.json([]))
+  assert.deepEqual(await (await second).json(), [])
+  assert.equal(status(), 'available')
+  const next = new AbortController()
+  const third = get('/teams', next.signal)
+  assert.equal(status(), 'checking')
+  next.abort()
+  finish(new Response(null, { status: 401 }))
+  await assert.rejects(third, { name: 'AbortError' })
+  assert.equal(status(), 'available')
+  assert.equal(calls.length, 2)
+  assert.equal(store.useStore.getState().authToken, token)
+})
+
+test('CAP-06 no extension probe, no request after explicit exclusion, no automatic replay', async () => {
+  await connected()
+  await assert.rejects(get('/factory/catalog'), /extension is off/)
+  assert.equal(calls.length, 0)
+  respond = () =>
+    Response.json(
+      { code: 'unsupported_operation', detail: 'private' },
+      { status: 501 }
+    )
+  const error = await get('/workflows')
+  assert.equal(await error.text(), '')
+  await assert.rejects(get('/workflows'), /explicitly excludes/)
+  oneRequest('GET', '/workflows')
+  store.resetEvidence()
+  assert.equal(calls.length, 1)
+  respond = () => Response.json([])
+  await get('/workflows')
+  assert.equal(store.useStore.getState().evidence.workflows.status, 'available')
+  assert.equal(calls.length, 2)
+})
+
+test('CAP-09 delayed reads, including 401, cannot cross a revision, address, profile or re-check', async () => {
+  for (const change of [
+    { revision: 2, token: 'new' },
+    { baseUrl: 'https://example.invalid' },
+    { id: 'another' },
+    null
+  ]) {
+    for (const http of [200, 401]) {
+      await connected()
+      let finish
+      respond = () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+      const late = get('/agents')
+      const current = { ...store.useStore.getState().connections[0], ...change }
+      if (change) store.commitConnections([current], current.id, current.id)
+      else store.resetEvidence()
+      assert(calls[0].signal.aborted)
+      finish(Response.json([{ id: 'previous' }], { status: http }))
+      await assert.rejects(late, { name: 'AbortError' })
+      assert.equal(store.useStore.getState().authToken, current.token)
+      assert.notEqual(
+        store.useStore.getState().evidence.agents?.status,
+        'available'
+      )
+    }
+  }
+})
+
+test('CAP-09 same URL upgrade invalidates old results, but a resource 404 and access denial stay local', async () => {
+  await connected()
+  respond = () => Response.json({ agno_version: '3.2.1' })
+  await get('/info')
+  respond = () => Response.json([])
+  await get('/agents')
+  respond = () => new Response(null, { status: 404 })
+  await get('/agents/missing')
+  respond = () => new Response(null, { status: 403 })
+  await get('/teams')
+  const evidence = () => store.useStore.getState().evidence
+  assert.equal(evidence().agentDetail.status, 'unknown')
+  assert.equal(evidence().agents.status, 'available')
+  assert.equal(evidence().teams.status, 'restricted')
+  respond = () => Response.json({ agno_version: 'new-test-version' })
+  await get('/info')
+  assert.equal(evidence().teams, undefined)
+  assert.equal(evidence().info.status, 'available')
+})
+
+test('CAP-08 refreshed DB configuration replaces stale no-storage hints in any response order', async () => {
+  const row = activate()
+  await checkConfig(
+    () => Response.json({ agents: [], session: { dbs: [] } }),
+    true
+  )
+  const evidence = () => store.useStore.getState().evidence
+  assert.equal(evidence().sessions.status, 'notConfigured')
+  store.resetEvidence()
+  let release
+  respond = () => {
+    const path = new URL(calls.at(-1).url).pathname
+    if (path === '/health') return Response.json({ status: 'ok' })
+    if (path === '/info') return Response.json({ agno_version: '3.2.1' })
+    return new Promise((resolve) => {
+      release = resolve
+    })
+  }
+  const pending = testSaved(store.useStore.getState().connections[0])
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(evidence().config.status, 'checking')
+  release(
+    Response.json({ agents: [], session: { dbs: [{ db_id: 'new-db' }] } })
+  )
+  await pending
+  assert.equal(store.useStore.getState().activeId, row.id)
+  assert.equal(evidence().sessions, undefined)
+  assert.equal(evidence().history, undefined)
+  assert.equal(evidence().compare, undefined)
+  assert.equal(calls.length, 3)
+})
+
+test('CAP-03 a denied submission affects only the requested component and clears on re-check', async () => {
+  await connected()
+  const send = (id) =>
+    imports['./transport'].workspaceFetch(
+      profile.baseUrl + '/agents/' + id + '/runs',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token }
+      }
+    )
+  respond = () => new Response(null, { status: 403 })
+  await send('first')
+  await assert.rejects(send('first'), /Access denied/)
+  respond = () => Response.json({})
+  await send('second')
+  assert.equal(calls.length, 2)
+  store.resetEvidence()
+  await send('first')
+  assert.equal(calls.length, 3)
 })

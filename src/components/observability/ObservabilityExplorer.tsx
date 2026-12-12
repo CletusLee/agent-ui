@@ -1,6 +1,7 @@
 'use client'
 
-import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { SourceUnavailable, useDatabaseOptions } from '../control/WorkspaceSource'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   parseAsInteger,
@@ -20,7 +21,6 @@ import {
 
 import {
   getMetricsAPI,
-  getSessionDatabaseOptionsAPI,
   getTraceDetailsAPI,
   getTracesAPI,
   getTraceSessionStatsAPI
@@ -55,6 +55,7 @@ const EVALUATION_TABS = [
   { id: 'native', label: 'AgentOS Evaluations', Icon: ListChecks },
   { id: 'experiments', label: 'Langfuse A/B Comparison', Icon: GitCompareArrows }
 ] as const
+const sourceKey = { native: 'evaluations', experiments: 'experiments' } as const
 const PAGE_SIZE = 10
 const TRACE_QUERY = {
   trace_page: parseAsInteger.withDefault(1),
@@ -81,12 +82,23 @@ const getDefaultRange = () => {
 }
 
 const ObservabilityExplorer = () => {
-  const hasExperiments = useExtension('experiments')
+  const caps = useCapabilities()
+  const evaluationTabs = EVALUATION_TABS.filter(({ id }) => caps.visible(sourceKey[id]))
+    .map((tab) => ({ ...tab, unavailable: caps.allowed(sourceKey[tab.id]) ? undefined : caps.reason(sourceKey[tab.id]) }))
+  const tabs = OBSERVABILITY_TABS.filter(({ id }) => id === 'evals' ? evaluationTabs.length : caps.visible(id))
+    .map((tab) => ({
+      ...tab,
+      unavailable: tab.id === 'evals'
+        ? evaluationTabs.some((item) => !item.unavailable) ? undefined : caps.reason('evaluations')
+        : caps.allowed(tab.id) ? undefined : caps.reason(tab.id)
+    }))
+  const [defaultView] = useState(() => tabs.find((tab) => !tab.unavailable)?.id ?? 'traces')
+  const [defaultSource] = useState(() => evaluationTabs.find((tab) => !tab.unavailable)?.id ?? 'native')
   const { selectedEndpoint, authVersion, authToken, isEndpointActive } = useStore()
   const [dbId, setDbId] = useQueryState('db_id')
-  const [view, setView] = useQueryState(
+  const [viewQuery, setView] = useQueryState(
     'observability_view',
-    parseAsStringEnum(OBSERVABILITY_TABS.map((tab) => tab.id)).withDefault('traces').withOptions({ history: 'push' })
+    parseAsStringEnum(OBSERVABILITY_TABS.map((tab) => tab.id)).withOptions({ history: 'push' })
   )
   const [evaluationSource, setEvaluationSource] = useQueryState(
     'eval_source',
@@ -94,9 +106,7 @@ const ObservabilityExplorer = () => {
   )
   const [experimentA] = useQueryState('experiment_a')
   const [experimentB] = useQueryState('experiment_b')
-  const source = evaluationSource || (experimentA || experimentB ? 'experiments' : 'native')
   const workspaceRef = useRef<HTMLElement>(null)
-  const activePanel = view === 'evals' ? source : view
   const [{
     trace_page: pageQuery,
     trace_run_id: runQuery,
@@ -107,6 +117,14 @@ const ObservabilityExplorer = () => {
   }, setTraceQuery] = useQueryStates(TRACE_QUERY, { history: 'push' })
   const [evaluationPageQuery, setEvaluationPageQuery] = useQueryState('eval_page', parseAsInteger.withDefault(1))
   const [evaluationRunQuery, setEvaluationRunQuery] = useQueryState('eval_run_id', parseAsString)
+  const source = evaluationSource || (experimentA || experimentB ? 'experiments' : evaluationRunQuery ? 'native' : defaultSource)
+  const view = viewQuery || (traceQuery || runQuery || sessionQuery || statusQuery ? 'traces'
+    : evaluationSource || experimentA || experimentB || evaluationRunQuery ? 'evals' : defaultView)
+  const activePanel = view === 'evals' ? source : view
+  const selected = view === 'evals' ? sourceKey[source] : view
+  const enabled = isEndpointActive && caps.allowed(selected)
+  const canReadStats = caps.allowed('traceStats')
+  const canReadDetail = caps.allowed('traceDetail')
   const defaultRange = getDefaultRange()
   const [{
     metrics_start: metricsStartQuery,
@@ -125,9 +143,6 @@ const ObservabilityExplorer = () => {
   const [metricsStartInput, setMetricsStartInput] = useState(metricsStartQuery || defaultRange.start)
   const [metricsEndInput, setMetricsEndInput] = useState(metricsEndQuery || defaultRange.end)
   const [metricsTableInput, setMetricsTableInput] = useState(metricsTableQuery || '')
-  const [databaseIds, setDatabaseIds] = useState<string[]>([])
-  const [databaseLoading, setDatabaseLoading] = useState(true)
-  const [databaseError, setDatabaseError] = useState<string | null>(null)
   const [traces, setTraces] = useState<TracePage | null>(null)
   const [tracesScope, setTracesScope] = useState('')
   const [tracesLoading, setTracesLoading] = useState(false)
@@ -166,30 +181,8 @@ const ObservabilityExplorer = () => {
   const appliedEndDate = metricsEndQuery || defaultRange.end
   const currentMetricsScope = JSON.stringify([selectedEndpoint, authVersion, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, metricsRetryKey, refreshKey])
 
-  useEffect(() => {
-    if (!isEndpointActive) {
-      setDatabaseIds([])
-      setDatabaseError(null)
-      setDatabaseLoading(false)
-      return
-    }
-    const controller = new AbortController()
-    setDatabaseLoading(true)
-    setDatabaseError(null)
-    getSessionDatabaseOptionsAPI(selectedEndpoint, authToken, controller.signal)
-      .then((ids) => {
-        if (!controller.signal.aborted) setDatabaseIds(ids)
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          setDatabaseError(reason instanceof Error ? reason.message : 'Unable to load databases.')
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setDatabaseLoading(false)
-      })
-    return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey])
+  const showDatabase = enabled && selected !== 'experiments'
+  const databases = useDatabaseOptions(showDatabase, refreshKey)
 
   useEffect(() => {
     setRunFilter(runQuery || '')
@@ -203,7 +196,7 @@ const ObservabilityExplorer = () => {
   }, [metricsStartQuery, metricsEndQuery])
 
   useEffect(() => {
-    if (!isEndpointActive || view !== 'traces') {
+    if (!enabled || view !== 'traces') {
       setTracesLoading(false)
       return
     }
@@ -227,6 +220,7 @@ const ObservabilityExplorer = () => {
     )
       .then((response) => {
         if (controller.signal.aborted) return
+        if (!response.meta) throw new Error('AgentOS returned invalid trace pagination.')
         const containsOtherTrace = response.data.some(trace =>
           (dbId && 'db_id' in trace && trace.db_id !== dbId) ||
           (runQuery && trace.run_id !== runQuery) ||
@@ -248,10 +242,10 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setTracesLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, runQuery, sessionQuery, statusQuery, page, refreshKey, listScope])
+  }, [selectedEndpoint, authToken, enabled, view, dbId, runQuery, sessionQuery, statusQuery, page, refreshKey, listScope])
 
   useEffect(() => {
-    if (!isEndpointActive || view !== 'traces') {
+    if (!enabled || !canReadStats || view !== 'traces') {
       setSessionStats(null)
       setSessionStatsError(null)
       return
@@ -262,6 +256,7 @@ const ObservabilityExplorer = () => {
     setSessionStats(null)
     getTraceSessionStatsAPI(selectedEndpoint, dbId || undefined, authToken, controller.signal)
       .then((response) => {
+        if (!Array.isArray(response?.data) || !response.meta) throw new Error('AgentOS returned invalid trace statistics.')
         if (!controller.signal.aborted) setSessionStats(response)
       })
       .catch((reason: unknown) => {
@@ -270,10 +265,10 @@ const ObservabilityExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, refreshKey, statsRetry, currentStatsScope])
+  }, [selectedEndpoint, authToken, enabled, canReadStats, view, dbId, refreshKey, statsRetry, currentStatsScope])
 
   useEffect(() => {
-    if (!isEndpointActive || view !== 'traces' || !traceQuery) {
+    if (!enabled || !canReadDetail || view !== 'traces' || !traceQuery) {
       setTraceDetail(null)
       setTraceDetailError(null)
       setTraceDetailLoading(false)
@@ -318,10 +313,10 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setTraceDetailLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, exactRecord, traceQuery, dbId, runQuery, sessionQuery, statusQuery, refreshKey, detailRetry, currentDetailScope])
+  }, [selectedEndpoint, authToken, enabled, canReadDetail, view, exactRecord, traceQuery, dbId, runQuery, sessionQuery, statusQuery, refreshKey, detailRetry, currentDetailScope])
 
   useEffect(() => {
-    if (!isEndpointActive || view !== 'metrics') {
+    if (!enabled || view !== 'metrics') {
       setMetricsScope('')
       setMetricsLoading(false)
       return
@@ -349,6 +344,8 @@ const ObservabilityExplorer = () => {
       controller.signal
     )
       .then((response) => {
+        if (!Array.isArray(response?.metrics) || !response.metrics.every((row) => typeof row?.date === 'string'))
+          throw new Error('AgentOS returned invalid daily metrics.')
         if (!controller.signal.aborted) setMetrics(response)
       })
       .catch((reason: unknown) => {
@@ -360,18 +357,18 @@ const ObservabilityExplorer = () => {
         if (!controller.signal.aborted) setMetricsLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, currentMetricsScope])
+  }, [selectedEndpoint, authToken, enabled, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, currentMetricsScope])
 
   const retryCurrentView = () => setRefreshKey((value) => value + 1)
   useSearchDatabase(dbId)
-  const indexedDetail = detailScope === currentDetailScope && traceDetail && 'trace_id' in traceDetail
+  const indexedDetail = enabled && canReadDetail && detailScope === currentDetailScope && traceDetail && 'trace_id' in traceDetail
     ? traceDetail : null
-  const indexedTraces = tracesScope === listScope ? traces?.data ?? [] : []
+  const indexedTraces = enabled && tracesScope === listScope ? traces?.data ?? [] : []
   useSearchIndex('trace', [...indexedTraces, ...(indexedDetail ? [indexedDetail] : [])].map((item) => ({
     id: item.trace_id, run: item.run_id, session: item.session_id
   })), {
     db: dbId, currentId: indexedDetail?.trace_id,
-    status: view !== 'traces' ? 'idle' : sourceStatus(tracesScope !== listScope || tracesLoading, tracesError)
+    status: !enabled || view !== 'traces' ? 'idle' : sourceStatus(tracesScope !== listScope || tracesLoading, tracesError)
   })
   const applyTraceFilters = () => {
     void setTraceQuery({
@@ -415,7 +412,7 @@ const ObservabilityExplorer = () => {
   }
 
   const availableDatabaseIds = Array.from(
-    new Set([...databaseIds, ...(dbId ? [dbId] : [])])
+    new Set([...databases.ids, ...(dbId ? [dbId] : [])])
   ).sort((left, right) => left.localeCompare(right))
   const activeDbLabel = dbId || 'AgentOS default'
   const chooseDatabase = (next: string) => {
@@ -444,44 +441,49 @@ const ObservabilityExplorer = () => {
               <h1 className="text-primary">Observability</h1>
               <p className="mt-1.5 text-sm text-muted">Inspect traces, review metrics, and compare evaluation results.</p>
             </div>
-            {(view === 'traces' || view === 'metrics') && <SaveViewButton />}
-            <div className={`${styles.scope} flex min-w-0 items-end gap-2`}>
-              <label className="block min-w-0 flex-1 text-xs font-medium text-muted">
+            {enabled && (view === 'traces' || view === 'metrics') && <SaveViewButton />}
+            {enabled && <div className={`${showDatabase ? styles.scope : ''} flex min-w-0 items-end gap-2`}>
+              {showDatabase && <label className="block min-w-0 flex-1 text-xs font-medium text-muted">
                 <span className="flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" />AgentOS Database</span>
                 <select
                   value={dbId || ''}
-                  disabled={databaseLoading}
+                  disabled={databases.loading}
                   onChange={(event) => chooseDatabase(event.target.value)}
                   className="mt-1 h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs text-primary"
                 >
                   <option value="">AgentOS default</option>
                   {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
                 </select>
-              </label>
+              </label>}
               <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
                 <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
               </Button>
-            </div>
+            </div>}
           </header>
           <ObserveTabs
             id="observe"
             label="Observability views"
-            tabs={OBSERVABILITY_TABS}
+            tabs={tabs}
             selected={view}
             onSelect={(next) => { if (next !== view) void setView(next) }}
           />
         </div>
         <div className="min-w-0 space-y-3 pb-6 pt-4">
-          {databaseError && (
+          {showDatabase && databases.error && (
             <p role="status" className="break-words text-xs text-muted">
-              Database list unavailable. Current scope: {activeDbLabel}. {databaseError}
+              Database list unavailable. Current scope: {activeDbLabel}. {databases.error}{' '}
+              <button className="underline" onClick={databases.retry}>Retry database list</button>
             </p>
           )}
           {!isEndpointActive && (
             <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted">Connect to AgentOS to load observability data.</p>
           )}
-          <ObserveTabPanel id="observe" value="traces" active={view === 'traces'}>
-            {isEndpointActive && (
+          {isEndpointActive && !enabled && <SourceUnavailable source={selected} />}
+          {enabled && caps.status(selected) === 'notConfigured' && (
+            <p role="status" className="text-sm text-muted">{caps.reason(selected)}</p>
+          )}
+          <ObserveTabPanel id="observe" value="traces" active={enabled && view === 'traces'}>
+            {enabled && (
               <TraceWorkbench
                 page={tracesScope === listScope ? traces : null}
                 loading={tracesScope !== listScope || tracesLoading}
@@ -521,8 +523,8 @@ const ObservabilityExplorer = () => {
               />
             )}
           </ObserveTabPanel>
-          <ObserveTabPanel id="observe" value="metrics" active={view === 'metrics'}>
-            {isEndpointActive && (
+          <ObserveTabPanel id="observe" value="metrics" active={enabled && view === 'metrics'}>
+            {enabled && (
               <MetricsDashboard
                 result={metricsScope === currentMetricsScope ? metrics : null}
                 dbId={dbId}
@@ -544,18 +546,18 @@ const ObservabilityExplorer = () => {
               />
             )}
           </ObserveTabPanel>
-          <ObserveTabPanel id="observe" value="evals" active={view === 'evals'}>
+          <ObserveTabPanel id="observe" value="evals" active={view === 'evals' && evaluationTabs.length > 0}>
             <div className="mb-4">
               <ObserveTabs
                 id="evaluation"
                 label="Evaluation sources"
-                tabs={EVALUATION_TABS.filter(tab => hasExperiments || tab.id !== 'experiments')}
+                tabs={evaluationTabs}
                 selected={source}
                 onSelect={(next) => { if (next !== source) void setEvaluationSource(next) }}
               />
             </div>
-            <ObserveTabPanel id="evaluation" value="native" active={source === 'native'}>
-              {isEndpointActive && (
+            <ObserveTabPanel id="evaluation" value="native" active={enabled && source === 'native'}>
+              {enabled && (
                 <EvaluationPanel
                   dbId={dbId}
                   refreshKey={refreshKey}
@@ -568,8 +570,8 @@ const ObservabilityExplorer = () => {
                 />
               )}
             </ObserveTabPanel>
-            <ObserveTabPanel id="evaluation" value="experiments" active={source === 'experiments'}>
-              {!hasExperiments ? <p>Experiment comparison requires the optional experiments endpoints. Choose native evaluations to continue.</p> : isEndpointActive && <ExperimentComparePanel refreshKey={refreshKey} />}
+            <ObserveTabPanel id="evaluation" value="experiments" active={enabled && source === 'experiments'}>
+              <ExperimentComparePanel refreshKey={refreshKey} />
             </ObserveTabPanel>
           </ObserveTabPanel>
         </div>

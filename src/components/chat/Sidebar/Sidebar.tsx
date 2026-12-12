@@ -3,9 +3,10 @@ import { Button } from '@/components/ui/button'
 import { ModeSelector } from '@/components/chat/Sidebar/ModeSelector'
 import { EntitySelector } from '@/components/chat/Sidebar/EntitySelector'
 import useChatActions from '@/hooks/useChatActions'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 import {
-  getCanonicalViewQuery, ROUTE_QUERY_KEYS, ROUTE_QUERY_RESET,
+  getCanonicalViewQuery, ROUTE_QUERY_KEYS, ROUTE_QUERY_RESET, workspaceAccess, workspaceName,
   type RouteQueryKey, type RouteQueryValues, type WorkspaceView
 } from '@/control/workspaceRoutes'
 import { useStore } from '@/store'
@@ -48,6 +49,7 @@ const NewChatButton = ({
 type WorkspaceNavItem = {
   id: WorkspaceView
   label: string
+  compactLabel?: string
   Icon: LucideIcon
 }
 
@@ -58,7 +60,7 @@ const EXPANDED_NAV_GROUPS: Array<{ label?: string; items: WorkspaceNavItem[] }> 
     items: [
       { id: 'chat', label: 'Chat', Icon: Bot },
       { id: 'workflows', label: 'Workflows', Icon: Workflow },
-      { id: 'runs', label: 'Runs', Icon: History }
+      { id: 'runs', label: 'Runs', compactLabel: 'Sessions and runs', Icon: History }
     ]
   },
   {
@@ -73,7 +75,7 @@ const EXPANDED_NAV_GROUPS: Array<{ label?: string; items: WorkspaceNavItem[] }> 
     label: 'Observe & Operate',
     items: [
       { id: 'observability', label: 'Observe', Icon: Activity },
-      { id: 'system', label: 'System', Icon: Settings2 },
+      { id: 'system', label: 'System', compactLabel: 'System and integrations', Icon: Settings2 },
       { id: 'control', label: 'Control Plane', Icon: Network }
     ]
   }
@@ -117,6 +119,25 @@ const Sidebar = () => {
   const [routeQuery, setRouteQuery] = useQueryStates(ROUTE_QUERY_PARSERS, { history: 'replace' })
   const routeQueryState = JSON.stringify(routeQuery)
   const shared = routeQuery.shared_view !== null
+  const caps = useCapabilities()
+  const chat = workspaceAccess('chat', caps)
+  const groups = EXPANDED_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.flatMap((item) => {
+      const access = workspaceAccess(item.id, caps)
+      if (!access.visible) return []
+      const label = item.id === 'agents' && !caps.visible('agents') ? 'Teams' : item.label
+      return [{ ...item, ...access, label }]
+    })
+  })).filter((group) => group.items.length)
+  const focused = useRef<WorkspaceView | null>(null)
+  useEffect(() => {
+    const id = focused.current
+    if (id && !workspaceAccess(id, caps).allowed && document.activeElement === document.body) {
+      focused.current = null
+      sidebarToggleRef.current?.focus()
+    }
+  }, [caps])
 
   useEffect(() => {
     const views = [
@@ -219,8 +240,8 @@ const Sidebar = () => {
   useEffect(() => {
     setIsMounted(true)
 
-    if (!shared && hydrated && isEndpointActive && activeView === 'chat' && blockedView!=='chat') void initializeRef.current()
-  }, [shared, authVersion, activeView, isEndpointActive, hydrated, blockedView])
+    if (!shared && chat.allowed && hydrated && isEndpointActive && activeView === 'chat' && blockedView!=='chat') void initializeRef.current()
+  }, [shared, authVersion, activeView, isEndpointActive, hydrated, blockedView, chat.allowed])
 
   const handleNewChat = async () => {
     if (!(await prepareForTransition('starting a new chat'))) return
@@ -270,28 +291,19 @@ const Sidebar = () => {
           aria-label="Workspace"
           className="agent-ui-icon-nav mt-10 flex flex-col items-center gap-2"
         >
-          {[
-            { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-            { id: 'chat', label: 'Chat', Icon: Bot },
-            { id: 'workflows', label: 'Workflows', Icon: Workflow },
-            { id: 'runs', label: 'Sessions and runs', Icon: History },
-            { id: 'agents', label: 'Agents', Icon: Users },
-            { id: 'tools', label: 'Tools, Skills and Models', Icon: Wrench },
-            { id: 'data', label: 'Knowledge, Memory and Learnings', Icon: Database },
-            { id: 'observability', label: 'Traces and metrics', Icon: Activity },
-            { id: 'system', label: 'System and integrations', Icon: Settings2 },
-            { id: 'control', label: 'Control Plane', Icon: Network }
-          ].map(({ id, label, Icon: ItemIcon }) => (
+          {groups.flatMap((group) => group.items).map(({ id, label, compactLabel, Icon: ItemIcon, allowed, reason }) => (
             <Button
               key={id}
               type="button"
               variant="ghost"
               size="icon"
-              title={label}
-              aria-label={label}
+              title={reason || compactLabel || label}
+              aria-label={compactLabel || (id === 'tools' && workspaceName(id, caps)) || label}
+              disabled={!allowed}
+              onFocus={() => { focused.current = id }}
               aria-pressed={activeView === id}
               aria-current={activeView === id ? 'page' : undefined}
-              onClick={() => selectView(id as typeof activeView)}
+              onClick={() => selectView(id)}
               className={`size-9 rounded-xl ${activeView === id ? 'bg-accent text-primary' : 'text-muted'}`}
             >
               <ItemIcon className="size-4" />
@@ -308,7 +320,7 @@ const Sidebar = () => {
       >
         <SidebarHeader />
         <nav aria-label="Workspace" className="mt-5 space-y-3 font-sans">
-          {EXPANDED_NAV_GROUPS.map((group) => (
+          {groups.map((group) => (
             <div key={group.label ?? 'overview'} role="group" aria-label={group.label ?? 'Overview'}>
               {group.label && (
                 <div className="mb-1 px-3 font-mono text-[10px] font-semibold uppercase tracking-[.12em] text-[#a4b6c6]">
@@ -316,10 +328,13 @@ const Sidebar = () => {
                 </div>
               )}
               <div className="grid grid-cols-1 gap-0.5">
-                {group.items.map(({ id, label, Icon: ItemIcon }) => (
+                {group.items.map(({ id, label, Icon: ItemIcon, allowed, reason }) => (
                   <Button
                     key={id}
                     variant="ghost"
+                    disabled={!allowed}
+                    title={reason || undefined}
+                    onFocus={() => { focused.current = id }}
                     onClick={() => selectView(id)}
                     aria-pressed={activeView === id}
                     aria-current={activeView === id ? 'page' : undefined}
@@ -333,15 +348,15 @@ const Sidebar = () => {
             </div>
           ))}
         </nav>
-        <NewChatButton
-          disabled={isStopping || (messages.length === 0 && !routeQuery.session)}
+        {chat.visible && <NewChatButton
+          disabled={!chat.allowed || isStopping || (messages.length === 0 && !routeQuery.session)}
           onClick={() => void handleNewChat()}
-        />
+        />}
         {isMounted && (
           <>
             <Switcher sidebar onManage={isCompact ? closeCompactSidebar : undefined} />
             <AuthToken />
-            {!shared && isEndpointActive && activeView === 'chat' && blockedView!=='chat' && (
+            {!shared && chat.allowed && isEndpointActive && activeView === 'chat' && blockedView!=='chat' && (
               <>
                 <motion.div
                   className="flex w-full flex-col items-start gap-2"
@@ -364,7 +379,7 @@ const Sidebar = () => {
                   ) : (
                     <>
                       <ModeSelector />
-                      <EntitySelector />
+                      <EntitySelector retry={() => void initialize()} />
                       {selectedModel && (routeQuery.agent || routeQuery.team) && (
                         <ModelDisplay model={selectedModel} />
                       )}

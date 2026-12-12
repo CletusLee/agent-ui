@@ -1,6 +1,8 @@
 'use client'
 
 import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
+import { recordRunResult } from '@/control/transport'
 import { cursorPrefix, useStore } from '@/store'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { AlertCircle, LoaderCircle, Play, Workflow as WorkflowIcon } from 'lucide-react'
@@ -119,7 +121,11 @@ const WorkflowRunLauncher = ({
   onViewGraph
 }: WorkflowRunLauncherProps) => {
   const hasWorkItems = useExtension('work-items')
+  const restriction = useRunRestriction('workflow', workflowId)
+  const canSubmit = useCapabilities().allowed('workflowRun') && !restriction
   const scope = useStore(state => state.scope)
+  const submission = useRef<AbortSignal | null>(null)
+  const stepFailed = useRef(false)
   const [message, setMessage] = useState('')
   const [workItems, setWorkItems] = useState<FactoryWorkItem[]>([])
   const [workItemsLoading, setWorkItemsLoading] = useState(true)
@@ -300,6 +306,13 @@ const WorkflowRunLauncher = ({
       authoritativeRunResponse ||
       workflowLifecycleEvents.has(eventName)
     )
+    if (submission.current) {
+      if (/(Error|Failed)$/.test(eventName)) stepFailed.current = true
+      if (isRootRunEvent && (eventName === 'WorkflowCompleted' || eventName === 'WorkflowError')) {
+        recordRunResult(submission.current, 'workflowRun', !stepFailed.current)
+        submission.current = null
+      }
+    }
     const runContext: RunContext = {
       runId:
         previousContext.runId ||
@@ -579,7 +592,7 @@ const WorkflowRunLauncher = ({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (submitLock.current || !message.trim()) return
+    if (submitLock.current || !message.trim() || !canSubmit) return
     setError('')
     setFormError('')
 
@@ -615,6 +628,8 @@ const WorkflowRunLauncher = ({
     setPhase('submitting')
     setReceipt({ ...EMPTY_RECEIPT, sessionId: sessionId.trim() })
     try {
+      submission.current = useStore.getState().evidenceScope.signal
+      stepFailed.current = false
       const response = await createWorkflowRunAPI(
         endpoint,
         workflowId,
@@ -994,7 +1009,7 @@ const WorkflowRunLauncher = ({
 
           <div className="flex flex-wrap gap-2">
             {(phase === 'idle' || phase === 'rejected') && (
-              <Button type="submit" disabled={!message.trim() || busy}>
+              <Button type="submit" disabled={!message.trim() || busy || !canSubmit}>
                 <Play className="size-3.5" /> Run once
               </Button>
             )}

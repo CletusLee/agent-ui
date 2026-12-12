@@ -1,6 +1,7 @@
 'use client'
 
 import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   AlertCircle,
@@ -455,6 +456,9 @@ const StepRelationshipsPanel = ({
 const WorkflowExplorer = () => {
   const hasRevision = useExtension('revision')
   const hasWorkflows = useExtension('workflows')
+  const caps = useCapabilities()
+  const hasHistory = caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
+  const canReadGraph = caps.allowed('workflowDetail')
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
   const [{ factory_kind: workflowKindQuery, factory_id: workflowIdQuery }, setWorkflowQuery] = useQueryStates({
     factory_kind: parseAsString,
@@ -504,8 +508,10 @@ const WorkflowExplorer = () => {
     ? workflows.find((workflow) => workflow.id === requestedWorkflowId)
     : workflows[0]
   const selectedWorkflowId = selectedSummary?.id || ''
+  const restriction = useRunRestriction('workflow', selectedWorkflowId)
+  const canLaunch = caps.allowed('workflowRun') && !restriction
   const definition = isEndpointActive && loadedDefinition?.id === selectedWorkflowId ? loadedDefinition : null
-  const execution = useWorkflowExecution(selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, definition?.steps || EMPTY_STEPS, definition?.revision)
+  const execution = useWorkflowExecution(selectedEndpoint, authToken, isEndpointActive && hasHistory, selectedWorkflowId, definition?.steps || EMPTY_STEPS, definition?.revision)
   const [isWideViewport, setIsWideViewport] = useState(false)
   const detailsPanelRef = useRef<HTMLElement>(null)
   const closeDetailsButtonRef = useRef<HTMLButtonElement>(null)
@@ -675,7 +681,10 @@ const WorkflowExplorer = () => {
       } else return
       setDefinitionLoading(false)
     }
-    getWorkflowRuntimeDetailsAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
+    if (!canReadGraph) {
+      failure = 'Native graph unavailable for this deployment.'
+      update()
+    } else getWorkflowRuntimeDetailsAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
       .then(data => { native = data }, error => { failure = error.message || 'Runtime unavailable.' })
       .then(update)
     if (hasWorkflows) {
@@ -685,7 +694,7 @@ const WorkflowExplorer = () => {
     }
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, hasWorkflows, definitionRetry])
+  }, [selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, hasWorkflows, definitionRetry, canReadGraph])
 
   const handleSelectStep = (step: WorkflowStepDefinition, path: string) => {
     const activeElement = document.activeElement
@@ -904,13 +913,13 @@ const WorkflowExplorer = () => {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
+                {caps.visible('workflowRun') && <Button
                   id="start-workflow-run"
                   type="button"
                   size="sm"
                   aria-expanded={launcherOpen && !launcher?.initialRun}
                   aria-controls={launcherOpen ? 'workflow-run-launcher' : undefined}
-                  disabled={!isEndpointActive || launcherOpen}
+                  disabled={!isEndpointActive || launcherOpen || !canLaunch}
                   onClick={event => {
                     launcherTriggerRef.current = event.currentTarget
                     setLauncher({
@@ -922,7 +931,8 @@ const WorkflowExplorer = () => {
                 >
                   <Play aria-hidden="true" className="size-3.5" />
                   Run workflow
-                </Button>
+                </Button>}
+                {!canLaunch && <p className="text-xs text-muted">{restriction || caps.reason('workflowRun')}</p>}
                 {managedRun && (
                   <Button
                     type="button"
@@ -955,10 +965,10 @@ const WorkflowExplorer = () => {
                 initialRun={launcher.initialRun}
                 onClose={closeLauncher}
                 onRunIdentified={({ sessionId, runId }) => {
-                  execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
+                  if (hasHistory) execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
                 }}
                 onViewGraph={({ sessionId, runId }) => {
-                  execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
+                  if (hasHistory) execution.inspectLaunchedRun(sessionId, runId, launcher.dbId)
                   setWorkflowView('graph')
                   setLauncher(null)
                   requestAnimationFrame(() => {
@@ -969,7 +979,10 @@ const WorkflowExplorer = () => {
                 }}
               />
             )}
-            <WorkflowRunSelector execution={execution} />
+            {hasHistory ? <WorkflowRunSelector execution={execution} /> :
+              <p className="my-3 text-sm text-muted">{caps.reason('sessions')}</p>}
+            {hasHistory && !caps.allowed('history') && <p>{caps.reason('history')}</p>}
+            {hasHistory && !caps.allowed('runDetail') && <p>{caps.reason('runDetail')}</p>}
             <div className={`grid min-w-0 items-start gap-4 ${canvasExpanded ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_clamp(14rem,26%,19rem)]'}`}>
               <div className="min-w-0">
                 <section className="overflow-hidden rounded-xl border border-primary/10 bg-card">
@@ -1031,7 +1044,7 @@ const WorkflowExplorer = () => {
                       </div>
                     )}
                   </WorkflowResultContext.Provider>
-                  <WorkflowRunContext execution={execution} stepCount={counts?.count ?? 0} onOpenRun={openRunDetails} />
+                  {hasHistory && <WorkflowRunContext execution={execution} stepCount={counts?.count ?? 0} onOpenRun={openRunDetails} />}
                 </section>
                 <WorkflowTimeline execution={execution} selectedPath={selectedPath} onSelect={handleSelectStep} />
                 <details className="mt-5 rounded-xl border border-primary/10 bg-accent p-4">

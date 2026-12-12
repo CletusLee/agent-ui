@@ -17,6 +17,8 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { SourceUnavailable } from '../control/WorkspaceSource'
 
 import type {
   TraceDetail,
@@ -768,9 +770,12 @@ function SpanWorkbench({
 }
 
 export default function TraceWorkbench(p: Props) {
+  const caps = useCapabilities()
+  const canReadDetail = caps.allowed('traceDetail')
+  const canReadStats = caps.allowed('traceStats')
   const [search, setSearch] = useState('')
   const [focusRequested, setFocus] = useState(false)
-  const focus = focusRequested && Boolean(p.selectedTraceId && p.detail)
+  const focus = canReadDetail && focusRequested && Boolean(p.selectedTraceId && p.detail)
   const query = search.trim().toLowerCase()
   const allTraces = p.page?.data || []
   const traces = allTraces.filter((trace) =>
@@ -868,10 +873,11 @@ export default function TraceWorkbench(p: Props) {
         <span>
           本頁錯誤 <b>{errors}</b>
         </span>
-        <span>
+        {canReadStats && <span>
           Sessions <b>{p.sessionStats?.meta.total_count ?? '—'}</b>
-        </span>
-        {p.statsError && (
+        </span>}
+        {!canReadStats && caps.visible('traceStats') && <span>{caps.reason('traceStats')}</span>}
+        {canReadStats && p.statsError && (
           <span role="status" className="min-w-0 break-words text-destructive">
             Session 統計失敗 · {p.statsError}{' '}
             <button
@@ -914,7 +920,8 @@ export default function TraceWorkbench(p: Props) {
             此 Session 的相關 Traces，不自動推測對應 Run。請選擇 Trace。
           </p>
         )}
-      <div className={styles.workbench} data-focus={focus}>
+      {!canReadDetail && (p.selectedTraceId || caps.visible('traceDetail')) && <SourceUnavailable source="traceDetail" />}
+      <div className={styles.workbench} data-focus={focus || !canReadDetail}>
         {!focus && (
           <section className={card} aria-label="原生 Traces">
             <div className="flex items-center justify-between gap-2 border-b border-border p-3">
@@ -946,6 +953,7 @@ export default function TraceWorkbench(p: Props) {
                       <button
                         type="button"
                         className={styles.traceItem}
+                        disabled={!canReadDetail}
                         aria-pressed={p.selectedTraceId === trace.trace_id}
                         onClick={() => p.onSelectTrace(trace.trace_id)}
                       >
@@ -1035,7 +1043,7 @@ export default function TraceWorkbench(p: Props) {
             )}
           </section>
         )}
-        <div className="min-w-0">
+        {canReadDetail && <div className="min-w-0">
           {p.detailLoading ? (
             <p role="status" className={`${card} p-6 text-sm text-muted`}>
               載入 Trace 詳情…
@@ -1068,7 +1076,7 @@ export default function TraceWorkbench(p: Props) {
               選擇 Trace 查看詳情。
             </p>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   )

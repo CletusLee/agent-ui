@@ -5,6 +5,8 @@ import { Bot, Database, MessageSquare, Users } from 'lucide-react'
 import { parseAsString, useQueryStates } from 'nuqs'
 
 import { useStore } from '@/store'
+import { chatHistoryIssue } from '@/control/workspaceRoutes'
+import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
 import ChatInput from './ChatInput'
 import MessageArea from './MessageArea'
 
@@ -15,10 +17,19 @@ const ChatArea = () => {
     db_id: parseAsString,
     session: parseAsString
   })
-  const { agents, teams, isEndpointActive, isEndpointLoading, setMode, sessionsData } = useStore()
+  const { agents, teams, isEndpointActive, isEndpointLoading, setMode, sessionsData, messages, isStreaming } = useStore()
+  const caps = useCapabilities()
   const componentId = team || agent
   const component = (team ? teams : agents).find((item) => item.id === componentId)
-  const savedSession = sessionsData?.find((entry) => entry.session_id === session)
+  const directory = team ? 'teams' : 'agents'
+  const run = team ? 'teamRun' : 'agentRun'
+  const historyIssue = chatHistoryIssue(caps)
+  const hasHistory = Boolean(dbId && !historyIssue)
+  const staleSession = session && !hasHistory && !isStreaming && !messages.length
+  const savedSession = hasHistory && sessionsData?.find((entry) => entry.session_id === session)
+  const directoryFailed = !caps.allowed(directory) || ['error', 'restricted'].includes(caps.status(directory))
+  const restriction = useRunRestriction(team ? 'team' : 'agent', componentId)
+  const canRun = caps.allowed(run) && !restriction
   const model = [component?.model?.provider, component?.model?.model].filter(Boolean).join(' · ')
   const ChatIcon = team ? Users : agent ? Bot : MessageSquare
 
@@ -46,7 +57,7 @@ const ChatArea = () => {
             )}
           </div>
         </div>
-        {componentId && (dbId || session) && (
+        {componentId && hasHistory && (
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
             {dbId && (
               <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-primary/10 bg-primaryAccent/60 px-2 py-1" title={'Database: ' + dbId}>
@@ -56,16 +67,34 @@ const ChatArea = () => {
             )}
             {session && (
               <span className="min-w-0 break-all rounded-md border border-primary/10 bg-primaryAccent/60 px-2 py-1" title={'Session: ' + session}>
-                {savedSession?.session_name || session}
+                {(savedSession && savedSession.session_name) || session}
               </span>
             )}
           </div>
         )}
       </header>
 
+      {!isEndpointLoading && componentId && (!component || directoryFailed) ? (
+        <p className="p-3 text-sm" role="status">
+          {directoryFailed ? caps.reason(directory) : 'This component is no longer listed.'} Choose an available Agent or Team in the sidebar.
+        </p>
+      ) : component && !canRun ? (
+        <p className="p-3 text-sm" role="status">{restriction || caps.reason(run)}</p>
+      ) : !isEndpointLoading && (component || session) && !hasHistory ? (
+        <p className="p-3 text-xs text-muted" role="status">
+          {historyIssue || 'No session database is selected.'}{' '}
+          {staleSession
+            ? 'This conversation cannot be restored. Choose New Chat to start a live conversation.'
+            : 'Live chat is available. History may be lost on reload.'}
+        </p>
+      ) : null}
       <MessageArea />
       <div className="min-w-0 shrink-0 border-t border-primary/10 bg-card px-3 py-3 sm:px-6">
-        <ChatInput key={String(componentId || '')} canSend={Boolean(isEndpointActive && component) && !isEndpointLoading} />
+        <ChatInput
+          key={String(componentId || '')}
+          hasHistory={hasHistory}
+          canSend={Boolean(isEndpointActive && component && canRun) && !directoryFailed && !isEndpointLoading && !staleSession}
+        />
       </div>
     </main>
   )

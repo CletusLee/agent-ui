@@ -9,7 +9,7 @@ import { useQueryState } from 'nuqs'
 import { Paperclip, Send, Square, X } from 'lucide-react'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 
-const ChatInput = ({ canSend }: { canSend: boolean }) => {
+const ChatInput = ({ canSend, hasHistory }: { canSend: boolean; hasHistory: boolean }) => {
   const { chatInputRef } = useStore()
 
   const {
@@ -24,7 +24,6 @@ const ChatInput = ({ canSend }: { canSend: boolean }) => {
   const [teamId] = useQueryState('team')
   const [sessionId] = useQueryState('session')
   const [runId] = useQueryState('run_id')
-  const [dbId] = useQueryState('db_id')
   const [inputMessage, setInputMessage] = useState('')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [runInBackground, setRunInBackground] = useState(false)
@@ -110,7 +109,7 @@ const ChatInput = ({ canSend }: { canSend: boolean }) => {
       : messageText
     const formData = new FormData()
     formData.append('message', message)
-    formData.append('background', String(runInBackground && Boolean(dbId)))
+    formData.append('background', String(runInBackground && hasHistory))
     selectedFiles.forEach((file) => formData.append('files', file, file.name))
 
     setInputMessage('')
@@ -132,7 +131,7 @@ const ChatInput = ({ canSend }: { canSend: boolean }) => {
     const message = inputMessage
     setInputMessage('')
     try {
-      await continuePausedRun(message, runInBackground && Boolean(dbId))
+      await continuePausedRun(message, runInBackground && hasHistory)
     } catch (error) {
       setInputMessage(message)
       toast.error(
@@ -221,12 +220,12 @@ const ChatInput = ({ canSend }: { canSend: boolean }) => {
           <label className="inline-flex min-w-0 items-center gap-2 text-xs text-muted">
             <input
               type="checkbox"
-              checked={runInBackground && Boolean(dbId)}
+              checked={runInBackground && hasHistory}
               onChange={(event) => setRunInBackground(event.currentTarget.checked)}
-              disabled={!canSend || !dbId || isStreaming || isStopping || canResumeInterruptedRun}
+              disabled={!canSend || !hasHistory || isStreaming || isStopping || canResumeInterruptedRun}
               className="shrink-0 accent-brand"
             />
-            <span title={!dbId ? 'Requires a database on the selected component' : undefined}>Allow reconnection</span>
+            <span title={!hasHistory ? 'Requires session storage on the selected component' : undefined}>Allow reconnection</span>
           </label>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">

@@ -1,6 +1,8 @@
 'use client'
 
 import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import CapabilityInspector from './CapabilityInspector'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Boxes, Database, RefreshCw, Server, Settings2, Sparkles } from 'lucide-react'
 import { useQueryState } from 'nuqs'
@@ -28,6 +30,7 @@ import { systemReadStatus, systemRequestSignal } from '@/components/system/syste
 
 const SECTIONS = [
   { id: 'deployment', label: 'Deployment' },
+  { id: 'capabilities', label: 'Capabilities' },
   { id: 'integrations', label: 'Integrations' },
   { id: 'approvals', label: 'Approvals' },
   { id: 'schedules', label: 'Schedules' },
@@ -170,9 +173,17 @@ const ComponentList = ({
 )
 
 const SystemExplorer = () => {
+  const caps = useCapabilities()
+  const visible = (id: SectionId) => {
+    if (id === 'queue') return caps.visible('queue') || caps.visible('jobs')
+    if (id === 'management') return caps.visible('components') || caps.visible('serviceAccounts')
+    if (id === 'approvals' || id === 'schedules' || id === 'registry') return caps.visible(id)
+    return true
+  }
   const hasRevision = useExtension('revision')
   const { selectedEndpoint, authToken } = useStore()
-  const [sectionQuery] = useQueryState('system_section')
+  const [sectionQuery, setSectionQuery] = useQueryState('system_section', {history:'push'})
+  const inspecting = sectionQuery === 'capabilities'
   const [sectionSelection, setSectionSelection] = useState<SectionId | null>(null)
   const workspaceRef = useRef<HTMLElement>(null)
   const [health, setHealth] = useState<RequestState<AgentOSHealth>>(initialState)
@@ -219,63 +230,31 @@ const SystemExplorer = () => {
     setDeploymentCheckedAt(new Date().toLocaleString())
   }, [selectedEndpoint, authToken])
 
-  const loadConfig = useCallback(async (includeModelsSource = false) => {
+  const loadConfig = useCallback(async () => {
     configController.current?.abort()
     const controller = new AbortController()
     configController.current = controller
     const currentSequence = ++configSequence.current
+    const stale = () => controller.signal.aborted || currentSequence !== configSequence.current
     setConfig((current) => ({ status: 'loading', data: current.data }))
     setModels((current) => ({ status: 'loading', data: current.data }))
-    const modelProbe = includeModelsSource
-      ? getAgentOSModelsAPI(selectedEndpoint, authToken, controller.signal).then(
-          (data) => ({ status: 'success' as const, data }),
-          (error: unknown) => ({ status: 'error' as const, error })
-        )
-      : null
-
     try {
       const result = await getAgentOSConfigSummaryAPI(selectedEndpoint, authToken, systemRequestSignal(controller.signal))
-      if (controller.signal.aborted || currentSequence !== configSequence.current) return
+      if (stale()) return
       setConfig({ status: 'success', data: result })
-
       if (result.available_models !== undefined) {
         setModels({ status: 'success', data: result.available_models })
-        if (modelProbe) await modelProbe
-      } else if (modelProbe) {
-        const probe = await modelProbe
-        if (controller.signal.aborted || currentSequence !== configSequence.current) return
-        setModels((current) => probe.status === 'success'
-          ? { status: 'success', data: probe.data }
-          : { status: 'error', error: errorMessage(probe.error), data: current.data })
-      } else {
-        try {
-          const modelResult = await getAgentOSModelsAPI(selectedEndpoint, authToken, controller.signal)
-          if (controller.signal.aborted || currentSequence !== configSequence.current) return
-          setModels({ status: 'success', data: modelResult })
-        } catch (error) {
-          if (controller.signal.aborted || currentSequence !== configSequence.current) return
-          setModels((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
-        }
+        return
       }
     } catch (error) {
-      if (controller.signal.aborted || currentSequence !== configSequence.current) return
+      if (stale()) return
       setConfig((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
-      if (modelProbe) {
-        const probe = await modelProbe
-        if (controller.signal.aborted || currentSequence !== configSequence.current) return
-        setModels((current) => probe.status === 'success'
-          ? { status: 'success', data: probe.data }
-          : { status: 'error', error: errorMessage(probe.error), data: current.data })
-      } else {
-        try {
-          const modelResult = await getAgentOSModelsAPI(selectedEndpoint, authToken, controller.signal)
-          if (controller.signal.aborted || currentSequence !== configSequence.current) return
-          setModels({ status: 'success', data: modelResult })
-        } catch (modelError) {
-          if (controller.signal.aborted || currentSequence !== configSequence.current) return
-          setModels((current) => ({ status: 'error', error: errorMessage(modelError), data: current.data }))
-        }
-      }
+    }
+    try {
+      const result = await getAgentOSModelsAPI(selectedEndpoint, authToken, controller.signal)
+      if (!stale()) setModels({ status: 'success', data: result })
+    } catch (error) {
+      if (!stale()) setModels((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
     }
   }, [selectedEndpoint, authToken])
 
@@ -298,7 +277,7 @@ const SystemExplorer = () => {
   }, [selectedEndpoint, authToken, hasRevision])
 
   const load = useCallback(async () => {
-    await Promise.allSettled([loadDeployment(), loadConfig(true), loadRevision()])
+    await Promise.allSettled([loadDeployment(), loadConfig(), loadRevision()])
   }, [loadDeployment, loadConfig, loadRevision])
 
   const checkManagement = useCallback(async () => {
@@ -374,6 +353,7 @@ const SystemExplorer = () => {
   }, [selectedEndpoint, authToken])
 
   useEffect(() => {
+    if (inspecting) return
     void load()
     void checkManagement()
     return () => {
@@ -388,7 +368,7 @@ const SystemExplorer = () => {
       Object.values(managementRouteControllers.current).forEach((controller) => controller.abort())
       managementRouteControllers.current = {}
     }
-  }, [load, checkManagement])
+  }, [load, checkManagement, inspecting])
 
   const focusSection = useCallback((id: string | null) => {
     const matched = SECTIONS.find((section) => section.id === id)
@@ -401,7 +381,7 @@ const SystemExplorer = () => {
   }, [])
 
   useEffect(() => {
-    const locationChanged = () => focusSection(window.location.hash.slice(1) || sectionQuery)
+    const locationChanged = () => focusSection(sectionQuery || window.location.hash.slice(1))
     const frame = requestAnimationFrame(locationChanged)
     window.addEventListener('hashchange', locationChanged)
     window.addEventListener('popstate', locationChanged)
@@ -417,7 +397,8 @@ const SystemExplorer = () => {
   const configData = config.data
   const revisionData = revision.data
   const modelData = models.data ?? []
-  const componentCount = (items?: AgentOSConfigSummary['agents']) => items?.length ?? '—'
+  const componentCount = (key: 'agents' | 'teams' | 'workflows') =>
+    configData?.incomplete?.includes(key) ? '—' : configData?.[key].length ?? '—'
   const healthStatus = healthData?.status?.toUpperCase() || 'UNKNOWN'
   const deploymentErrors = [
     health.status === 'error' ? `/health failed: ${health.error}` : null,
@@ -437,20 +418,25 @@ const SystemExplorer = () => {
           <div className="min-w-0">
             <h1 className="text-primary">System &amp; integrations</h1>
             <p className="mt-1.5 text-sm text-muted">Inspect deployment health and read operational records.</p>
-            <p className="mt-1 break-all font-mono text-xs text-muted">{selectedEndpoint}</p>
+            {!inspecting && <p className="mt-1 break-all font-mono text-xs text-muted">{selectedEndpoint}</p>}
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => { void load(); void checkManagement(); setListsRefreshKey((value) => value + 1) }}>
+          {!inspecting && <Button type="button" variant="outline" size="sm" onClick={() => { void load(); void checkManagement(); setListsRefreshKey((value) => value + 1) }}>
             <RefreshCw className="size-3.5" /> Refresh all
-          </Button>
+          </Button>}
         </header>
 
         <nav aria-label="System sections" className="sticky top-0 z-10 mb-6 flex min-w-0 flex-wrap items-center gap-x-4 border-b border-border bg-background sm:gap-x-5">
-          {SECTIONS.map(({ id, label }) => (
+          {SECTIONS.filter(item => visible(item.id)).map(({ id, label }) => (
             <a
               key={id}
-              href={`#${id}`}
+              href={`/?view=system&system_section=${id}`}
               aria-current={sectionSelection === id ? 'location' : undefined}
-              onClick={() => requestAnimationFrame(() => focusSection(id))}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                event.preventDefault()
+                if (sectionQuery === id) focusSection(id)
+                else void setSectionQuery(id)
+              }}
               className="border-b-2 border-transparent px-1 py-2.5 text-sm font-semibold text-muted hover:text-brand aria-[current=location]:border-brand aria-[current=location]:text-brand"
             >
               {label}
@@ -458,7 +444,7 @@ const SystemExplorer = () => {
           ))}
         </nav>
 
-        <div className="min-w-0 space-y-7">
+        {inspecting ? <CapabilityInspector /> : <div className="min-w-0 space-y-7">
           <SystemSection id="deployment">
             <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
               <Panel title="AgentOS deployment" description="GET /health · GET /info" icon={Server} state={deploymentState} onRetry={() => void loadDeployment()}>
@@ -475,15 +461,16 @@ const SystemExplorer = () => {
 
               <Panel title="Registered components" description="Safe component names and IDs from GET /config" icon={Boxes} state={config} onRetry={() => void loadConfig()}>
                 <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-                  <Metric label="Agents" value={componentCount(configData?.agents)} />
-                  <Metric label="Teams" value={componentCount(configData?.teams)} />
-                  <Metric label="Workflows" value={componentCount(configData?.workflows)} />
+                  <Metric label="Agents" value={componentCount('agents')} />
+                  <Metric label="Teams" value={componentCount('teams')} />
+                  <Metric label="Workflows" value={componentCount('workflows')} />
                 </div>
                 <div className="space-y-2">
                   {configData && <>
-                    <ComponentList label="Agents" items={configData.agents} />
-                    <ComponentList label="Teams" items={configData.teams} />
-                    <ComponentList label="Workflows" items={configData.workflows} />
+                    {!configData.incomplete?.includes('agents') && <ComponentList label="Agents" items={configData.agents} />}
+                    {!configData.incomplete?.includes('teams') && <ComponentList label="Teams" items={configData.teams} />}
+                    {!configData.incomplete?.includes('workflows') && <ComponentList label="Workflows" items={configData.workflows} />}
+                    {!!configData.incomplete?.length && <p className="text-xs text-muted">Incomplete configuration summary. Open the directory to check live data.</p>}
                   </>}
                 </div>
               </Panel>
@@ -508,7 +495,7 @@ const SystemExplorer = () => {
                 ) : configData ? <p className="rounded-lg border border-primary/10 bg-background p-3 text-xs text-muted">No session database IDs were returned.</p> : null}
               </Panel>
 
-              <Panel title="Available models" description="GET /config.available_models · fallback: GET /models" icon={Sparkles} state={models} onRetry={() => void loadConfig()}>
+              {(configData?.available_models || caps.visible('models')) && <Panel title="Available models" description="GET /config.available_models · fallback: GET /models" icon={Sparkles} state={models} onRetry={() => void loadConfig()}>
                 {modelData.length > 0 ? (
                   <ul className="space-y-2">
                     {modelData.map((model, index) => <li key={`${model.id || model.model || model.name || 'model'}-${index}`} className="min-w-0 rounded-lg border border-primary/10 bg-background p-3">
@@ -517,7 +504,7 @@ const SystemExplorer = () => {
                     </li>)}
                   </ul>
                 ) : models.status === 'success' ? <p className="rounded-lg border border-primary/10 bg-background p-4 text-xs text-muted">AgentOS returned no available models.</p> : null}
-              </Panel>
+              </Panel>}
 
               <Panel title="AgentOS interfaces" description="Registered interfaces and MCP availability" icon={Activity} state={config} onRetry={() => void loadConfig()}>
                 <Metric label="Interfaces" value={configData?.interfaces.length ?? '—'} />
@@ -530,26 +517,26 @@ const SystemExplorer = () => {
             <p className="text-sm text-muted">Compose integration checks are unavailable for direct connections.</p>
           </SystemSection>
 
-          <SystemSection id="approvals" description="For an interactive pause, open the related Run. POC business reviews are tracked in their Workflow.">
-            <ApprovalsPanel refreshKey={listsRefreshKey} />
-          </SystemSection>
+          {(['approvals', 'schedules', 'registry'] as const).map(id => {
+            if (!visible(id) && sectionSelection !== id) return null
+            const List = id === 'approvals' ? ApprovalsPanel : id === 'schedules' ? SchedulesPanel : RegistryPanel
+            return <SystemSection key={id} id={id} description={id === 'schedules' ? 'Schedule state does not confirm whether the background runner is active.' : undefined}>
+              {caps.status(id) === 'notConfigured' && <p className="text-sm">{caps.reason(id)}</p>}
+              {caps.allowed(id) ? <List refreshKey={listsRefreshKey} /> : <p className="text-sm">{caps.reason(id)}</p>}
+            </SystemSection>
+          })}
 
-          <SystemSection id="schedules" description="Schedule state does not confirm whether the background runner is active.">
-            <SchedulesPanel refreshKey={listsRefreshKey} />
-          </SystemSection>
-
-          <SystemSection id="queue">
+          {(visible('queue') || sectionSelection === 'queue') && <SystemSection id="queue">
             <QueuePanel refreshKey={listsRefreshKey} />
-          </SystemSection>
+          </SystemSection>}
 
-          <SystemSection id="registry">
-            <RegistryPanel refreshKey={listsRefreshKey} />
-          </SystemSection>
-
-          <SystemSection id="management">
+          {(visible('management') || sectionSelection === 'management') && <SystemSection id="management">
             <Panel title="Management capability routes" description="AgentOS HTTP availability probes" icon={Settings2} state={management} onRetry={() => void checkManagement()}>
               <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
                 {management.data?.map((item) => {
+                  const feature = item.path === '/components' ? 'components' : 'serviceAccounts'
+                  if (!caps.visible(feature) && sectionSelection !== 'management') return null
+                  if (!caps.allowed(feature)) return <p key={item.path}>{item.feature} · {caps.reason(feature)}</p>
                   const healthy = item.state === 'checked' && item.httpStatus !== undefined && item.httpStatus >= 200 && item.httpStatus < 300
                   return (
                     <div key={item.path} className="min-w-0 rounded-lg border border-border bg-background p-3 text-xs">
@@ -570,8 +557,8 @@ const SystemExplorer = () => {
                 })}
               </div>
             </Panel>
-          </SystemSection>
-        </div>
+          </SystemSection>}
+        </div>}
       </div>
     </main>
   )

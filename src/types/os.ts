@@ -330,6 +330,7 @@ export interface AgentOSSessionDatabaseSummary {
 
 /** A deliberately small projection of `/config`; never return its raw payload to the UI. */
 export interface AgentOSConfigSummary {
+  sessionStorageConfigured?: boolean
   incomplete?: ('agents' | 'teams' | 'workflows')[]
   agents: AgentOSComponentSummary[]
   teams: AgentOSComponentSummary[]

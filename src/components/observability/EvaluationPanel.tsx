@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { SourceUnavailable } from '../control/WorkspaceSource'
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,6 +25,14 @@ import styles from './observe.module.css'
 const EVALUATION_TYPES = ['accuracy', 'agent_as_judge', 'performance', 'reliability'] as const
 const COMPONENT_TYPES = ['agent', 'team', 'workflow'] as const
 const PAGE_SIZE = 10
+
+const validEvaluation = (row: EvaluationRun) =>
+  typeof row?.id === 'string' && !!row.id.trim() &&
+  typeof row.eval_type === 'string' && row.eval_data &&
+  typeof row.eval_data === 'object' && !Array.isArray(row.eval_data) &&
+  [row.name, row.evaluated_component_name, row.agent_id, row.team_id, row.workflow_id].every(
+    (value) => value == null || typeof value === 'string'
+  )
 
 const formatTimestamp = (value?: string | null) => {
   if (!value) return 'Not returned'
@@ -174,6 +184,10 @@ const EvaluationPanel = ({
   onRetry: () => void
 }) => {
   const { selectedEndpoint, authToken } = useStore()
+  const caps = useCapabilities()
+  const canReadDetail = caps.allowed('evaluationDetail')
+  const [detailRetry, setDetailRetry] = useState(0)
+  const [listRetry, setListRetry] = useState(0)
   const [typeQuery, setTypeQuery] = useQueryState(
     'eval_type',
     parseAsStringEnum([...EVALUATION_TYPES])
@@ -225,6 +239,8 @@ const EvaluationPanel = ({
       controller.signal
     )
       .then((response) => {
+        if (!Array.isArray(response?.data) || !response.meta || !response.data.every(validEvaluation))
+          throw new Error('AgentOS returned an invalid evaluation list.')
         if (!controller.signal.aborted) setPageData(response)
       })
       .catch((reason: unknown) => {
@@ -236,10 +252,10 @@ const EvaluationPanel = ({
         if (!controller.signal.aborted) setListLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, dbId, page, typeQuery, componentTypeQuery, componentIdQuery, modelIdQuery, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, dbId, page, typeQuery, componentTypeQuery, componentIdQuery, modelIdQuery, refreshKey, listRetry])
 
   useEffect(() => {
-    if (!isEndpointActive || !runIdQuery) {
+    if (!isEndpointActive || !canReadDetail || !runIdQuery) {
       setDetail(null)
       setDetailError(null)
       setDetailLoading(false)
@@ -251,6 +267,7 @@ const EvaluationPanel = ({
     setDetail(null)
     getEvaluationRunAPI(selectedEndpoint, runIdQuery, dbId || undefined, authToken, controller.signal)
       .then((response) => {
+        if (!validEvaluation(response)) throw new Error('AgentOS returned an invalid evaluation record.')
         if (response.id !== runIdQuery) throw new Error('AgentOS returned a different evaluation run.')
         if (!controller.signal.aborted) setDetail(response)
       })
@@ -263,13 +280,13 @@ const EvaluationPanel = ({
         if (!controller.signal.aborted) setDetailLoading(false)
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, dbId, runIdQuery, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, canReadDetail, dbId, runIdQuery, refreshKey, detailRetry])
 
   const runs = pageData?.data || []
   const totalPages = Math.max(1, pageData?.meta.total_pages || 1)
   const totalCount = pageData?.meta.total_count ?? runs.length
   const hasFilters = Boolean(typeQuery || componentTypeQuery || componentIdQuery || modelIdQuery)
-  const showInspector = runs.length > 0 || Boolean(runIdQuery)
+  const showInspector = canReadDetail && (runs.length > 0 || Boolean(runIdQuery))
   const applyFilters = () => {
     void setComponentIdQuery(componentIdInput.trim() || null)
     void setModelIdQuery(modelIdInput.trim() || null)
@@ -359,6 +376,7 @@ const EvaluationPanel = ({
         </div>
       </form>
 
+      {!canReadDetail && (runIdQuery || caps.visible('evaluationDetail')) && <SourceUnavailable source="evaluationDetail" />}
       <div className={styles.details} data-inspector={showInspector}>
         <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -374,7 +392,7 @@ const EvaluationPanel = ({
           {listLoading ? (
             <div className="py-10 text-center text-sm text-muted">Loading evaluation runs…</div>
           ) : listError ? (
-            <div className="p-4"><ErrorPanel message={listError} onRetry={onRetry} /></div>
+            <div className="p-4"><ErrorPanel message={listError} onRetry={() => setListRetry((n) => n + 1)} /></div>
           ) : runs.length === 0 ? (
             <div className="space-y-2 px-5 py-9 text-center text-sm text-muted">
               <ListChecks aria-hidden="true" className="mx-auto size-9 rounded-md bg-accent p-2 text-brand" />
@@ -397,6 +415,7 @@ const EvaluationPanel = ({
                       <td className="px-3 py-2.5">
                         <button
                           type="button"
+                          disabled={!canReadDetail}
                           aria-pressed={runIdQuery === run.id}
                           onClick={() => void setRunIdQuery(run.id)}
                           className="text-left text-sm font-semibold text-brand underline underline-offset-2 [overflow-wrap:anywhere]"
@@ -429,7 +448,7 @@ const EvaluationPanel = ({
         </section>
 
         {showInspector && (
-          <EvaluationDetails run={runIdQuery && detail?.id === runIdQuery ? detail : null} loading={detailLoading} error={detailError} onRetry={onRetry} />
+          <EvaluationDetails run={runIdQuery && detail?.id === runIdQuery ? detail : null} loading={detailLoading} error={detailError} onRetry={() => setDetailRetry((n) => n + 1)} />
         )}
       </div>
     </div>

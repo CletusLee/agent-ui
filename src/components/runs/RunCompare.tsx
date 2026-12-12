@@ -8,6 +8,7 @@ import {
   getAllSessionsAPI
 } from '@/api/os'
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import type {
   SessionEntry,
   SessionRunRecord,
@@ -261,6 +262,7 @@ export default function RunCompare({
   openTraces,
   exit
 }: Props) {
+  const caps = useCapabilities()
   const { type, component, db } = current
   const { selectedEndpoint, authToken, connections, activeId, comparison } =
     useStore()
@@ -530,9 +532,9 @@ export default function RunCompare({
                             View run A
                           </Link>
                         )}
-                        <button className="cp-btn" onClick={() => trace(id)}>
+                        {caps.visible('traces') && <button className="cp-btn" disabled={!caps.allowed('traces')} onClick={() => trace(id)}>
                           Traces {side}
-                        </button>
+                        </button>}
                       </div>
                     )}
                   </>

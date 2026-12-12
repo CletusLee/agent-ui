@@ -16,7 +16,8 @@ export async function readRecentActivity(
   endpoint: string,
   db: string | undefined,
   token: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  loadPreviews = true
 ) {
   const sessions = await getRecentSessionsAPI(endpoint, db, token, signal)
   return Promise.all(
@@ -29,6 +30,7 @@ export async function readRecentActivity(
       )
         return { session, uncertain: true }
       const row: RecentActivity = { session, type, componentId }
+      if (!loadPreviews) return row
       try {
         const previews = await getSessionRunPreviewsAPI(
           endpoint,

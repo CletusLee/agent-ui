@@ -16,6 +16,8 @@ import { useStore } from '@/store'
 import { getAgentOSConfigSummaryAPI } from '@/api/os'
 import { newId, type Connection } from '@/control/connections'
 import { useNavigate } from '@/control/useNavigate'
+import { componentSource, savedViewIssue } from '@/control/workspaceRoutes'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import {
   components,
   conditionsFrom,
@@ -112,6 +114,7 @@ export function MyViews() {
 }
 
 export function ViewsProvider({ children }: { children: ReactNode }) {
+  const caps = useCapabilities()
   const row = useActive()
   const scope = useStore((s) => s.scope)
   const { items, warning, write } = useLocalViews()
@@ -140,13 +143,13 @@ export function ViewsProvider({ children }: { children: ReactNode }) {
   )
   const views = useMemo(
     () =>
-      current.map(({ id, name, pinned, conditions }) => ({
+      current.filter((v) => !savedViewIssue(v.conditions, caps)).map(({ id, name, pinned, conditions }) => ({
         id,
         name,
         pinned,
         dbId: conditions.db_id
       })),
-    [current]
+    [current, caps]
   )
   const selected = current.find((v) => v.id === chosen)
   const config = row?.checks.config?.ok ? row.checks.config.config : undefined
@@ -156,10 +159,10 @@ export function ViewsProvider({ children }: { children: ReactNode }) {
     ? null
     : conditionsFrom(params, mode, opened)
   const problem = filters
-    ? targetProblem(filters, config)
+    ? savedViewIssue(filters, caps) || targetProblem(filters, config)
     : 'Choose a database, component and valid filters in Runs, Traces or Metrics first.'
   const link =
-    panel === 'share' && selected && !targetProblem(selected.conditions, config)
+    panel === 'share' && selected && !savedViewIssue(selected.conditions, caps) && !targetProblem(selected.conditions, config)
       ? location.origin + '/?' + share(selected.conditions)
       : ''
   const editing = panel === 'save' || panel === 'update'
@@ -242,6 +245,8 @@ export function ViewsProvider({ children }: { children: ReactNode }) {
     if ((!row?.token && !row?.anonymous) || !config || scope.signal.aborted)
       return failed('Connect to the saved AgentOS first.')
     if (unsafe(Object.values(c))) return failed('Check your selected filters.')
+    const unavailable = savedViewIssue(c, caps)
+    if (unavailable) return failed(unavailable + ' Check System → Capabilities or choose another view.')
     open('checking')
     const request = new AbortController()
     pending.current = request
@@ -565,9 +570,12 @@ function SharedFilters({
   query: URLSearchParams
 }) {
   const { receive } = useViews()
+  const caps = useCapabilities()
   const config = row.checks.config!.config!
   const [db, setDb] = useState('')
-  const [type, setType] = useState<(typeof types)[number]>('workflow')
+  const [type, setType] = useState<(typeof types)[number]>(() =>
+    caps.allowed('workflows') ? 'workflow' : types.find((t) => caps.allowed(componentSource[t])) ?? 'workflow'
+  )
   const [component, setComponent] = useState('')
   const runs = query.get('view') === 'runs'
   const options = components(config, type)
@@ -583,7 +591,7 @@ function SharedFilters({
     : runs && !options.length
       ? 'No visible components of this type. Choose another type.'
       : filters
-        ? targetProblem(filters, config)
+        ? savedViewIssue(filters, caps) || targetProblem(filters, config)
         : undefined
   return (
     <div className="cp-body">
@@ -620,7 +628,7 @@ function SharedFilters({
                 setComponent('')
               }}
             >
-              {types.map((t) => (
+              {types.filter((t) => caps.allowed(componentSource[t])).map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>

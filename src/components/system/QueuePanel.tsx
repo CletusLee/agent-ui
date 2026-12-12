@@ -6,6 +6,7 @@ import { getQueueJobsAPI, getQueueStatsAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { QueueJobsPage, QueueStats } from '@/types/os'
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { systemRequestSignal } from './systemReads'
 
 type LoadState<T> =
@@ -23,6 +24,9 @@ const formatTimestamp = (value?: string | number) => {
 }
 
 const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
+  const caps = useCapabilities()
+  const statsEnabled = caps.allowed('queue')
+  const jobsEnabled = caps.allowed('jobs')
   const { selectedEndpoint, authToken } = useStore()
   const [stats, setStats] = useState<LoadState<QueueStats>>({ status: 'loading' })
   const [jobs, setJobs] = useState<LoadState<QueueJobsPage>>({ status: 'loading' })
@@ -56,15 +60,15 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
 
   useEffect(() => {
     const controller = new AbortController()
-    loadStats(controller.signal)
+    if (statsEnabled) loadStats(controller.signal)
     return () => controller.abort()
-  }, [loadStats, refreshKey, statsRetryKey])
+  }, [loadStats, refreshKey, statsRetryKey, statsEnabled])
 
   useEffect(() => {
     const controller = new AbortController()
-    loadJobs(controller.signal)
+    if (jobsEnabled) loadJobs(controller.signal)
     return () => controller.abort()
-  }, [loadJobs, refreshKey, jobsRetryKey])
+  }, [loadJobs, refreshKey, jobsRetryKey, jobsEnabled])
 
   const refreshStats = () => setStatsRetryKey((current) => current + 1)
   const refreshJobs = () => setJobsRetryKey((current) => current + 1)
@@ -75,6 +79,9 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
 
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-card p-4">
+      {!statsEnabled && (caps.visible('queue') || !jobsEnabled) && <p>{caps.reason('queue')}</p>}
+      {statsEnabled && <>
+      {caps.status('queue') === 'notConfigured' && <p className="text-sm">{caps.reason('queue')}</p>}
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="rounded-lg border border-primary/10 bg-background p-2 text-primary">
@@ -114,8 +121,11 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
         </div>
       )}
       {stats.status === 'loading' && !stats.data && <p className="text-xs text-muted">Loading Queue counts…</p>}
+      </>}
 
-      <div className="space-y-3 border-t border-primary/10 pt-4">
+      {!jobsEnabled && caps.visible('jobs') && <p>{caps.reason('jobs')}</p>}
+      {jobsEnabled && <div className="space-y-3 border-t border-primary/10 pt-4">
+        {caps.status('jobs') === 'notConfigured' && <p className="text-sm">{caps.reason('jobs')}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold text-primary">Queue jobs</h3>
@@ -172,7 +182,7 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
             ))}
           </ul>
         )}
-      </div>
+      </div>}
     </section>
   )
 }

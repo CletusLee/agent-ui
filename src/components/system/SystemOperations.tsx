@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { AgentOSReadError } from '@/api/os'
 import { historyTarget } from '@/control/events'
 import {
@@ -447,6 +448,7 @@ const ScheduleHistory = ({
 }
 
 export const SchedulesPanel = ({ refreshKey }: { refreshKey: number }) => {
+  const caps = useCapabilities()
   const { selectedEndpoint, authToken } = useStore()
   const [enabled, setEnabled] = useState('')
   const [page, setPage] = useState(1)
@@ -549,19 +551,20 @@ export const SchedulesPanel = ({ refreshKey }: { refreshKey: number }) => {
                           </p>
                         )}
                       </div>
-                      <Button
+                      {caps.visible('scheduleHistory') && <Button
                         type="button"
                         variant="outline"
                         size="sm"
+                        disabled={!caps.allowed('scheduleHistory')}
                         aria-expanded={open}
                         onClick={() =>
                           setOpenScheduleId(open ? null : schedule.id)
                         }
                       >
                         {open ? 'Hide history' : 'View history'}
-                      </Button>
+                      </Button>}
                     </div>
-                    {open && (
+                    {open && caps.allowed('scheduleHistory') && (
                       <ScheduleHistory
                         schedule={schedule}
                         refreshKey={refreshKey}

@@ -4,6 +4,8 @@ import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryState } from 'nuqs'
 
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { chatHistoryIssue, componentSource } from '@/control/workspaceRoutes'
 import useSessionLoader from '@/hooks/useSessionLoader'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 
@@ -58,6 +60,17 @@ const Sessions = () => {
     sessionsError,
     setSessionsError
   } = useStore()
+  const caps = useCapabilities()
+  const issue = chatHistoryIssue(caps)
+  const selectedComponentId = mode === 'agent' ? agentId : teamId
+  const currentComponents = mode === 'agent' ? agents : teams
+  const hasSelectedComponent = caps.allowed(componentSource[mode]) && currentComponents.some(
+    (component) => component.id === selectedComponentId
+  )
+  const hasLoadedSessionScope = Boolean(
+    selectedEndpoint && isEndpointActive && hasSelectedComponent && dbId && !isEndpointLoading
+  )
+  const loadHistory = hasLoadedSessionScope && !issue
 
   const [isScrolling, setIsScrolling] = useState(false)
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
@@ -95,7 +108,7 @@ const Sessions = () => {
   }, [])
 
   useEffect(() => {
-    if (hydrated && sessionId && selectedEndpoint && (agentId || teamId)) {
+    if (hydrated && sessionId && loadHistory) {
       if (isStreaming && activeChatRun?.sessionId === sessionId) {
         invalidateSessionRequest()
         return () => invalidateSessionRequest()
@@ -107,14 +120,10 @@ const Sessions = () => {
     }
     return () => invalidateSessionRequest()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, sessionId, selectedEndpoint, agentId, teamId, dbId, isStreaming, activeChatRun?.sessionId, invalidateSessionRequest])
+  }, [hydrated, sessionId, loadHistory, selectedEndpoint, agentId, teamId, dbId, isStreaming, activeChatRun?.sessionId, invalidateSessionRequest])
 
   useEffect(() => {
-    if (!selectedEndpoint || isEndpointLoading) {
-      invalidateSessionsRequest()
-      return () => invalidateSessionsRequest()
-    }
-    if (!(agentId || teamId || dbId)) {
+    if (!loadHistory) {
       invalidateSessionsRequest()
       setSessionsData([])
       setSessionsError(null)
@@ -135,7 +144,7 @@ const Sessions = () => {
     agentId,
     teamId,
     mode,
-    isEndpointLoading,
+    loadHistory,
     getSessions,
     invalidateSessionsRequest,
     dbId,
@@ -155,14 +164,7 @@ const Sessions = () => {
     getSessions({ entityType: mode, agentId, teamId, dbId })
   }, [getSessions, mode, agentId, teamId, dbId])
 
-  const selectedComponentId = mode === 'agent' ? agentId : teamId
-  const currentComponents = mode === 'agent' ? agents : teams
-  const hasSelectedComponent = currentComponents.some(
-    (component) => component.id === selectedComponentId
-  )
-  const hasLoadedSessionScope = Boolean(
-    selectedEndpoint && isEndpointActive && hasSelectedComponent && dbId
-  )
+  if (issue || (hasSelectedComponent && !dbId)) return null
 
   if (isSessionsLoading || isEndpointLoading) {
     return (

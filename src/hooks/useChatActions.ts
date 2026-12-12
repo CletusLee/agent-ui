@@ -5,6 +5,7 @@ import { useStore } from '../store'
 
 import { type ChatMessage } from '@/types/os'
 import { getAgentsAPI, getTeamsAPI } from '@/api/os'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useQueryState } from 'nuqs'
 
 const useChatActions = () => {
@@ -12,8 +13,11 @@ const useChatActions = () => {
   const { chatInputRef } = useStore()
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
-  const [, setSessionId] = useQueryState('session')
-  const [, setRunId] = useQueryState('run_id')
+  const [sessionId, setSessionId] = useQueryState('session')
+  const [runId, setRunId] = useQueryState('run_id')
+  const caps = useCapabilities()
+  const allowAgents = caps.allowed('agents')
+  const allowTeams = caps.allowed('teams')
   const setMessages = useStore((state) => state.setMessages)
   const scope = useStore((state) => state.scope)
   const setIsEndpointLoading = useStore((state) => state.setIsEndpointLoading)
@@ -86,67 +90,48 @@ const useChatActions = () => {
     setIsEndpointLoading(true)
     try {
       const [teams, agents] = await Promise.all([
-        getTeams(signal),
-        getAgents(signal)
+        allowTeams ? getTeams(signal) : [],
+        allowAgents ? getAgents(signal) : []
       ])
       if (signal.aborted) return
       setAgents(agents)
       setTeams(teams)
 
-      if (!agentId && !teamId) {
+      if (!agentId && !teamId && !sessionId && !runId) {
         const currentMode = useStore.getState().mode
-
-        if (currentMode === 'team' && teams.length > 0) {
+        const mode = !allowAgents ? 'team' : !allowTeams ? 'agent' : currentMode
+        setMode(mode)
+        if (mode === 'team' && teams.length > 0) {
           const firstTeam = teams[0]
           setTeamId(firstTeam.id)
           setSelectedModel(firstTeam.model?.provider || '')
           if (!viewQuery || viewQuery === 'chat') setDbId(firstTeam.db_id || '')
           setAgentId(null)
-          setTeams(teams)
-        } else if (currentMode === 'agent' && agents.length > 0) {
+        } else if (mode === 'agent' && agents.length > 0) {
           const firstAgent = agents[0]
-          setMode('agent')
           setAgentId(firstAgent.id)
           setSelectedModel(firstAgent.model?.model || '')
           if (!viewQuery || viewQuery === 'chat')
             setDbId(firstAgent.db_id || '')
-          setAgents(agents)
         }
-      } else {
-        setAgents(agents)
-        setTeams(teams)
+      } else if (agentId || teamId) {
+        // An explicit bookmark must never be silently retargeted to a different component.
+        setMode(agentId ? 'agent' : 'team')
+        setSelectedModel('')
         if (agentId) {
           const agent = agents.find((a) => a.id === agentId)
           if (agent) {
-            setMode('agent')
             setSelectedModel(agent.model?.model || '')
             if ((!viewQuery || viewQuery === 'chat') && !dbId)
               setDbId(agent.db_id || '')
-            setTeamId(null)
-          } else if (agents.length > 0) {
-            const firstAgent = agents[0]
-            setMode('agent')
-            setAgentId(firstAgent.id)
-            setSelectedModel(firstAgent.model?.model || '')
-            if (!viewQuery || viewQuery === 'chat')
-              setDbId(firstAgent.db_id || '')
             setTeamId(null)
           }
         } else if (teamId) {
           const team = teams.find((t) => t.id === teamId)
           if (team) {
-            setMode('team')
             setSelectedModel(team.model?.provider || '')
             if ((!viewQuery || viewQuery === 'chat') && !dbId)
               setDbId(team.db_id || '')
-            setAgentId(null)
-          } else if (teams.length > 0) {
-            const firstTeam = teams[0]
-            setMode('team')
-            setTeamId(firstTeam.id)
-            setSelectedModel(firstTeam.model?.provider || '')
-            if (!viewQuery || viewQuery === 'chat')
-              setDbId(firstTeam.db_id || '')
             setAgentId(null)
           }
         }
@@ -154,10 +139,7 @@ const useChatActions = () => {
       return { agents, teams }
     } catch {
       if (signal.aborted) return
-      setMode('agent')
       setSelectedModel('')
-      setAgentId(null)
-      setTeamId(null)
       setAgents([])
       setTeams([])
     } finally {
@@ -168,6 +150,10 @@ const useChatActions = () => {
     }
   }, [
     scope,
+    allowAgents,
+    allowTeams,
+    sessionId,
+    runId,
     getAgents,
     getTeams,
     setIsEndpointLoading,

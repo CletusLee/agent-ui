@@ -2,7 +2,7 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import styles from './observe.module.css'
 
-type ObserveTab<T extends string> = { id: T; label: string; Icon: LucideIcon }
+type ObserveTab<T extends string> = { id: T; label: string; Icon: LucideIcon; unavailable?: string }
 
 export function ObserveTabs<T extends string>({
   id,
@@ -17,9 +17,12 @@ export function ObserveTabs<T extends string>({
   selected: T
   onSelect: (value: T) => void
 }) {
+  const enabled = tabs.filter((tab) => !tab.unavailable)
+  const active = enabled.find((tab) => tab.id === selected)
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    const index = tabs.findIndex((tab) => tab.id === selected)
-    const lastIndex = tabs.length - 1
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')
+    const index = Array.from(buttons).findIndex((button) => button === event.target)
+    const lastIndex = enabled.length - 1
     const destinations: Record<string, number | undefined> = {
       ArrowLeft: index <= 0 ? lastIndex : index - 1,
       ArrowRight: index === lastIndex ? 0 : index + 1,
@@ -27,12 +30,12 @@ export function ObserveTabs<T extends string>({
       End: lastIndex
     }
     const nextIndex = destinations[event.key]
-    if (nextIndex === undefined) return
+    if (nextIndex === undefined || !enabled[nextIndex]) return
 
     event.preventDefault()
-    const tab = tabs[nextIndex]
+    const tab = enabled[nextIndex]
     onSelect(tab.id)
-    event.currentTarget.querySelectorAll('button')[nextIndex]?.focus()
+    buttons[nextIndex]?.focus()
   }
 
   return (
@@ -42,17 +45,19 @@ export function ObserveTabs<T extends string>({
       onKeyDown={move}
       className={`${styles.workspaceTabs} flex min-w-0 flex-wrap items-center border-b border-border`}
     >
-      {tabs.map(({ id: value, label: tabLabel, Icon }) => (
+      {tabs.map(({ id: value, label: tabLabel, Icon, unavailable }) => (
         <button
           key={value}
           id={`${id}-${value}-tab`}
           type="button"
           role="tab"
           aria-controls={`${id}-${value}-panel`}
-          aria-selected={selected === value}
-          tabIndex={selected === value || tabs.length === 1 ? 0 : -1}
+          aria-selected={active?.id === value}
+          disabled={!!unavailable}
+          title={unavailable}
+          tabIndex={(active ?? enabled[0])?.id === value ? 0 : -1}
           onClick={() => onSelect(value)}
-          className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-0.5 text-[13px] font-semibold text-muted hover:text-brand aria-selected:border-brand aria-selected:text-brand sm:px-1 sm:text-sm"
+          className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-0.5 text-[13px] font-semibold text-muted hover:text-brand aria-selected:border-brand aria-selected:text-brand disabled:opacity-50 sm:px-1 sm:text-sm"
         >
           <Icon className="size-4 shrink-0" aria-hidden="true" />
           {tabLabel}

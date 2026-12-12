@@ -1,6 +1,7 @@
 'use client'
 
 import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bot,
@@ -165,6 +166,9 @@ const SourceError = ({
 
 const ToolsExplorer = () => {
   const hasCatalog = useExtension('catalog')
+  const caps = useCapabilities()
+  const readAgents = caps.allowed('agentDetail')
+  const readTeams = caps.allowed('teamDetail')
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } =
     useStore()
   const [, setComponentQuery] = useQueryStates(
@@ -266,12 +270,12 @@ const ToolsExplorer = () => {
         })
 
         const components: ComponentReference[] = [
-          ...config.agents.map((component) => ({
+          ...(readAgents ? config.agents : []).map((component) => ({
             kind: 'agent' as const,
             id: component.id,
             name: component.name || component.id
           })),
-          ...config.teams.map((component) => ({
+          ...(readTeams ? config.teams : []).map((component) => ({
             kind: 'team' as const,
             id: component.id,
             name: component.name || component.id
@@ -398,7 +402,7 @@ const ToolsExplorer = () => {
         setModelState({ status: 'error', message })
       }
     },
-    [authToken, selectedEndpoint]
+    [authToken, selectedEndpoint, readAgents, readTeams]
   )
 
   useEffect(() => {
@@ -635,11 +639,12 @@ const ToolsExplorer = () => {
           className="flex flex-wrap gap-x-5 border-b border-primary/10"
           aria-label="Catalog type"
         >
-          {directoryTabs.filter(tab => hasCatalog || tab.id !== "skills").map(({ id, label, icon: Icon }) => (
+          {directoryTabs.filter(tab => caps.visible('catalog') || tab.id !== "skills").map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               aria-pressed={activeTab === id}
+              disabled={id === 'skills' && !hasCatalog}
               onClick={() => {
                 if (id !== activeTab) {
                   void setTarget(null)
@@ -658,7 +663,11 @@ const ToolsExplorer = () => {
           ))}
         </nav>
 
-        {!isEndpointActive ? (
+        {activeTab === 'skills' && !hasCatalog ? (
+          <p role="status" className="p-4 text-sm text-muted">Skills · {caps.reason('catalog')}</p>
+        ) : activeTab === 'tools' && !readAgents && !readTeams ? (
+          <p role="status" className="p-4 text-sm text-muted">Tool details are unavailable. Check Models or System → Capabilities.</p>
+        ) : !isEndpointActive ? (
           <p className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
             Connect to AgentOS to browse this directory.
           </p>

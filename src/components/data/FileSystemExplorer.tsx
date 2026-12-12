@@ -10,6 +10,9 @@ import {
   Search
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { useStore } from '@/store'
+import { SourceUnavailable } from '../control/WorkspaceSource'
 import {
   getAgentOSConfigSummaryAPI,
   getFileSystemContentAPI,
@@ -26,6 +29,7 @@ import type {
 } from '@/types/os'
 
 type ListingMode = 'entries' | 'files' | 'search'
+const listingAccess = { entries: 'files', files: 'fileList', search: 'fileSearch' } as const
 type LoadState = 'idle' | 'loading' | 'loaded' | 'error'
 
 interface ListRequest {
@@ -78,6 +82,8 @@ const FileSystemExplorer = ({
   isEndpointActive: boolean
   refreshKey: number
 }) => {
+  const caps = useCapabilities()
+  const initial = useStore((state) => state.connections.find((c) => c.id === state.activeId)?.checks.config?.config)
   const [agents, setAgents] = useState<AgentOSComponentSummary[]>([])
   const [agentsLoading, setAgentsLoading] = useState(true)
   const [agentsError, setAgentsError] = useState<string | null>(null)
@@ -101,6 +107,8 @@ const FileSystemExplorer = ({
   const previewRef = useRef<HTMLElement>(null)
   const previewOpener = useRef<HTMLButtonElement | null>(null)
   const focusPreview = useRef(false)
+  const canList = !request || caps.allowed(listingAccess[request.mode])
+  const canPreview = caps.allowed('fileContent')
 
   useEffect(() => {
     if (!isEndpointActive) {
@@ -109,12 +117,20 @@ const FileSystemExplorer = ({
       setAgentsLoading(false)
       return
     }
+    if (initial && !refreshKey && !agentRetry) {
+      setAgents(initial.agents)
+      setAgentsLoading(false)
+      setAgentsError(initial.incomplete?.includes('agents') ? 'The configuration omitted some Agent records.' : null)
+      return
+    }
     const controller = new AbortController()
     setAgentsLoading(true)
     setAgentsError(null)
     getAgentOSConfigSummaryAPI(endpoint, authToken, controller.signal)
       .then((config) => {
-        if (!controller.signal.aborted) setAgents(config.agents)
+        if (controller.signal.aborted) return
+        setAgents(config.agents)
+        if (config.incomplete?.includes('agents')) setAgentsError('The configuration omitted some Agent records.')
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
@@ -127,11 +143,11 @@ const FileSystemExplorer = ({
         if (!controller.signal.aborted) setAgentsLoading(false)
       })
     return () => controller.abort()
-  }, [endpoint, authToken, isEndpointActive, refreshKey, agentRetry])
+  }, [endpoint, authToken, isEndpointActive, refreshKey, agentRetry, initial])
 
   useEffect(() => {
-    if (!request || !isEndpointActive) {
-      if (!isEndpointActive) {
+    if (!request || !isEndpointActive || !canList) {
+      if (!isEndpointActive || !canList) {
         setResult(null)
         setListError(null)
         setListState('idle')
@@ -187,11 +203,11 @@ const FileSystemExplorer = ({
         }
       })
     return () => controller.abort()
-  }, [request, endpoint, authToken, isEndpointActive, refreshKey])
+  }, [request, endpoint, authToken, isEndpointActive, refreshKey, canList])
 
   useEffect(() => {
-    if (!contentRequest || !isEndpointActive) {
-      if (!isEndpointActive) {
+    if (!contentRequest || !isEndpointActive || !canPreview) {
+      if (!isEndpointActive || !canPreview) {
         setContent(null)
         setContentError(null)
         setContentState('idle')
@@ -223,7 +239,7 @@ const FileSystemExplorer = ({
         }
       })
     return () => controller.abort()
-  }, [contentRequest, endpoint, authToken, isEndpointActive])
+  }, [contentRequest, endpoint, authToken, isEndpointActive, canPreview])
 
   useEffect(() => {
     if (contentRequest && focusPreview.current) {
@@ -260,6 +276,7 @@ const FileSystemExplorer = ({
     nextPage = 1,
     overrideDirectory = directory
   ) => {
+    if (!caps.allowed(listingAccess[nextMode])) return
     const scope = currentScope()
     if (!(scope.agentId || scope.namespace)) {
       setListError(
@@ -361,7 +378,7 @@ const FileSystemExplorer = ({
   }
 
   const scopeLabel = request?.scope.agentId || request?.scope.namespace
-  const isUnconfigured = listError?.startsWith('No FileSystem was found')
+  const isUnconfigured = request && caps.status(listingAccess[request.mode]) === 'notConfigured'
   const actionLabels = {
     entries: 'Directory entries',
     files: 'Files',
@@ -484,41 +501,45 @@ const FileSystemExplorer = ({
               </p>
             )}
           <div className="col-span-full flex flex-wrap items-center gap-2">
-            <Button
+            {caps.visible('files') && <Button
               type="button"
               variant={mode === 'entries' ? 'default' : 'outline'}
               size="sm"
-              disabled={!canLoad}
+              disabled={!canLoad || !caps.allowed('files')}
+              title={!caps.allowed('files') ? caps.reason('files') : undefined}
               onClick={() => loadList('entries')}
             >
               <Folder className="size-3.5" /> Browse entries
-            </Button>
-            <Button
+            </Button>}
+            {caps.visible('fileList') && <Button
               type="button"
               variant={mode === 'files' ? 'default' : 'outline'}
               size="sm"
-              disabled={!canLoad}
+              disabled={!canLoad || !caps.allowed('fileList')}
+              title={!caps.allowed('fileList') ? caps.reason('fileList') : undefined}
               onClick={() => loadList('files')}
             >
               <File className="size-3.5" /> List files
-            </Button>
-            <Button
+            </Button>}
+            {caps.visible('fileSearch') && <Button
               type="button"
               variant={mode === 'search' ? 'default' : 'outline'}
               size="sm"
-              disabled={!canLoad || !query.trim()}
+              disabled={!canLoad || !query.trim() || !caps.allowed('fileSearch')}
+              title={!caps.allowed('fileSearch') ? caps.reason('fileSearch') : undefined}
               onClick={() => loadList('search')}
             >
               <Search className="size-3.5" /> Search files
-            </Button>
+            </Button>}
           </div>
         </div>
       </section>
 
-      {listState === 'idle' && (
+      {!canList && request && <SourceUnavailable source={listingAccess[request.mode]} />}
+      {canList && listState === 'idle' && (
         <p className="rounded-xl border border-primary/10 bg-card px-4 py-5 text-sm text-muted">
           {canLoad
-            ? 'Choose Browse entries or List files to load this scope.'
+            ? 'Choose a file operation to load this scope.'
             : 'Select an Agent or enter a namespace to get started.'}
         </p>
       )}
@@ -568,7 +589,7 @@ const FileSystemExplorer = ({
         <div
           className={
             'grid min-w-0 items-start gap-4 ' +
-            (result.entries.length
+            (result.entries.length && canPreview
               ? 'min-[980px]:grid-cols-[minmax(0,1fr)_minmax(18rem,0.75fr)]'
               : '')
           }
@@ -637,6 +658,7 @@ const FileSystemExplorer = ({
                     <li key={entryKey}>
                       <button
                         type="button"
+                        disabled={isDirectory ? !caps.allowed('files') : !canPreview}
                         aria-pressed={isDirectory ? undefined : selected}
                         onClick={(event) => {
                           if (isDirectory) openDirectory(entry.path)
@@ -723,7 +745,8 @@ const FileSystemExplorer = ({
             )}
           </section>
 
-          {result.entries.length > 0 && (
+          {!canPreview && (contentRequest || caps.visible('fileContent')) && <SourceUnavailable source="fileContent" />}
+          {result.entries.length > 0 && canPreview && (
             <aside
               ref={previewRef}
               tabIndex={-1}

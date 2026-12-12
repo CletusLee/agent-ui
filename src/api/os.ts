@@ -94,7 +94,7 @@ const fetchWithTimeout = async (
 
   const timeoutId = setTimeout(() => {
     didTimeout = true
-    controller.abort()
+    controller.abort(new DOMException('Read timed out', 'TimeoutError'))
   }, AGENTOS_REQUEST_TIMEOUT_MS)
 
   try {
@@ -372,6 +372,9 @@ export function projectConfig(config:unknown): AgentOSConfigSummary {
   }
   return {
     ...components,
+    sessionStorageConfigured: Array.isArray(session.dbs) && !truncated
+      ? session.dbs.length > 0
+      : undefined,
     incomplete: (['agents', 'teams', 'workflows'] as const).filter((key) => {
       const items = config[key]
       return truncated ||
@@ -561,7 +564,9 @@ export const getAgentOSModelsAPI = async (
     ? payload
     : isRecord(payload) && Array.isArray(payload.data)
       ? payload.data
-      : []
+      : undefined
+  if (!models || !models.every(isRecord))
+    throw new AgentOSReadError('Unexpected model list.')
   return models.flatMap((model) => {
     if (!isRecord(model)) return []
     return [{
@@ -806,7 +811,7 @@ const fetchFileSystemPage = async (
   })
   if (!response.ok) {
     if (response.status === 404) {
-      throw new Error('No FileSystem was found for this scope. This Agent or namespace may not have a filesystem configured.')
+      throw new Error('FileSystem was not found for this request (404).')
     }
     const statusText = response.statusText ? ` ${response.statusText}` : ''
     throw new Error(`AgentOS returned ${response.status}${statusText}`)
@@ -977,7 +982,7 @@ export const getKnowledgeConfigAPI = async (
   })
 
   if (response.status === 404) {
-    throw new Error('No Knowledge instance is configured for this database.')
+    throw new Error('Knowledge configuration was not found for this request (404).')
   }
   if (!response.ok) {
     const statusText = response.statusText ? ` ${response.statusText}` : ''
@@ -1004,7 +1009,7 @@ export const getKnowledgeContentAPI = (
     url,
     authToken,
     signal,
-    'No Knowledge content endpoint is available for this database.'
+    'Knowledge content was not found for this request (404).'
   )
 }
 
@@ -1036,7 +1041,7 @@ export const searchKnowledgeAPI = async (
 
   if (!response.ok) {
     if (response.status === 404) {
-      throw new Error('No Knowledge instance is configured for this database.')
+      throw new Error('Knowledge search was not found for this request (404).')
     }
     const statusText = response.statusText ? ` ${response.statusText}` : ''
     throw new Error(`AgentOS returned ${response.status}${statusText}`)

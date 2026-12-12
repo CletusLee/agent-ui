@@ -18,13 +18,15 @@ import {
   Search
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { SourceUnavailable, useDatabaseOptions } from '../control/WorkspaceSource'
 import FileSystemExplorer from './FileSystemExplorer'
 import {
   getKnowledgeConfigAPI,
   getKnowledgeContentAPI,
   getLearningsAPI,
   getMemoriesAPI,
-  getSessionDatabaseOptionsAPI,
+  readPageMeta,
   searchKnowledgeAPI,
   type ReadOnlyRecordPage
 } from '@/api/os'
@@ -34,7 +36,29 @@ const dataSections = ['knowledge', 'memory', 'learnings', 'filesystem'] as const
 type DataSection = (typeof dataSections)[number]
 const knowledgeViews = ['configuration', 'content', 'search'] as const
 type KnowledgeView = (typeof knowledgeViews)[number]
+const knowledgeAccess = {
+  configuration: 'knowledge',
+  content: 'knowledgeContent',
+  search: 'knowledgeSearch'
+} as const
+const dataAccess = {
+  memory: ['memories'],
+  learnings: ['learnings'],
+  knowledge: ['knowledge', 'knowledgeContent'],
+  filesystem: ['files', 'fileList', 'fileSearch']
+} as const
 type KnowledgeSearchType = 'vector' | 'keyword' | 'hybrid'
+
+function checkRecordPage(result: ReadOnlyRecordPage, page: number) {
+  if (
+    !Array.isArray(result?.data) ||
+    !result.data.every((row) => row && typeof row === 'object' && !Array.isArray(row)) ||
+    !result.meta
+  ) {
+    throw new Error('AgentOS returned an invalid record list.')
+  }
+  readPageMeta(result.meta, page, result.data.length)
+}
 
 interface KnowledgeSearchRequest {
   query: string
@@ -434,6 +458,8 @@ const KnowledgePanel = ({
   onSearch: (type: KnowledgeSearchType) => void
   onRetrySearch: () => void
 }) => {
+  const caps = useCapabilities()
+  const available = caps.allowed(knowledgeAccess[view]) && (view !== 'search' || caps.allowed('knowledge'))
   const entries = config
     ? ([
         ['Vector databases', config.vector_dbs],
@@ -474,8 +500,8 @@ const KnowledgePanel = ({
   const totalPages = Math.max(1, content?.meta.total_pages ?? 1)
   const instanceName =
     config && (config.name || config.knowledge_id || config.id)
-  const configurationNotice = configError?.includes('No Knowledge instance')
-    ? 'Knowledge is not configured for this database.'
+  const configurationNotice = caps.status('knowledge') === 'notConfigured'
+    ? caps.reason('knowledge')
     : 'Knowledge configuration is unavailable.'
   const hasNoVectorDatabases = Boolean(
     config && Array.isArray(config.vector_dbs) && vectorDbs.length === 0
@@ -496,13 +522,16 @@ const KnowledgePanel = ({
           aria-label="Knowledge views"
           className="flex max-w-full flex-wrap gap-1 rounded-lg bg-primaryAccent p-1"
         >
-          {knowledgeViews.map((item) => (
+          {knowledgeViews.filter((item) => caps.visible(knowledgeAccess[item]) &&
+            (item !== 'search' || caps.visible('knowledge'))).map((item) => (
             <Button
               key={item}
               type="button"
               variant="ghost"
               size="sm"
               aria-pressed={view === item}
+              disabled={!caps.allowed(knowledgeAccess[item]) || (item === 'search' && !caps.allowed('knowledge'))}
+              title={!caps.allowed(knowledgeAccess[item]) ? caps.reason(knowledgeAccess[item]) : undefined}
               onClick={() => onViewChange(item)}
               className={
                 'capitalize ' +
@@ -515,7 +544,8 @@ const KnowledgePanel = ({
         </nav>
       </div>
 
-      {view === 'configuration' &&
+      {!available && <SourceUnavailable source={view === 'search' && !caps.allowed('knowledge') ? 'knowledge' : knowledgeAccess[view]} />}
+      {available && view === 'configuration' &&
         (configLoading ? (
           <p
             role="status"
@@ -548,12 +578,12 @@ const KnowledgePanel = ({
             </RecordCollection>
             <JsonDetails label="Full Knowledge configuration" value={config} />
           </>
-        ) : configError?.includes('No Knowledge instance') ? (
+        ) : caps.status('knowledge') === 'notConfigured' ? (
           <div className="rounded-xl border border-primary/10 bg-card p-5">
             <h3 className="text-base font-semibold text-primary">
               Knowledge is not configured
             </h3>
-            <p className="mt-1 text-sm text-muted">{configError}</p>
+            <p className="mt-1 text-sm text-muted">{configurationNotice}</p>
             <Button
               type="button"
               variant="outline"
@@ -571,7 +601,7 @@ const KnowledgePanel = ({
           />
         ))}
 
-      {view === 'content' &&
+      {available && view === 'content' &&
         (contentLoading ? (
           <div
             role="status"
@@ -649,7 +679,7 @@ const KnowledgePanel = ({
           </>
         ) : null)}
 
-      {view === 'search' && (
+      {available && view === 'search' && (
         <div className="space-y-4">
           {configLoading ? (
             <p
@@ -837,30 +867,35 @@ const KnowledgePanel = ({
 
 const DataExplorer = () => {
   const { selectedEndpoint, authToken, isEndpointActive } = useStore()
+  const caps = useCapabilities()
+  const canOpen = (section: DataSection) => dataAccess[section].some((key) => caps.allowed(key))
+  const [defaultSection] = useState(() => canOpen('memory') ? 'memory' : dataSections.find(canOpen) ?? 'memory')
+  const [defaultKnowledgeView] = useState<KnowledgeView>(() => caps.allowed('knowledge') ? 'configuration' : 'content')
   const [
     {
-      data_type: sectionValue,
+      data_type: sectionQuery,
       db_id: dbId,
       data_page: dataPage,
-      knowledge_view: knowledgeViewValue
+      knowledge_view: knowledgeViewQuery
     },
     setScope
   ] = useQueryStates(
     {
-      data_type: parseAsStringEnum([...dataSections]).withDefault('memory'),
+      data_type: parseAsStringEnum([...dataSections]),
       db_id: parseAsString,
       data_page: parseAsInteger.withDefault(1),
-      knowledge_view: parseAsStringEnum([...knowledgeViews]).withDefault(
-        'configuration'
-      )
+      knowledge_view: parseAsStringEnum([...knowledgeViews])
     },
     { history: 'push' }
   )
+  const sectionValue = sectionQuery || defaultSection
+  const knowledgeViewValue = knowledgeViewQuery || defaultKnowledgeView
+  const enabled = isEndpointActive && canOpen(sectionValue)
+  const canReadConfig = caps.allowed('knowledge') && knowledgeViewValue !== 'content'
+  const canReadContent = caps.allowed('knowledgeContent')
+  const canSearchKnowledge = caps.allowed('knowledgeSearch') && canReadConfig
   const page = Math.max(1, dataPage)
   const configurationPage = sectionValue === 'knowledge' ? 1 : page
-  const [databaseIds, setDatabaseIds] = useState<string[]>([])
-  const [databaseLoading, setDatabaseLoading] = useState(true)
-  const [databaseError, setDatabaseError] = useState<string | null>(null)
   const [result, setResult] = useState<ReadOnlyRecordPage | null>(null)
   const [knowledgeConfig, setKnowledgeConfig] = useState<Record<
     string,
@@ -886,7 +921,6 @@ const DataExplorer = () => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [databaseRetry, setDatabaseRetry] = useState(0)
   const [contentRetry, setContentRetry] = useState(0)
   const [loadedScope, setLoadedScope] = useState('')
   const [loadedContentScope, setLoadedContentScope] = useState('')
@@ -898,48 +932,14 @@ const DataExplorer = () => {
   ])
   const contentScopeKey = JSON.stringify([dbId, page, refreshKey, contentRetry])
   const showDatabase = sectionValue !== 'filesystem'
+  const databases = useDatabaseOptions(enabled && showDatabase, refreshKey)
 
   useEffect(() => {
-    if (!isEndpointActive) {
-      setDatabaseIds([])
-      setDatabaseError(null)
-      setDatabaseLoading(false)
-      setKnowledgeConfig(null)
-      setKnowledgeContent(null)
-      setSearchRequest(null)
-      setSearchResult(null)
-      return
-    }
-    const controller = new AbortController()
-    setDatabaseLoading(true)
-    setDatabaseError(null)
-    getSessionDatabaseOptionsAPI(selectedEndpoint, authToken, controller.signal)
-      .then((ids) => {
-        if (!controller.signal.aborted) setDatabaseIds(ids)
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          setDatabaseError(
-            reason instanceof Error
-              ? reason.message
-              : 'Unable to load databases.'
-          )
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setDatabaseLoading(false)
-      })
-    return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey, databaseRetry])
-
-  useEffect(() => {
-    if (!isEndpointActive) {
+    if (!enabled || (sectionValue === 'knowledge' && !canReadConfig)) {
       setLoading(false)
       setError(null)
       setResult(null)
       setKnowledgeConfig(null)
-      setKnowledgeContent(null)
-      setKnowledgeContentError(null)
       setSearchResult(null)
       setSearchError(null)
       return
@@ -963,6 +963,8 @@ const DataExplorer = () => {
             authToken,
             controller.signal
           ).then((config) => {
+            if (!config || typeof config !== 'object' || Array.isArray(config))
+              throw new Error('AgentOS returned an invalid Knowledge configuration.')
             if (!controller.signal.aborted) setKnowledgeConfig(config)
           })
         : (sectionValue === 'memory'
@@ -981,6 +983,7 @@ const DataExplorer = () => {
                 controller.signal
               )
           ).then((pageResult) => {
+            checkRecordPage(pageResult, configurationPage)
             if (!controller.signal.aborted) setResult(pageResult)
           })
 
@@ -1005,7 +1008,8 @@ const DataExplorer = () => {
   }, [
     selectedEndpoint,
     authToken,
-    isEndpointActive,
+    enabled,
+    canReadConfig,
     sectionValue,
     dbId,
     configurationPage,
@@ -1014,7 +1018,8 @@ const DataExplorer = () => {
 
   useEffect(() => {
     if (
-      !isEndpointActive ||
+      !enabled ||
+      !canReadContent ||
       sectionValue !== 'knowledge' ||
       knowledgeViewValue !== 'content'
     ) {
@@ -1034,6 +1039,7 @@ const DataExplorer = () => {
       controller.signal
     )
       .then((pageResult) => {
+        checkRecordPage(pageResult, page)
         if (!controller.signal.aborted) setKnowledgeContent(pageResult)
       })
       .catch((reason: unknown) => {
@@ -1056,7 +1062,8 @@ const DataExplorer = () => {
   }, [
     selectedEndpoint,
     authToken,
-    isEndpointActive,
+    enabled,
+    canReadContent,
     sectionValue,
     knowledgeViewValue,
     dbId,
@@ -1069,11 +1076,12 @@ const DataExplorer = () => {
     setSearchRequest(null)
     setSearchResult(null)
     setSearchError(null)
-  }, [dbId, sectionValue, knowledgeViewValue])
+  }, [dbId, sectionValue, knowledgeViewValue, canSearchKnowledge])
 
   useEffect(() => {
     if (
-      !isEndpointActive ||
+      !enabled ||
+      !canSearchKnowledge ||
       sectionValue !== 'knowledge' ||
       knowledgeViewValue !== 'search' ||
       !searchRequest ||
@@ -1100,6 +1108,7 @@ const DataExplorer = () => {
       controller.signal
     )
       .then((pageResult) => {
+        checkRecordPage(pageResult, 1)
         if (!controller.signal.aborted) setSearchResult(pageResult)
       })
       .catch((reason: unknown) => {
@@ -1119,7 +1128,8 @@ const DataExplorer = () => {
   }, [
     selectedEndpoint,
     authToken,
-    isEndpointActive,
+    enabled,
+    canSearchKnowledge,
     sectionValue,
     knowledgeViewValue,
     dbId,
@@ -1163,7 +1173,7 @@ const DataExplorer = () => {
   const refresh = () => setRefreshKey((current) => current + 1)
   const primaryLoading = loading || loadedScope !== scopeKey
   const scopedSearch = searchRequest?.dbId === dbId
-  const dbOptions = [...new Set([...(dbId ? [dbId] : []), ...databaseIds])]
+  const dbOptions = [...new Set([...(dbId ? [dbId] : []), ...databases.ids])]
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
@@ -1177,7 +1187,7 @@ const DataExplorer = () => {
               Browse Knowledge, Memory, Learnings and scoped files.
             </p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={refresh}>
+          <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={!enabled}>
             <RefreshCw className="size-3.5" /> Refresh
           </Button>
         </header>
@@ -1186,19 +1196,21 @@ const DataExplorer = () => {
           className="flex flex-wrap gap-x-5 border-b border-primary/10"
           aria-label="Data type"
         >
-          {dataSections.map((item) => {
+          {dataSections.filter((item) => dataAccess[item].some((key) => caps.visible(key))).map((item) => {
             const Icon = sectionIcons[item]
             return (
               <button
                 key={item}
                 type="button"
                 aria-pressed={sectionValue === item}
+                disabled={!canOpen(item)}
+                title={!canOpen(item) ? caps.reason(dataAccess[item][0]) : undefined}
                 onClick={() => chooseSection(item)}
                 className={
                   'inline-flex items-center gap-2 border-b-2 px-0.5 pb-3 pt-2 text-sm font-semibold ' +
                   (sectionValue === item
                     ? 'border-brand text-brand'
-                    : 'border-transparent text-muted hover:text-primary')
+                    : 'border-transparent text-muted hover:text-primary disabled:opacity-50')
                 }
               >
                 <Icon className="size-4 shrink-0" aria-hidden="true" />{' '}
@@ -1212,6 +1224,8 @@ const DataExplorer = () => {
           <p className="rounded-xl border border-primary/10 bg-card p-5 text-sm text-muted">
             Connect to AgentOS to browse data and files.
           </p>
+        ) : !enabled ? (
+          <SourceUnavailable source={dataAccess[sectionValue][0]} />
         ) : (
           <>
             {showDatabase && (
@@ -1220,7 +1234,7 @@ const DataExplorer = () => {
                   Database
                   <select
                     value={dbId || ''}
-                    disabled={databaseLoading}
+                    disabled={databases.loading}
                     onChange={(event) => chooseDatabase(event.target.value)}
                     className="h-9 min-w-0 max-w-full rounded-md border border-input bg-card px-2 text-sm font-normal text-primary"
                   >
@@ -1232,14 +1246,14 @@ const DataExplorer = () => {
                     ))}
                   </select>
                 </label>
-                {databaseError && (
+                {databases.error && (
                   <div className="basis-full">
                     <ErrorPanel
                       message={
                         'Database list unavailable. AgentOS default remains usable. ' +
-                        databaseError
+                        databases.error
                       }
-                      onRetry={() => setDatabaseRetry((current) => current + 1)}
+                      onRetry={databases.retry}
                     />
                   </div>
                 )}

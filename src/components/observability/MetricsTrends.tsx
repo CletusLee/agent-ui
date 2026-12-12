@@ -170,7 +170,7 @@ export default function MetricsTrends({
   latencyError: string | null
   selected: string | null
   onSelect: (date: string) => void
-  onTraces: () => void
+  onTraces?: () => void
 }) {
   const [chart, setChart] = useState<Chart>('runs')
   const daily = useMemo(() => new Map(rows.map((row) => [row.date, row])), [rows])
@@ -213,7 +213,7 @@ export default function MetricsTrends({
           <span>Sessions {row ? count(dailySessions(row)) : 'Not returned'}</span>
           <span>Tokens {count(row?.token_metrics?.total_tokens)}</span>
           {chart === 'latency' && <span>P50 {duration(selectedPoint?.values[0])} · P95 {duration(selectedPoint?.values[1])}</span>}
-          <button type="button" onClick={onTraces}>Open Traces (existing filters)</button>
+          {onTraces && <button type="button" onClick={onTraces}>Open Traces (existing filters)</button>}
         </div>
       )}
     </section>

@@ -10,6 +10,8 @@ import ComponentDetails from '@/components/factory/ComponentDetails'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 import { getAgentsAPI, getTeamsAPI } from '@/api/os'
 import { useStore } from '@/store'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { componentSource, workspaceName } from '@/control/workspaceRoutes'
 
 type ComponentKind = 'agent' | 'team'
 
@@ -19,6 +21,7 @@ const kindOptions = [
 ] as const
 
 const AgentExplorer = () => {
+  const caps = useCapabilities()
   const { agents, teams, isEndpointActive, scope, selectedEndpoint, authToken, setAgents, setTeams } = useStore()
   const router = useRouter()
   const { prepareForTransition } = usePrepareChatTransition()
@@ -30,14 +33,17 @@ const AgentExplorer = () => {
   const [searches, setSearches] = useState({ agent: '', team: '' })
   const detailRef = useRef<HTMLElement>(null)
   const focusDetails = useRef(false)
-  const kind: ComponentKind = query.factory_kind === 'team' ? 'team' : 'agent'
+  const kind: ComponentKind = query.factory_kind === 'team' ||
+    (!query.factory_kind && !query.factory_id && !caps.allowed('agents')) ? 'team' : 'agent'
+  const allowed = caps.allowed(componentSource[kind])
+  const visibleKinds = kindOptions.filter(({ key }) => caps.visible(componentSource[key]))
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<{kind: ComponentKind; error?: string}>()
-  const isEndpointLoading = isEndpointActive && result?.kind !== kind
-  const error = result?.kind === kind && result.error
+  const isEndpointLoading = allowed && isEndpointActive && result?.kind !== kind
+  const error = allowed ? result?.kind === kind && result.error : caps.reason(componentSource[kind])
   useEffect(() => {
     setResult(undefined)
-    if (!isEndpointActive) return
+    if (!isEndpointActive || !allowed) return
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, scope.signal])
     async function load() {
@@ -56,7 +62,7 @@ const AgentExplorer = () => {
     }
     void load()
     return () => controller.abort()
-  }, [kind, scope, selectedEndpoint, authToken, isEndpointActive, setAgents, setTeams, retry])
+  }, [kind, scope, selectedEndpoint, authToken, isEndpointActive, allowed, setAgents, setTeams, retry])
   const search = searches[kind]
   const components = kind === 'agent' ? agents : teams
   const summary = useStore(state => state.connections.find(row => row.id === state.activeId)?.checks.config?.config)
@@ -75,17 +81,18 @@ const AgentExplorer = () => {
   )
   const requested = !query.factory_kind || query.factory_kind === kind ? query.factory_id : null
   const selectedId = requested || (!isEndpointLoading && !error && filteredComponents[0]?.id) || ''
-  const returnTeam = kind === 'agent' ? query.factory_return_team : null
+  const returnTeam = kind === 'agent' && caps.allowed('teams') ? query.factory_return_team : null
 
   useEffect(() => {
     const detail = detailRef.current
     if (!detail) return
+    if (!allowed && !document.querySelector('[aria-modal=true]')) detail.focus()
     detail.scrollTo(0, 0)
     if (focusDetails.current) {
       focusDetails.current = false
       detail.focus({ preventScroll: true })
     }
-  }, [kind, selectedId])
+  }, [kind, selectedId, allowed])
 
   const setSearch = (value: string) => setSearches((previous) => ({ ...previous, [kind]: value }))
 
@@ -121,7 +128,7 @@ const AgentExplorer = () => {
   return (
     <main className="m-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background">
       <header className="border-b border-primary/10 px-4 py-4 sm:px-6">
-        <h1 className="font-semibold text-primary">Agents &amp; Teams</h1>
+        <h1 className="font-semibold text-primary">{workspaceName('agents', caps)}</h1>
         <p className="mt-1 text-sm text-muted">Inspect registered components, model configuration, and workflow references.</p>
       </header>
 
@@ -137,11 +144,13 @@ const AgentExplorer = () => {
               )}
             </div>
             {differs && <p role="status" className="text-xs text-muted">The current /{kind}s list differs from the connection check. Showing the live list.</p>}
-            <div role="group" aria-label="Component type" className="grid grid-cols-2 gap-1 rounded-lg bg-primaryAccent p-1">
-              {kindOptions.map(({ key, label, Icon }) => (
+            <div role="group" aria-label="Component type" className="grid grid-flow-col auto-cols-fr gap-1 rounded-lg bg-primaryAccent p-1">
+              {visibleKinds.map(({ key, label, Icon }) => (
                 <Button
                   key={key}
                   type="button"
+                  disabled={!caps.allowed(componentSource[key])}
+                  title={!caps.allowed(componentSource[key]) ? caps.reason(componentSource[key]) : undefined}
                   variant="ghost"
                   aria-pressed={kind === key}
                   onClick={() => selectKind(key)}
@@ -157,6 +166,7 @@ const AgentExplorer = () => {
             <div className="flex min-w-0 items-center gap-2 rounded-md border border-input bg-card px-2.5 focus-within:ring-2 focus-within:ring-ring/45">
               <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
               <input
+                disabled={!allowed}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Name, ID or model"
@@ -177,7 +187,7 @@ const AgentExplorer = () => {
             ) : !isEndpointActive ? (
               <p className="px-3 py-4 text-xs text-muted">Connect to AgentOS to browse components.</p>
             ) : error ? (
-              <p role="alert" className="p-3 text-xs">{error} <button className="underline" onClick={() => setRetry(n => n+1)}>Retry</button></p>
+              <p role="alert" className="p-3 text-xs">{error} {allowed && <button className="underline" onClick={() => setRetry(n => n+1)}>Retry</button>}</p>
             ) : filteredComponents.length === 0 ? (
               <p role="status" className="px-3 py-4 text-xs text-muted">
                 {components.length === 0 ? 'AgentOS has no registered ' + kind + 's.' : 'No components match this search.'}
@@ -218,14 +228,16 @@ const AgentExplorer = () => {
           tabIndex={-1}
           className="min-h-0 min-w-0 overflow-y-auto rounded-xl border border-primary/10 border-t-[3px] border-t-brand bg-card p-4 outline-offset-[-3px] sm:p-6"
         >
-          {selectedId && isEndpointActive ? (
+          {!allowed ? (
+            <p className="text-sm text-muted">This directory is unavailable. Choose another component type or check System → Capabilities.</p>
+          ) : selectedId && isEndpointActive ? (
             <ComponentDetails
               key={kind + ':' + selectedId}
               kind={kind}
               id={selectedId}
               showWorkspaceActions
               onOpenChat={openChat}
-              onSelectAgent={selectMember}
+              onSelectAgent={caps.allowed('agents') ? selectMember : undefined}
               onBack={returnToTeam}
               backLabel={returnTeam ? 'Back to ' + (teams.find((team) => team.id === returnTeam)?.name || returnTeam) : undefined}
             />

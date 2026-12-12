@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { APIRoutes } from '@/api/routes'
+import { recordRunResult } from '@/control/transport'
 import { cancelAgentRunAPI, cancelTeamRunAPI } from '@/api/os'
 
 import useChatActions from '@/hooks/useChatActions'
@@ -69,6 +70,12 @@ const canRecoverStreamError = (error: Error) => {
 
 const isRootChunk = (chunk: RunResponse, run: ActiveChatRun, isRootStartEvent: boolean) => {
   if (chunk.session_id && run.sessionId && chunk.session_id !== run.sessionId) return false
+  // Member events sometimes omit a run ID. Only the selected component's
+  // lifecycle can complete, fail or pause its stream.
+  if (run.mode === 'team'
+    ? [RunEvent.RunStarted, RunEvent.RunCompleted, RunEvent.RunError, RunEvent.RunCancelled, RunEvent.RunPaused].includes(chunk.event)
+    : [RunEvent.TeamRunStarted, RunEvent.TeamRunCompleted, RunEvent.TeamRunError, RunEvent.TeamRunCancelled, RunEvent.TeamRunPaused].includes(chunk.event)
+  ) return false
   if (!chunk.run_id) return true
   return run.runId ? chunk.run_id === run.runId : isRootStartEvent
 }
@@ -804,6 +811,8 @@ const useAIChatStreamHandler = () => {
 
   const handleStreamResponse = useCallback(
     async (input: string | FormData) => {
+      const evidenceScope = useStore.getState().evidenceScope.signal
+      const operation = mode === 'team' ? 'teamRun' : 'agentRun'
       useStore.getState().streamController?.abort()
       setRunId(null)
       const streamController = new AbortController()
@@ -912,6 +921,11 @@ const useAIChatStreamHandler = () => {
                 : RunEvent.RunStarted)
             if (streamController.signal.aborted || useStore.getState().streamController !== streamController ||
                 !isRootChunk(chunk, activeRun, isRootStartEvent)) return
+            if (chunk.event === RunEvent.RunCompleted || chunk.event === RunEvent.TeamRunCompleted) {
+              recordRunResult(evidenceScope, operation, true)
+            } else if (chunk.event === RunEvent.RunError || chunk.event === RunEvent.TeamRunError) {
+              recordRunResult(evidenceScope, operation, false)
+            }
             if (
               chunk.run_id &&
               (chunk.run_id === activeRun.runId ||

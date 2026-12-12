@@ -1,3 +1,6 @@
+import type { useCapabilities } from '@/hooks/useCapabilities'
+import type { Conditions } from '@/views/conditions'
+
 export type WorkspaceView =
   | 'overview'
   | 'chat'
@@ -9,6 +12,79 @@ export type WorkspaceView =
   | 'observability'
   | 'system'
   | 'control'
+
+type Capabilities = ReturnType<typeof useCapabilities>
+type Capability = Parameters<Capabilities['allowed']>[0]
+
+export const componentSource = {
+  agent: 'agents',
+  team: 'teams',
+  workflow: 'workflows'
+} as const
+
+// Use the same entry points for both sidebar layouts, search and bookmarks.
+// Single-run links can use an exact lookup even without the session list.
+const entryPoints: Partial<Record<WorkspaceView, Capability[]>> = {
+  agents: ['agents', 'teams'],
+  chat: ['agents', 'teams'],
+  workflows: ['workflows'],
+  runs: ['sessions', 'runDetail'],
+  data: ['knowledge', 'knowledgeContent', 'memories', 'learnings', 'files', 'fileList', 'fileSearch'],
+  observability: ['traces', 'metrics', 'evaluations', 'experiments'],
+  tools: ['agentDetail', 'teamDetail', 'models', 'catalog']
+}
+
+export function workspaceAccess(view: WorkspaceView, caps: Capabilities) {
+  const keys = entryPoints[view]
+  const allowed = !keys || keys.some((key) => caps.allowed(key))
+  return {
+    allowed,
+    visible: !keys || keys.some((key) => caps.visible(key)),
+    reason: allowed ? '' : caps.reason(keys[0])
+  }
+}
+
+export function workspaceName(view: WorkspaceView, caps: Capabilities) {
+  if (view === 'agents') {
+    if (!caps.visible('agents')) return 'Teams'
+    if (!caps.visible('teams')) return 'Agents'
+    return 'Agents & Teams'
+  }
+  if (view === 'tools') {
+    const labels = []
+    if (caps.visible('agentDetail') || caps.visible('teamDetail')) labels.push('Tools')
+    if (caps.visible('catalog')) labels.push('Skills')
+    if (caps.visible('models')) labels.push('Models')
+    return labels.length > 1
+      ? labels.slice(0, -1).join(', ') + ' & ' + labels.at(-1)
+      : labels[0]
+  }
+}
+
+export function savedViewIssue(view: Conditions, caps: Capabilities) {
+  const keys: Capability[] =
+    view.view === 'runs'
+      ? ['sessions', 'history', componentSource[view.session_type]]
+      : [view.observability_view]
+  const blocked = keys.find(
+    (key) => !caps.allowed(key) || caps.status(key) === 'notConfigured'
+  )
+  return blocked && caps.reason(blocked)
+}
+
+export function runsIssue(params: Pick<URLSearchParams, 'get'>, caps: Capabilities) {
+  if (caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured') return
+  const canLookUp = caps.allowed('runDetail') && caps.status('runDetail') !== 'notConfigured'
+  if (canLookUp && params.get('session_id') && params.get('run_id') && params.get('component_id')) return
+  return caps.reason('sessions') + (canLookUp ? ' Use Search → Find Run ID for a known run.' : '')
+}
+
+export function chatHistoryIssue(caps: Capabilities) {
+  for (const key of ['sessions', 'history'] as const) {
+    if (!caps.allowed(key) || caps.status(key) === 'notConfigured')
+      return caps.reason(key)
+  }
+}
 
 export const ROUTE_QUERY_KEYS = [
   'view',

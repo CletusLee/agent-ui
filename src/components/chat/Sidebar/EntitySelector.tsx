@@ -13,12 +13,15 @@ import { useQueryState } from 'nuqs'
 import Icon from '@/components/ui/icon'
 import { useEffect } from 'react'
 import useChatActions from '@/hooks/useChatActions'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
 
-export function EntitySelector() {
+export function EntitySelector({ retry }: { retry: () => void }) {
   const { mode, agents, teams, setMessages, setSelectedModel } = useStore()
 
   const { focusChatInput } = useChatActions()
+  const caps = useCapabilities()
+  const directory = mode === 'team' ? 'teams' : 'agents'
   const { prepareForTransition, isStopping } = usePrepareChatTransition()
   const [agentId, setAgentId] = useQueryState('agent', {
     parse: (value) => value || undefined,
@@ -76,6 +79,17 @@ export function EntitySelector() {
     if (selectedEntity?.model?.provider) {
       focusChatInput()
     }
+  }
+
+  if (!caps.allowed(directory) || ['error', 'restricted'].includes(caps.status(directory))) {
+    return (
+      <p role="status" className="text-xs text-white">
+        {caps.reason(directory)}{' '}
+        {caps.allowed(directory) && (
+          <button className="underline" onClick={retry}>Retry</button>
+        )}
+      </p>
+    )
   }
 
   if (currentEntities.length === 0) {

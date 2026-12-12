@@ -40,6 +40,24 @@ Verified on 2026-12-12 with Agno 3.2.1, Node 22.17.0, pnpm 9.15.5 and Chrome. Ot
 | Overview, Tools, Data, Observe, System and Operations | Additional read access to configured services, tools, memory, knowledge, traces, metrics, evaluations, queues or approvals. | Navigation checked. The example does not populate every dataset. |
 | Search, saved views and comparisons | Visible components, local browser storage, comparable runs or two readable profiles. | Verified Writer search, saving a Runs view and capturing two snapshots on one profile. The 3.2.1 agent and workflow detail records omitted `session_id`, so Compare runs stayed disabled. Inspect each session separately. Cross-server comparisons remain unverified. |
 
+## Capabilities
+
+Open **System → Capabilities** to filter operations by name, workspace or status. Each card shows the latest evidence for one operation on the active connection. A detail or database result describes the last request in that scope. Results are held in this tab. Switching connections or credentials discards them.
+
+| Status | What to do |
+| --- | --- |
+| Unknown | Open the workspace to check access. A missing field or a single 404 leaves support uncertain. |
+| Checking | Wait for the read to finish. Concurrent requests for the same URL share one read. |
+| Available | Use the operation. An empty directory is a valid result. |
+| Not configured | Check the reported prerequisite. Live chat can still work without session storage. |
+| Restricted | Ask for access to that resource. A rejected credential requires authentication in Connections. |
+| Error | Retry the affected read in the workspace. Verify any uncertain submission in Runs before trying again. |
+| Unsupported | Automatic mode hides the affected entry and blocks ordinary requests. Open an old link to see the reason. |
+
+**Re-check** clears previous observations and reads only health, version and configuration. It never starts a run. Other operations are checked when you use them. A server must explicitly rule out an operation before the UI hides it. A missing OpenAPI path alone has no effect. Seven optional extensions require separate opt-in, even in developer mode.
+
+In **Capabilities → Settings → Feature Visibility**, choose **Automatic**, **Show all** or **Developer mode**. The latter two expose unavailable entries, and developer mode shows route templates. These choices do not enable extensions or change request permissions.
+
 ### Optional data
 
 Choose **Edit connection → Optional /factory endpoints** to enable individual [extensions](workflow-explorer.md#optional-endpoints). A catalog-only server needs just **/factory/catalog**. These declarations enable reads for this profile in this tab. Changing the URL clears them. Reloading clears credentials, public access and extension choices. Use **Add token** to reconnect and opt back in. Bookmarked resources require explicit confirmation after reloading.
@@ -56,3 +74,49 @@ Use the example in a fresh directory, installed Chrome and a resolvable `playwri
 | Production | `pnpm build` then `pnpm exec next start -H 127.0.0.1 -p 3215` | 7815, UI_ORIGIN=http://127.0.0.1:3215, OS_SECURITY_KEY unset | `node tests/native-browser.mjs --production --runs` |
 
 The default test browses the native server and captures screenshots under coverage. Only **--runs** submits real model requests. **--workspaces** checks search, Operations, configuration snapshots and saving a Runs view. **--faults** adds intercepted directory responses and simulated partial and full profiles, including delayed workflow metadata, rejected credentials and retryable errors. These tests require no external extension service.
+
+### Repeat with a deterministic model
+
+The [native fixture](../tests/native_fixture.py) uses Agno's model interface to return a fixed sentence. AgentOS handles the HTTP API, streaming events, database writes and history. No model credential is needed. Only run this fixture on loopback. Use an empty test directory and keep the browser checks separate from any live provider.
+
+Install the Python dependencies listed above and run these commands from `tests/` in separate terminals. Each process creates its own temporary SQLite history or has no database. The Bearer profile uses the disposable test key in the script.
+
+```sh
+python -m uvicorn native_fixture:sqlite --factory --port 7815
+python -m uvicorn native_fixture:minimal --factory --port 7816
+python -m uvicorn native_fixture:bearer --factory --port 7817
+```
+
+Use the development and production frontend ports above. Run from the repository root with Playwright available. For an independent development copy on port 3216, add `--isolated`.
+
+```sh
+node tests/native-browser.mjs --fixture --runs --workspaces --faults --data
+node tests/native-browser.mjs --production --fixture --runs --workspaces --faults --data
+```
+
+These runs check the three completion events, agent and team history, the empty Team directory on the minimal service and live chat without retained history. `--data` checks the empty Memory and Evaluations pages on SQLite. The browser intercepts the two extension profiles and one directory fault sequence. It withdraws each of the seven optional endpoints separately with HTTP 404, checks the native fallback and retries after recovery.
+
+With production on 3215 and public SQLite on 7815, run `node tests/capability-browser.mjs` for native diagnostics, then a separate pass with injected 403, 501 and 503 responses. Run `node tests/workspace-capabilities.mjs --production` for intercepted workspace failures, keyboard navigation and retry. Both tests use desktop and 375 px viewports. Use `node --experimental-strip-types --test tests/*.test.mjs` for the unit suite.
+
+Summaries under `coverage/native-*-requests.json` count responses by profile, method, route template and status. Requests cancelled before a response are excluded. Screenshots use separate `native-bearer-`, `native-public-` and `native-postgres-` prefixes to keep simultaneous test runs separate.
+
+### PostgreSQL, Knowledge and tracing
+
+Use a disposable PostgreSQL 16 container with its database bound only to the shared container loopback. Keep port 5432 unpublished. This fixture inserts synthetic memory, knowledge content metadata and evaluation rows and enables local tracing. It exercises browsing and reading, with no vector search or external trace export.
+
+The following PowerShell commands use an existing Python 3.12 image with `agno[os]==3.2.1`, SQLAlchemy, psycopg 3, OpenTelemetry SDK and uvicorn installed. Set `$image` to that image's local tag. The image needs no application code. Run from the repository root.
+
+```powershell
+$fixture = (Resolve-Path tests/native_fixture.py).Path
+docker run --rm -d --name cap-native-storage --tmpfs /var/lib/postgresql/data:rw -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=cap_fixture -p 127.0.0.1:7818:7777 pgvector/pgvector:pg16 -c listen_addresses=127.0.0.1
+docker exec cap-native-storage pg_isready -h 127.0.0.1 -U postgres -d cap_fixture
+```
+
+Wait until PostgreSQL reports that it accepts connections, then start the AgentOS process and the browser check.
+
+```powershell
+docker run --rm -d --name cap-native-postgres --network container:cap-native-storage --mount "type=bind,src=$fixture,dst=/tmp/native_fixture.py,readonly" -w /tmp -e AGNO_TELEMETRY=false -e CAP_DISPOSABLE_POSTGRES=1 --entrypoint python $image -m uvicorn native_fixture:postgres --factory --host 0.0.0.0 --port 7777 --no-access-log
+node tests/native-browser.mjs --postgres --runs
+```
+
+The test opens real PostgreSQL sessions, reads the seeded data, checks trace details and reads daily metrics. Daily metrics can be empty before the next aggregation. Stop the two disposable services after testing with `docker stop cap-native-postgres` followed by `docker stop cap-native-storage`. The in-memory database disappears when its container stops.

@@ -1,12 +1,17 @@
-import { useStore } from '@/store'
+import { useCapabilities } from './useCapabilities'
 import type { Extension } from '@/control/connections'
 
+const definitions = {
+  agents: 'factoryAgents',
+  teams: 'factoryTeams',
+  workflows: 'factoryWorkflows'
+} as const
+
 export function useExtension(key: Extension) {
-  return useStore(
-    (state) =>
-      state.isEndpointActive &&
-      !!state.connections
-        .find((row) => row.id === state.activeId)
-        ?.extensions?.includes(key)
+  const caps = useCapabilities()
+  return caps.allowed(
+    key === 'agents' || key === 'teams' || key === 'workflows'
+      ? definitions[key]
+      : key
   )
 }

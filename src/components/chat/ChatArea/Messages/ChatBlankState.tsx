@@ -2,6 +2,8 @@
 
 import { MessageSquare } from 'lucide-react'
 import { useQueryState } from 'nuqs'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { chatHistoryIssue } from '@/control/workspaceRoutes'
 
 import { useStore } from '@/store'
 
@@ -13,13 +15,15 @@ const ChatBlankState = () => {
   const { agents, teams, isEndpointActive, isEndpointLoading, chatHistoryState } = useStore()
   const selectedComponent = (team ? teams : agents).find((item) => item.id === (team || agent))
   const history = chatHistoryState?.sessionId === session && chatHistoryState?.dbId === dbId ? chatHistoryState : null
-  const historyLoading = Boolean(session && dbId && (!history || history.phase === 'loading'))
+  const unavailable = chatHistoryIssue(useCapabilities())
+  const historyLoading = Boolean(!unavailable && session && dbId && (!history || history.phase === 'loading'))
   const title = isEndpointLoading
     ? 'Connecting to AgentOS'
     : !isEndpointActive
       ? 'Connect to AgentOS'
       : !selectedComponent
         ? 'Choose an Agent or Team'
+        : unavailable && session ? 'Conversation unavailable'
         : historyLoading ? 'Loading conversation…'
           : history?.phase === 'error' ? 'Could not load the conversation'
             : session ? 'No messages in this conversation' : 'Start a conversation'
@@ -29,6 +33,7 @@ const ChatBlankState = () => {
       ? 'Set the endpoint and token in the sidebar to open a conversation.'
       : !selectedComponent
         ? 'Choose a component from the sidebar to compose a message.'
+        : unavailable ? session ? 'Choose New Chat to start a live conversation.' : 'Send a message to start a live conversation.'
         : historyLoading ? 'Reading the saved session from AgentOS.'
           : history?.phase === 'error' ? 'Retry this session or choose another one in the sidebar.'
             : session ? 'Send a message below or open another session from the sidebar.' : 'Send a message or open a saved session from the sidebar.'

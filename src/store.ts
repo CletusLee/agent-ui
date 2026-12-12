@@ -1,4 +1,5 @@
 import { sharedParams } from './views/conditions'
+import { keys, seedEvidence, type EvidenceMap, type Visibility } from './control/capabilities'
 import { create } from 'zustand'
 import type { Snapshots } from './control/configDiff'
 import type { OperationsReturn } from './control/events'
@@ -34,6 +35,11 @@ type ChatHistoryState = {
 }
 
 interface Store {
+  evidence: EvidenceMap
+  evidenceScope: AbortController
+  blockedRuns: ReadonlyMap<string, string>
+  evidenceVersion?: string
+  visibility: Visibility
   activeView:
     | 'overview'
     | 'chat'
@@ -136,6 +142,10 @@ interface Store {
 }
 
 export const useStore = create<Store>()((set) => ({
+  evidence: {},
+  evidenceScope: new AbortController(),
+  blockedRuns: new Map(),
+  visibility: 'automatic',
   activeView: 'overview',
   setActiveView: (activeView) => set({ activeView }),
   hydrated: false,
@@ -238,6 +248,9 @@ export function commitConnections(
   const readable = Boolean((active?.token || active?.anonymous) && active.checks.config?.ok)
   const changed =
     old?.id !== active?.id ||
+    old?.baseUrl !== active?.baseUrl ||
+    old?.token !== active?.token ||
+    old?.anonymous !== active?.anonymous ||
     old?.revision !== active?.revision ||
     state.isEndpointActive !== readable
   const snapshots: Snapshots = {}
@@ -261,6 +274,26 @@ export function commitConnections(
     authToken: readable ? active!.token : '',
     isEndpointActive: readable,
     storageError: !persistConnections(connections, activeId)
+  }
+  const version = active?.checks.info?.version
+  if (changed || (version && state.evidenceVersion && version !== state.evidenceVersion)) {
+    state.evidenceScope.abort()
+    next.evidenceScope = new AbortController()
+    next.blockedRuns = new Map()
+    next.evidence = readable ? seedEvidence(active!.checks) : {}
+    next.evidenceVersion = version
+  } else if (readable && active && active.checks !== old?.checks) {
+    const hints = seedEvidence(active.checks)
+    const retained = { ...state.evidence }
+    for (const key of keys) {
+      if (retained[key]?.source.startsWith('Configuration · ') ||
+          hints[key]?.source === 'Configuration · session.dbs') delete retained[key]
+    }
+    next.evidence = { ...hints, ...retained }
+    for (const key of ['config', 'health', 'info'] as const) {
+      if (hints[key]) next.evidence[key] = hints[key]
+    }
+    if (version) next.evidenceVersion = version
   }
   if (changed) {
     next.blockedView = null
@@ -302,6 +335,19 @@ export function commitConnections(
     })
   }
   useStore.setState(next)
+}
+
+// Invalidate in-flight reads without changing the selected profile or replaying
+// an action. Keep the existing authentication boundary for streamed writes.
+export function resetEvidence(version?: string) {
+  const state = useStore.getState()
+  state.evidenceScope.abort()
+  useStore.setState({
+    evidenceScope: new AbortController(),
+    blockedRuns: new Map(),
+    evidenceVersion: version ?? state.evidenceVersion,
+    evidence: {}
+  })
 }
 
 function clearCursors() {

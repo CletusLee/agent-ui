@@ -1,5 +1,6 @@
 import { ListChecks } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import {
   eventTypes,
   orderedEvents,
@@ -97,6 +98,7 @@ function EventRow({
 export default function Attention({
   events,
   sources,
+  canReadRuns,
   db,
   databases,
   changeDb,
@@ -109,6 +111,7 @@ export default function Attention({
 }: {
   events: ActionEvent[]
   sources: Source[]
+  canReadRuns: boolean
   db: string
   databases: string[]
   changeDb: (db: string) => void
@@ -119,6 +122,21 @@ export default function Attention({
   save: Save
   saved?: OperationsReturn
 }) {
+  const caps = useCapabilities()
+  const filters = eventTypes.filter((kind) => {
+    switch (kind) {
+      case 'Run failed':
+      case 'Run paused': return canReadRuns
+      case 'Schedule failed': return caps.allowed('schedules') && caps.allowed('scheduleHistory')
+      case 'Pending approval': return caps.allowed('approvals')
+      case 'Queued jobs': return caps.allowed('queue')
+      default: return true
+    }
+  })
+  const filterAvailable = !filter || filters.some((kind) => kind === filter)
+  useEffect(() => {
+    if (!filterAvailable) setFilter('')
+  }, [filterAvailable, setFilter])
   const errors: ActionEvent[] = sources
     .filter((s) => s.result.status === 'error')
     .map((s) => ({
@@ -141,7 +159,7 @@ export default function Attention({
           <ListChecks />
           Needs attention
         </h2>
-        <label>
+        {canReadRuns && <label>
           Recent runs DB{' '}
           <select value={db} onChange={(e) => changeDb(e.target.value)}>
             {databases.length !== 1 && (
@@ -153,7 +171,7 @@ export default function Attention({
               <option key={id}>{id}</option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
       <div className="cp-sources">
         {sources.map(({ label, scope, lastSuccess, result, refresh }) => (
@@ -185,7 +203,7 @@ export default function Attention({
           onChange={(e) => setFilter(e.target.value)}
         >
           <option value="">All event types</option>
-          {eventTypes.map((k) => (
+          {filters.map((k) => (
             <option key={k}>{k}</option>
           ))}
         </select>
@@ -203,7 +221,9 @@ export default function Attention({
         <p className="cp-footnote">
           {loading
             ? 'Checking sources…'
-            : 'No matching events in the loaded data.'}
+            : !sources.length
+              ? 'Choose a session database to check recent runs.'
+              : 'No matching events in the loaded data.'}
         </p>
       )}
       {rows.map((e) => (
@@ -215,9 +235,8 @@ export default function Attention({
         />
       ))}
       <p className="cp-footnote">
-        Recent activity samples the last five updated sessions, one latest
-        parent run per session. Approvals, queue and schedules cover the
-        deployment. Expand Run history below to include its loaded page.
+        {canReadRuns && 'Recent activity samples the last five updated sessions, one latest parent run per session. '}
+        {caps.allowed('schedules') && caps.allowed('scheduleHistory') && 'Expand Run history below to include its loaded page.'}
       </p>
     </section>
   )

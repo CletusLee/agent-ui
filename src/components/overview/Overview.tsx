@@ -1,6 +1,6 @@
 'use client'
 
-import { useExtension } from '@/hooks/useExtension'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -15,7 +15,7 @@ import {
   getFactoryRevisionAPI,
   getQueueStatsAPI
 } from '@/api/os'
-import { getSystemApprovals } from '@/components/system/systemReads'
+import { getSystemApprovals, getSystemSchedules } from '@/components/system/systemReads'
 import { Button } from '@/components/ui/button'
 import { useActivityIndex } from '@/search/useActivityIndex'
 import { useStore } from '@/store'
@@ -29,8 +29,14 @@ type Source<T> = {
   refresh: () => void
 }
 
-function useOverviewSource<T>(read: (signal: AbortSignal) => Promise<T>, refreshAll: number): Source<T> {
+function useOverviewSource<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  refreshAll: number,
+  enabled = true,
+  initial?: { data: T; checkedAt?: number }
+): Source<T> {
   const [attempt, setAttempt] = useState(0)
+  const useInitial = !!initial && !attempt && !refreshAll
   const [result, setResult] = useState<{
     read: typeof read
     refreshAll: number
@@ -40,6 +46,10 @@ function useOverviewSource<T>(read: (signal: AbortSignal) => Promise<T>, refresh
     checkedAt: number
   }>()
   useEffect(() => {
+    if (!enabled || useInitial) {
+      setResult(undefined)
+      return
+    }
     const controller = new AbortController()
     void read(controller.signal).then((data) => {
       if (!controller.signal.aborted) {
@@ -55,15 +65,15 @@ function useOverviewSource<T>(read: (signal: AbortSignal) => Promise<T>, refresh
       }
     })
     return () => controller.abort()
-  }, [read, refreshAll, attempt])
-  const current = result?.read === read && result.refreshAll === refreshAll && result.attempt === attempt
+  }, [read, refreshAll, attempt, enabled, useInitial])
+  const current = enabled && result?.read === read && result.refreshAll === refreshAll && result.attempt === attempt
     ? result
     : undefined
   return {
-    data: current?.data,
+    data: enabled && useInitial ? initial.data : current?.data,
     error: current?.error,
-    checkedAt: current?.checkedAt,
-    loading: !current,
+    checkedAt: useInitial ? initial.checkedAt : current?.checkedAt,
+    loading: enabled && !useInitial && !current,
     refresh: () => setAttempt((value) => value + 1)
   }
 }
@@ -113,7 +123,7 @@ function DeploymentValue({ title, source, children }: {
 
 function ComponentCard({ label, count, icon: Icon, href }: {
   label: string
-  count: number
+  count?: number
   icon: typeof Boxes
   href: string
 }) {
@@ -124,7 +134,9 @@ function ComponentCard({ label, count, icon: Icon, href }: {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{label}</span>
-        <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums">{count}</span>
+        {count === undefined
+          ? <span className="mt-1 block text-xs text-muted">Count unavailable</span>
+          : <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums">{count}</span>}
       </span>
       <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 text-muted group-hover:text-brand" />
     </Link>
@@ -145,8 +157,11 @@ function activityHref(row: RecentActivity, databaseId?: string) {
 }
 
 const Overview = () => {
-  const hasRevision = useExtension('revision')
-  const { selectedEndpoint, authToken } = useStore()
+  const caps = useCapabilities()
+  const { selectedEndpoint, authToken, connections, activeId } = useStore()
+  const checks = connections.find((c) => c.id === activeId)?.checks
+  const canReadSessions = caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
+  const canPreview = caps.allowed('previews')
   const [dbId, setDbId] = useQueryState('overview_db', { history: 'push' })
   const [legacyDbId] = useQueryState('db_id')
   const selectedDb = dbId || legacyDbId || 'default'
@@ -160,28 +175,44 @@ const Overview = () => {
   const readConfig = useCallback((signal: AbortSignal) =>
     getAgentOSConfigSummaryAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
   const readRevision = useCallback((signal: AbortSignal) =>
-    hasRevision ? getFactoryRevisionAPI(selectedEndpoint, authToken, signal) : Promise.resolve(null), [selectedEndpoint, authToken, hasRevision])
+    getFactoryRevisionAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
   const readApprovals = useCallback((signal: AbortSignal) =>
     getSystemApprovals(selectedEndpoint, { page: 1, limit: 1, status: 'pending' }, authToken, signal),
     [selectedEndpoint, authToken])
   const readQueue = useCallback((signal: AbortSignal) =>
     getQueueStatsAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
+  const readSchedules = useCallback((signal: AbortSignal) =>
+    getSystemSchedules(selectedEndpoint, 1, undefined, authToken, signal), [selectedEndpoint, authToken])
   const readActivity = useCallback((signal: AbortSignal) =>
-    readRecentActivity(selectedEndpoint, databaseId, authToken, signal), [selectedEndpoint, authToken, databaseId])
+    readRecentActivity(selectedEndpoint, databaseId, authToken, signal, canPreview), [selectedEndpoint, authToken, databaseId, canPreview])
 
-  const health = useOverviewSource(readHealth, refreshAll)
-  const info = useOverviewSource(readInfo, refreshAll)
-  const config = useOverviewSource(readConfig, refreshAll)
-  const revision = useOverviewSource(readRevision, refreshAll)
-  const activity = useOverviewSource(readActivity, refreshAll)
-  useActivityIndex(databaseId, activity.data, activity.error || undefined)
-  const approvals = useOverviewSource(readApprovals, refreshAll)
-  const queue = useOverviewSource(readQueue, refreshAll)
+  // The connection check already verified these three sources. Refresh all
+  // explicitly requests fresh data without replaying a user action.
+  const health = useOverviewSource(readHealth, refreshAll, true, checks?.health?.ok
+    ? { data: { status: 'ok' }, checkedAt: checks.health.time } : undefined)
+  const info = useOverviewSource(readInfo, refreshAll, true, checks?.info?.ok
+    ? { data: { agno_version: checks.info.version, os_id: checks.info.osId }, checkedAt: checks.info.time } : undefined)
+  const config = useOverviewSource(readConfig, refreshAll, true, checks?.config?.config
+    ? { data: checks.config.config, checkedAt: checks.config.time } : undefined)
+  const revision = useOverviewSource(readRevision, refreshAll, caps.allowed('revision'))
+  const activity = useOverviewSource(readActivity, refreshAll, canReadSessions)
+  useActivityIndex(canReadSessions ? databaseId : undefined, activity.data, activity.error)
+  const approvals = useOverviewSource(readApprovals, refreshAll, caps.allowed('approvals'))
+  const queue = useOverviewSource(readQueue, refreshAll, caps.allowed('queue'))
+  const schedules = useOverviewSource(readSchedules, refreshAll, caps.allowed('schedules'))
   const databaseName = config.data?.session_databases.find((item) => item.db_id === databaseId)?.display_name
   const scopeName = databaseName || databaseId || 'AgentOS default'
   const unavailableRuns = activity.data?.some((row) => row.runError)
-  const pendingCount = approvals.data?.totalCount
-  const queuedCount = queue.data?.counts.queued
+  const operations = ([
+    { title: 'Pending approvals', section: 'approvals', source: approvals, count: approvals.data?.totalCount },
+    { title: 'Queued jobs', section: 'queue', source: queue, count: queue.data?.counts.queued },
+    { title: 'Schedules', section: 'schedules', source: schedules, count: schedules.data?.totalCount }
+  ] as const).filter(({ section }) => caps.visible(section))
+  const components = ([
+    { key: 'agents', label: 'Agents', icon: Users, href: '/?view=agents&factory_kind=agent' },
+    { key: 'teams', label: 'Teams', icon: Boxes, href: '/?view=agents&factory_kind=team' },
+    { key: 'workflows', label: 'Workflows', icon: Workflow, href: '/?view=workflows' }
+  ] as const).filter(({ key }) => caps.visible(key))
   const healthy = health.data?.status?.toLowerCase() === 'ok'
 
   return (
@@ -193,7 +224,7 @@ const Overview = () => {
             <p className="mt-1.5 text-sm text-muted">Deployment health, registered components, and recent runs.</p>
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            <label className="grid min-w-0 gap-1 text-xs font-medium text-muted">
+            {canReadSessions && <label className="grid min-w-0 gap-1 text-xs font-medium text-muted">
               <span className="inline-flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" /> Session database</span>
               <select
                 value={selectedDb}
@@ -208,7 +239,7 @@ const Overview = () => {
                   <option value={databaseId}>{databaseId} (from URL)</option>
                 )}
               </select>
-            </label>
+            </label>}
             <Button type="button" variant="outline" size="sm" className="h-9" onClick={() => setRefreshAll((value) => value + 1)}>
               <RefreshCw aria-hidden="true" className="size-3.5" /> Refresh all
             </Button>
@@ -223,7 +254,7 @@ const Overview = () => {
             </div>
             <span className="break-all font-mono text-xs text-muted">{selectedEndpoint}</span>
           </div>
-          <div className={'grid grid-cols-1 divide-primary/10 sm:grid-cols-2 lg:divide-x ' + (hasRevision ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] divide-primary/10 lg:divide-x">
             <DeploymentValue title="AgentOS health" source={health}>
               <span className={`inline-flex items-center gap-2 rounded-md px-2 py-1 text-xs ${healthy ? 'bg-positive/10 text-positive' : 'bg-accent text-muted'}`}>
                 <span className={`size-2 rounded-full ${healthy ? 'bg-positive' : 'bg-muted'}`} aria-hidden="true" />
@@ -235,40 +266,46 @@ const Overview = () => {
               {info.data?.agno_version || 'Not returned'}
               {info.data?.os_id && <p className="mt-1 font-mono text-xs font-normal text-muted">{info.data.os_id}</p>}
             </DeploymentValue>
-            {hasRevision && <DeploymentValue title="Factory revision" source={revision}>
+            {caps.allowed('revision') && <DeploymentValue title="Factory revision" source={revision}>
               <span className="font-mono text-sm">{revision.data?.revision || 'Not returned'}</span>
             </DeploymentValue>}
-            <div className="min-w-0 p-4 sm:p-5">
+            {caps.visible('revision') && !caps.allowed('revision') && (
+              <p className="p-4 text-xs text-muted">Factory revision · {caps.reason('revision')}</p>
+            )}
+            {canReadSessions && <div className="min-w-0 p-4 sm:p-5">
               <h3 className="text-xs font-medium text-muted">Activity database</h3>
               <p className="mt-2 font-semibold text-primary [overflow-wrap:anywhere]">{scopeName}</p>
               {databaseName && databaseName !== databaseId && <p className="mt-1 font-mono text-xs text-muted [overflow-wrap:anywhere]">{databaseId}</p>}
-            </div>
+            </div>}
           </div>
         </section>
 
-        <section aria-labelledby="overview-components">
+        {components.length > 0 && <section aria-labelledby="overview-components">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h2 id="overview-components" className="font-semibold text-primary">Registered components</h2>
             <span className="text-xs text-muted">Current AgentOS deployment</span>
           </div>
           <SourceNotice source={config} label="component catalog and database options" />
           {config.data && (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <ComponentCard label="Agents" count={config.data.agents.length} icon={Users} href="/?view=agents&factory_kind=agent" />
-              <ComponentCard label="Teams" count={config.data.teams.length} icon={Boxes} href="/?view=agents&factory_kind=team" />
-              <ComponentCard label="Workflows" count={config.data.workflows.length} icon={Workflow} href="/?view=workflows" />
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
+              {components.map(({ key, label, icon, href }) => caps.allowed(key)
+                ? <ComponentCard key={key} label={label} icon={icon} href={href}
+                    count={config.data?.incomplete?.includes(key) ? undefined : config.data?.[key].length} />
+                : <p className="p-4 text-sm text-muted" key={key}>{label} · {caps.reason(key)}</p>)}
             </div>
           )}
-        </section>
+        </section>}
 
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(14rem,28%,20rem)]">
-          <section className="min-w-0 overflow-hidden rounded-xl border border-primary/10 bg-card" aria-labelledby="overview-activity">
+        <div className={`grid min-w-0 items-start gap-4 ${caps.visible('sessions') && operations.length ? 'lg:grid-cols-[minmax(0,1fr)_clamp(14rem,28%,20rem)]' : ''}`}>
+          {caps.visible('sessions') && <section className="min-w-0 overflow-hidden rounded-xl border border-primary/10 bg-card" aria-labelledby="overview-activity">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 p-4">
               <div className="min-w-0">
                 <h2 id="overview-activity" className="flex items-center gap-2 font-semibold text-primary"><History aria-hidden="true" className="size-4 text-brand" /> Recent activity</h2>
-                <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">{scopeName} · Latest parent run from each of the 5 most recently updated sessions</p>
+                <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">
+                  {canReadSessions ? `${scopeName} · ${canPreview ? 'Latest parent run from each of the 5 most recently updated sessions' : '5 most recently updated sessions'}` : caps.reason('sessions')}
+                </p>
               </div>
-              <Link href={`/?view=runs${databaseId ? `&db_id=${encodeURIComponent(databaseId)}` : ''}`} className="text-xs font-semibold text-brand hover:underline">Browse runs</Link>
+              {canReadSessions && <Link href={`/?view=runs${databaseId ? `&db_id=${encodeURIComponent(databaseId)}` : ''}`} className="text-xs font-semibold text-brand hover:underline">Browse runs</Link>}
             </div>
             {(activity.loading || activity.error) && <div className="p-4"><SourceNotice source={activity} label="recent activity" /></div>}
             {activity.data?.length === 0 && <p className="p-5 text-sm text-muted">No sessions were returned for this database.</p>}
@@ -285,7 +322,7 @@ const Overview = () => {
                     <tr>
                       <th className="w-[48%] px-4 py-2.5 font-medium" scope="col">Session / Run</th>
                       <th className="w-[29%] px-4 py-2.5 font-medium" scope="col">Last updated</th>
-                      <th className="px-4 py-2.5 font-medium" scope="col">Run status</th>
+                      {canPreview && <th className="px-4 py-2.5 font-medium" scope="col">Run status</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-primary/10">
@@ -304,7 +341,7 @@ const Overview = () => {
                           <td className="px-4 py-3 text-xs text-muted" title="Session updated time">
                             {formatTime(row.session.updated_at)}
                           </td>
-                          <td className="px-4 py-3">
+                          {canPreview && <td className="px-4 py-3">
                             <span className={`rounded-md px-2 py-1 text-[11px] font-medium [overflow-wrap:anywhere] ${
                               row.run?.status === 'COMPLETED' ? 'bg-positive/10 text-positive'
                                 : row.run?.status === 'ERROR' ? 'bg-destructive/10 text-destructive'
@@ -312,7 +349,7 @@ const Overview = () => {
                             }`}>
                               {row.run?.status || (row.run ? 'Not returned' : row.runError ? 'Unavailable' : 'No run preview')}
                             </span>
-                          </td>
+                          </td>}
                         </tr>
                       )
                     })}
@@ -320,22 +357,20 @@ const Overview = () => {
                 </table>
               </div>
             )}
-          </section>
+          </section>}
 
-          <section className="overflow-hidden rounded-xl border border-primary/10 bg-card" aria-labelledby="overview-work">
+          {operations.length > 0 && <section className="overflow-hidden rounded-xl border border-primary/10 bg-card" aria-labelledby="overview-work">
             <div className="border-b border-primary/10 p-4">
               <h2 id="overview-work" className="font-semibold text-primary">Operations</h2>
               <p className="mt-1 text-xs text-muted">AgentOS management scope</p>
             </div>
             <div className="divide-y divide-primary/10">
-              {[
-                { title: 'Pending approvals', section: 'approvals', source: approvals, count: pendingCount },
-                { title: 'Queued jobs', section: 'queue', source: queue, count: queuedCount }
-              ].map(({ title, section, source, count }) => (
+              {operations.map(({ title, section, source, count }) => (
                 <div key={section} className="space-y-2 p-4">
-                  <Link href={`/?view=system&system_section=${section}`} className="flex items-center justify-between gap-2 text-sm font-semibold text-brand hover:underline">
+                  {caps.allowed(section) ? <Link href={`/?view=system&system_section=${section}`} className="flex items-center justify-between gap-2 text-sm font-semibold text-brand hover:underline">
                     {title} <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
-                  </Link>
+                  </Link> : <p className="text-sm text-muted">{title} · {caps.reason(section)}</p>}
+                  {caps.status(section) === 'notConfigured' && <p className="text-xs text-muted">{caps.reason(section)}</p>}
                   <SourceNotice source={source} label={title} />
                   {source.data !== undefined && (count === undefined ? (
                     <p className="text-xs text-muted">Count not returned</p>
@@ -345,7 +380,7 @@ const Overview = () => {
                 </div>
               ))}
             </div>
-          </section>
+          </section>}
         </div>
       </div>
     </main>

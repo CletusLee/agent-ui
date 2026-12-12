@@ -62,7 +62,9 @@ def make_app(*, storage=True, secured=False, postgres_db=None):
     if postgres_db is not None:
         from agno.knowledge import Knowledge
         knowledge.append(Knowledge(name="Local guide", content_db=db))
-    model = LocalReply(id="local-reply", name="Local reply", provider="Offline")
+    # Give Configuration Diff a known difference without using another provider.
+    model_id = "local-reply-pg" if postgres_db is not None else "local-reply"
+    model = LocalReply(id=model_id, name="Local reply", provider="Offline")
     writer = Agent(id="writer", name="Writer", db=db, model=model, telemetry=False)
     teams, workflows = [], []
     if storage:

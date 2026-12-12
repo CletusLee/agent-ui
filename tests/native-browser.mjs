@@ -1,17 +1,22 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
-await mkdir('coverage', { recursive: true })
+const prod = process.argv.includes('--production')
+const postgres = process.argv.includes('--postgres')
+const bearer = process.argv.includes('--bearer')
+const fixture = bearer || postgres || process.argv.includes('--fixture')
+assert(!(postgres && bearer), 'Use --bearer and --postgres separately.')
+const output = process.argv.includes('--regression')
+  ? 'coverage/ui-native-05/' + (prod ? 'production/' : 'development/')
+  : 'coverage/'
+await mkdir(output, { recursive: true })
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const browser = await chromium.launch({ channel: 'chrome' })
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
-const prod = process.argv.includes('--production')
-const postgres = process.argv.includes('--postgres')
-const fixture = postgres || process.argv.includes('--fixture')
-const publicAccess = prod || postgres
+const publicAccess = (prod || postgres) && !bearer
 const api = postgres
   ? 'http://127.0.0.1:7818'
-  : prod
+  : publicAccess
     ? 'http://127.0.0.1:7815'
     : fixture
       ? 'http://127.0.0.1:7817'
@@ -21,8 +26,16 @@ const origin = prod
   : process.argv.includes('--isolated')
     ? 'http://127.0.0.1:3216'
     : 'http://127.0.0.1:3214'
-const scenario = postgres ? 'postgres' : prod ? 'public' : 'bearer'
+const scenario = postgres ? 'postgres' : publicAccess ? 'public' : 'bearer'
 const minimal = 'http://127.0.0.1:7816'
+const imagePrefix = output + 'native-' + (fixture ? scenario + '-' : '')
+const report = {
+  browser: browser.version(),
+  scenario,
+  runs: [],
+  data: {},
+  checks: []
+}
 const safePath = (path) =>
   path
     .replace(/\/(agents|teams|workflows)\/[^/]+/, '/$1/{id}')
@@ -61,6 +74,13 @@ page.on('request', (r) => {
     paths.push(url.pathname)
     if (publicAccess && r.headers().authorization)
       errors.push('Unexpected auth header')
+    if (
+      fixture &&
+      !publicAccess &&
+      !['/health', '/info'].includes(url.pathname) &&
+      !r.headers().authorization?.startsWith('Bearer ')
+    )
+      errors.push('Missing authorization on a protected request')
     if (r.method() === 'POST') posts.push(url.pathname)
   }
 })
@@ -108,8 +128,73 @@ async function run(path, event, send, target = api) {
   assert(events.includes(event))
   assert(!events.some((name) => /(Error|Failed|Cancelled)$/.test(name)))
   assert(id && session)
-  if (fixture) assert(body.includes('Hello from the local model.'))
+  if (fixture) {
+    assert(body.includes('Hello from the local model.'))
+    assert.match(response.headers()['content-type'], /^text\/event-stream/)
+    const frames = body
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => JSON.parse(l.slice(5)))
+    const start = event.replace('Completed', 'Started')
+    const lifecycle = frames.filter(
+      (e) => e.run_id === id && (e.event === start || e.event === event)
+    )
+    assert.deepEqual(
+      lifecycle.map((e) => e.event),
+      [start, event]
+    )
+    assert(lifecycle.every((e) => e.session_id === session))
+    report.runs.push({
+      target: target === minimal ? 'minimal' : scenario,
+      path: safePath(path),
+      stream: [start, event],
+      fixedReply: true
+    })
+  }
   return { id, session }
+}
+
+function verifySavedRun(record, run, field, component) {
+  assert.equal(record.run_id, run.id)
+  if (record.session_id) assert.equal(record.session_id, run.session)
+  assert.equal(record[field], component)
+  assert.equal(record.status, 'COMPLETED')
+  Object.assign(report.runs.at(-1), {
+    componentMatches: true,
+    historyRunMatches: true,
+    sessionIdInDetail: !!record.session_id,
+    persistedStatus: record.status
+  })
+}
+
+async function verifyFixture(target, publicMode) {
+  const info = await (
+    await fetch(target + '/info', { redirect: 'error' })
+  ).json()
+  assert.equal(info.agno_version, '3.2.1')
+  const check = await fetch(target + '/config', { redirect: 'error' })
+  assert.equal(check.status, publicMode ? 200 : 401)
+  const agents = await (
+    await fetch(target + '/agents', {
+      redirect: 'error',
+      headers: publicMode
+        ? {}
+        : { Authorization: 'Bearer native-example-local' }
+    })
+  ).json()
+  assert(
+    agents.some(
+      (a) =>
+        a.id === 'writer' &&
+        a.model?.provider === 'Offline' &&
+        a.model?.model === (postgres ? 'local-reply-pg' : 'local-reply')
+    )
+  )
+  return {
+    version: info.agno_version,
+    anonymousConfig: check.status,
+    model: 'Offline'
+  }
 }
 
 // Development mode can cancel an effect after headers arrive. Match the
@@ -125,6 +210,16 @@ async function read(path, open) {
   const response = await request.response()
   assert.equal(response.status(), 200)
   const result = await response.json()
+  if (
+    [
+      '/metrics',
+      '/memories',
+      '/eval-runs',
+      '/knowledge/content',
+      '/traces'
+    ].includes(path)
+  )
+    report.data[path] = result.data?.length ?? result.metrics?.length
   console.log(
     'GET',
     safePath(path),
@@ -151,7 +246,7 @@ async function checkData() {
     )
     assert.equal(contents.data.length, 1)
     await page.getByText('Local guide', { exact: true }).first().waitFor()
-    await page.screenshot({ path: 'coverage/native-knowledge.png' })
+    await page.screenshot({ path: output + 'native-knowledge.png' })
   }
   const traces = await read('/traces', () => nav('Observe'))
   if (postgres && process.argv.includes('--runs')) {
@@ -166,7 +261,17 @@ async function checkData() {
       .getByText(id, { exact: true })
       .first()
       .waitFor()
-    await page.screenshot({ path: 'coverage/native-traces.png' })
+    await page.screenshot({
+      path: output + 'native-traces.png',
+      mask: [
+        page.getByText(/Session [0-9]{10,}/),
+        page.getByText(/Say hello in five words/),
+        page.getByText(
+          /\b(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\b/i
+        )
+      ],
+      maskColor: '#e4eaf4'
+    })
   }
   const metrics = await read('/metrics', () =>
     page.getByText('Metrics', { exact: true }).first().click()
@@ -184,6 +289,7 @@ async function checkData() {
   console.log('Native Data and Observe passed', scenario)
 }
 try {
+  if (fixture) report.service = await verifyFixture(api, publicAccess)
   await page.goto(origin + '/?view=control', { timeout: 90000 })
   await connect('Example', api, publicAccess ? null : 'native-example-local')
   await nav('Agents')
@@ -220,7 +326,6 @@ try {
   await page
     .getByText('Loading component details', { exact: true })
     .waitFor({ state: 'hidden' })
-  const imagePrefix = 'coverage/native-' + (fixture ? scenario + '-' : '')
   await page.screenshot({ path: imagePrefix + 'mobile.png' })
   await page.setViewportSize({ width: 1440, height: 960 })
   for (const name of [
@@ -249,20 +354,31 @@ try {
     const details = []
     const observeDetail = (response) => {
       const url = new URL(response.url())
-      if (url.origin === api && /^\/sessions\/[^/]+\/runs\/[^/]+$/.test(url.pathname))
+      if (
+        url.origin === api &&
+        /^\/sessions\/[^/]+\/runs\/[^/]+$/.test(url.pathname)
+      )
         details.push(response)
     }
     page.on('response', observeDetail)
-    const workflow = await run('/workflows/draft/runs', 'WorkflowCompleted', () =>
-      click('Run once')
+    const workflow = await run(
+      '/workflows/draft/runs',
+      'WorkflowCompleted',
+      () => click('Run once')
     )
     if (fixture) {
-      const matches = (r) => new URL(r.url()).pathname === '/sessions/' + workflow.session + '/runs/' + workflow.id
-      const detail = details.find(matches) ?? await page.waitForResponse(matches)
-      assert.equal(detail.status(), 200, 'New workflow detail was read before it was saved')
+      const matches = (r) =>
+        new URL(r.url()).pathname ===
+        '/sessions/' + workflow.session + '/runs/' + workflow.id
+      const detail =
+        details.find(matches) ?? (await page.waitForResponse(matches))
+      assert.equal(
+        detail.status(),
+        200,
+        'New workflow detail was read before it was saved'
+      )
       const record = await detail.json()
-      assert.equal(record.run_id, workflow.id)
-      if (record.session_id) assert.equal(record.session_id, workflow.session)
+      verifySavedRun(record, workflow, 'workflow_id', 'draft')
       console.log('Workflow detail matched the completed root run')
     }
     page.off('response', observeDetail)
@@ -300,7 +416,16 @@ try {
       const reopen = fixture
         ? sessions.filter({ hasText: label })
         : sessions.first()
-      await read('/sessions/' + result.session + '/runs', () => reopen.click())
+      const history = await read('/sessions/' + result.session + '/runs', () =>
+        reopen.click()
+      )
+      if (fixture) {
+        assert(history.some((entry) => entry.run_id === result.id))
+        await page.waitForURL(
+          (url) => url.searchParams.get('session') === result.session
+        )
+        report.runs.at(-1).reopenedSession = true
+      }
       await nav('Runs')
       const selects = page.locator('[aria-label="Run history filters"] select')
       await selects.nth(0).selectOption(kind.slice(0, -1))
@@ -321,6 +446,13 @@ try {
         }
       )
       assert.equal(record.run_id, result.id)
+      if (fixture)
+        verifySavedRun(
+          record,
+          result,
+          kind === 'teams' ? 'team_id' : 'agent_id',
+          id
+        )
       if (fixture && !record.session_id) {
         const compare = page.getByRole('button', {
           name: 'Compare runs',
@@ -328,6 +460,7 @@ try {
         })
         await compare.waitFor()
         assert(await compare.isDisabled())
+        report.runs.at(-1).unverifiedComparisonDisabled = true
         await page
           .getByText(
             /Select a database above to compare|Comparison requires a parent run/
@@ -341,6 +474,11 @@ try {
   assert(!paths.includes('/agents/draft'))
   assert(!paths.some((p) => p.startsWith('/factory/')))
   console.log('Native navigation passed', paths.length, 'requests')
+  report.checks.push(
+    'Ten workspaces',
+    '375 px keyboard and width',
+    'Team member and return'
+  )
   if (postgres || (fixture && process.argv.includes('--data')))
     await checkData()
   if (process.argv.includes('--workspaces')) {
@@ -384,8 +522,37 @@ try {
     await page.getByLabel('View name').fill('Writer runs')
     await click('Save')
     await page.getByText('Writer runs', { exact: true }).first().waitFor()
+    const savedDb = new URL(page.url()).searchParams.get('db_id')
+    await page.keyboard.press('Escape')
+    await nav('Overview')
+    await page
+      .getByText('Registered components', { exact: true })
+      .first()
+      .waitFor()
+    await click('My views')
+    await page
+      .locator('article')
+      .filter({ hasText: 'Writer runs' })
+      .getByRole('button', { name: 'Open', exact: true })
+      .press('Enter')
+    await page.waitForURL(
+      ({ searchParams: params }) =>
+        params.get('view') === 'runs' &&
+        params.get('session_type') === 'agent' &&
+        params.get('component_id') === 'writer' &&
+        params.get('db_id') === savedDb
+    )
+    await page.getByLabel('Run history filters').waitFor()
     assert.deepEqual(errors, [])
-    console.log('Search, Operations, two snapshots and saved view passed')
+    console.log(
+      'Search, Operations, two snapshots and saved view restore passed'
+    )
+    report.checks.push(
+      'Search',
+      'Operations',
+      'Configuration snapshots',
+      'Saved and restored Runs view'
+    )
 
     await page.keyboard.press('Escape')
     assert(!paths.some((p) => p.startsWith('/factory/')))
@@ -603,6 +770,10 @@ try {
     await writer.waitFor()
     assert(!paths.some((p) => p.startsWith('/factory/')))
     console.log('Partial, full, fault and switch checks passed')
+    report.intercepts = {
+      profiles: ['partial-intercept', 'full-intercept', 'directory-intercept'],
+      extensionWithdrawals: [...withdrawn].sort()
+    }
   }
   await nav('Agents')
   await writer.waitFor()
@@ -623,7 +794,9 @@ try {
   await click('Save changes')
   await writer.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('factory_id'), 'writer')
+  report.checks.push('Bookmark after reauthentication')
   if (fixture && !postgres) {
+    report.minimal = await verifyFixture(minimal, true)
     const requests = []
     page.on('request', (request) => {
       const url = new URL(request.url())
@@ -657,7 +830,10 @@ try {
       await page
         .getByText('Hello from the local model.', { exact: true })
         .waitFor()
-      assert.equal(await page.getByRole('link', {name: /^View run /}).count(), 0)
+      assert.equal(
+        await page.getByRole('link', { name: /^View run / }).count(),
+        0
+      )
       assert.deepEqual(
         requests.filter((request) => request.startsWith('POST')),
         ['POST /agents/{id}/runs']
@@ -690,15 +866,34 @@ try {
     }
     assert(!requests.some((r) => / \/(?:factory|sessions)\b/.test(r)))
     console.log('Minimal, empty team list and live chat availability passed')
+    report.checks.push(
+      'Empty Teams',
+      'Live Chat without storage',
+      'No session reads without storage'
+    )
   }
   assert.deepEqual(errors, [])
+  assert(!paths.some((p) => p.startsWith('/factory/')))
+  if (fixture)
+    await writeFile(
+      imagePrefix + 'summary.json',
+      JSON.stringify(
+        {
+          ...report,
+          nativeFactoryRequests: 0,
+          primaryPosts: posts.length
+        },
+        null,
+        2
+      ) + '\n'
+    )
 } catch (error) {
   console.log(paths.slice(-8).map(safePath))
   throw error
 } finally {
   await browser.close()
   await writeFile(
-    'coverage/native-' + scenario + '-requests.json',
+    output + 'native-' + scenario + '-requests.json',
     JSON.stringify(Object.fromEntries([...requestCounts].sort()), null, 2) +
       '\n'
   )

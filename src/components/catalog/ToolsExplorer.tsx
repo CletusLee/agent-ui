@@ -21,6 +21,7 @@ import {
 
 import {
   getAgentOSConfigSummaryAPI,
+  getAgentOSModelsAPI,
   getAgentRuntimeDetailsAPI,
   getFactorySkillCatalogAPI,
   getTeamRuntimeDetailsAPI
@@ -169,6 +170,7 @@ const ToolsExplorer = () => {
   const caps = useCapabilities()
   const readAgents = caps.allowed('agentDetail')
   const readTeams = caps.allowed('teamDetail')
+  const readModelEndpoint = caps.status('models') !== 'unsupported'
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } =
     useStore()
   const [, setComponentQuery] = useQueryStates(
@@ -259,14 +261,24 @@ const ToolsExplorer = () => {
           signal
         )
         if (signal?.aborted) return
-        const availableModels = config.available_models ?? []
-        setModels(availableModels)
-        setModelState({
-          status: 'success',
-          message:
-            config.available_models === undefined
-              ? 'GET /config did not return available_models.'
-              : `${availableModels.length} model summaries from GET /config.available_models`
+        let availableModels = config.available_models
+        let modelMessage = 'GET /config.available_models'
+        if (availableModels === undefined && readModelEndpoint) {
+          try {
+            availableModels = await getAgentOSModelsAPI(selectedEndpoint, authToken, signal)
+            modelMessage = 'GET /models'
+          } catch (error) {
+            if (signal?.aborted) return
+            setModelState({status: 'error', message: getErrorMessage(error)})
+          }
+        } else if (availableModels === undefined) {
+          setModelState({status: 'error', message: 'Model list is unavailable. Check System → Capabilities.'})
+        }
+        if (signal?.aborted) return
+        const modelList = availableModels ?? []
+        setModels(modelList)
+        if (availableModels !== undefined) setModelState({
+          status: 'success', message: `${modelList.length} model summaries from ${modelMessage}`
         })
 
         const components: ComponentReference[] = [
@@ -374,7 +386,7 @@ const ToolsExplorer = () => {
         })
 
         const nextModelUsers: Record<string, ComponentReference[]> = {}
-        availableModels.forEach((model, index) => {
+        modelList.forEach((model, index) => {
           nextModelUsers[String(index)] = loadedModels
             .filter(({ model: runtimeModel }) =>
               modelsMatch(model, runtimeModel)
@@ -402,7 +414,7 @@ const ToolsExplorer = () => {
         setModelState({ status: 'error', message })
       }
     },
-    [authToken, selectedEndpoint, readAgents, readTeams]
+    [authToken, selectedEndpoint, readAgents, readTeams, readModelEndpoint]
   )
 
   useEffect(() => {
@@ -990,8 +1002,7 @@ const ToolsExplorer = () => {
                             ))}
                           </dl>
                           <p className="text-xs text-muted">
-                            GET /config.available_models supplies these fields.
-                            Public model parameters are unavailable.
+                            Available model summaries supply these fields. Public model parameters are unavailable.
                           </p>
                           <div>
                             <h3 className="mb-1 text-xs font-semibold text-primary">

@@ -181,6 +181,17 @@ export function recordRunResult(
   })
 }
 
+// Knowledge search is a user-initiated POST read. Record its result only after
+// the workspace validates the returned page, without keeping the query.
+export function recordKnowledgeSearchResult(scope: AbortSignal, valid: boolean) {
+  publish(scope, 'knowledgeSearch', {
+    status: valid ? 'available' : 'error',
+    time: Date.now(),
+    source: 'User search',
+    reason: valid ? 'Search succeeded.' : 'Unexpected search response format.'
+  })
+}
+
 type Flight = {
   controller: AbortController
   subscribers: number
@@ -275,6 +286,11 @@ async function read(
       body,
       response.headers.get('Allow')
     )
+    if (key === 'config' && evidence?.status === 'available' &&
+        !scope.aborted && useStore.getState().evidence[key] === checking &&
+        body && typeof body === 'object' && !Array.isArray(body)) {
+      useStore.setState({configuredModels: Array.isArray((body as Record<string, unknown>).available_models)})
+    }
     if (key === 'info' && evidence?.status === 'available') {
       const version = (body as { agno_version?: unknown }).agno_version
       const last = useStore.getState().evidenceVersion

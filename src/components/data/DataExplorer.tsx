@@ -31,6 +31,7 @@ import {
   type ReadOnlyRecordPage
 } from '@/api/os'
 import { useStore } from '@/store'
+import { recordKnowledgeSearchResult } from '@/control/transport'
 
 const dataSections = ['knowledge', 'memory', 'learnings', 'filesystem'] as const
 type DataSection = (typeof dataSections)[number]
@@ -1092,6 +1093,7 @@ const DataExplorer = () => {
     }
 
     const controller = new AbortController()
+    const evidenceScope = useStore.getState().evidenceScope.signal
     setSearchLoading(true)
     setSearchError(null)
     setSearchResult(null)
@@ -1108,7 +1110,13 @@ const DataExplorer = () => {
       controller.signal
     )
       .then((pageResult) => {
-        checkRecordPage(pageResult, 1)
+        try {
+          checkRecordPage(pageResult, 1)
+        } catch (error) {
+          if (!controller.signal.aborted) recordKnowledgeSearchResult(evidenceScope, false)
+          throw error
+        }
+        if (!controller.signal.aborted) recordKnowledgeSearchResult(evidenceScope, true)
         if (!controller.signal.aborted) setSearchResult(pageResult)
       })
       .catch((reason: unknown) => {

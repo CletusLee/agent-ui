@@ -504,3 +504,31 @@ test('CAP-03 a denied submission affects only the requested component and clears
   await send('first')
   assert.equal(calls.length, 3)
 })
+
+test('CAP-03 knowledge search records only validated results for the current connection', async () => {
+  await connected()
+  const { recordKnowledgeSearchResult } = imports['./transport']
+  const old = store.useStore.getState().evidenceScope.signal
+  recordKnowledgeSearchResult(old, true)
+  assert.equal(store.useStore.getState().evidence.knowledgeSearch.status, 'available')
+  recordKnowledgeSearchResult(old, false)
+  assert.equal(store.useStore.getState().evidence.knowledgeSearch.status, 'error')
+  store.resetEvidence()
+  recordKnowledgeSearchResult(old, true)
+  assert.equal(store.useStore.getState().evidence.knowledgeSearch, undefined)
+})
+
+test('model summary tracks the latest valid configuration and resets across connections', async () => {
+  await connected()
+  respond = () => Response.json({ agents: [], available_models: [] })
+  await get('/config')
+  assert.equal(store.useStore.getState().configuredModels, true)
+  respond = () => Response.json({ agents: [] })
+  await get('/config')
+  assert.equal(store.useStore.getState().configuredModels, false)
+  respond = () => Response.json({ agents: [], available_models: [{id:'sample'}] })
+  await get('/config')
+  assert.equal(store.useStore.getState().configuredModels, true)
+  store.resetEvidence()
+  assert.equal(store.useStore.getState().configuredModels, false)
+})

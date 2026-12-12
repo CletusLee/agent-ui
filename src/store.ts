@@ -37,6 +37,7 @@ type ChatHistoryState = {
 interface Store {
   evidence: EvidenceMap
   evidenceScope: AbortController
+  configuredModels: boolean
   blockedRuns: ReadonlyMap<string, string>
   evidenceVersion?: string
   visibility: Visibility
@@ -144,6 +145,7 @@ interface Store {
 export const useStore = create<Store>()((set) => ({
   evidence: {},
   evidenceScope: new AbortController(),
+  configuredModels: false,
   blockedRuns: new Map(),
   visibility: 'automatic',
   activeView: 'overview',
@@ -281,8 +283,12 @@ export function commitConnections(
     next.evidenceScope = new AbortController()
     next.blockedRuns = new Map()
     next.evidence = readable ? seedEvidence(active!.checks) : {}
+    next.configuredModels = Boolean(readable && active?.checks.config?.config?.available_models !== undefined)
     next.evidenceVersion = version
   } else if (readable && active && active.checks !== old?.checks) {
+    if (active.checks.config !== old?.checks.config && !active.checks.config?.pending) {
+      next.configuredModels = active.checks.config?.ok === true && active.checks.config.config?.available_models !== undefined
+    }
     const hints = seedEvidence(active.checks)
     const retained = { ...state.evidence }
     for (const key of keys) {
@@ -344,6 +350,7 @@ export function resetEvidence(version?: string) {
   state.evidenceScope.abort()
   useStore.setState({
     evidenceScope: new AbortController(),
+    configuredModels: false,
     blockedRuns: new Map(),
     evidenceVersion: version ?? state.evidenceVersion,
     evidence: {}

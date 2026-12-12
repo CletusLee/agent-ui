@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useStore } from '@/store'
 import { describeAccess } from '@/control/capabilities'
+import type { Capability } from '@/control/capabilities'
 import { APIRoutes } from '@/api/routes'
 
 export function useRunRestriction(
@@ -25,8 +26,18 @@ export function useCapabilities() {
       : undefined
   )
   const visibility = useStore((state) => state.visibility)
+  const configuredModels = useStore((state) => state.isEndpointActive && state.configuredModels)
   return useMemo(
-    () => describeAccess(evidence, enabled ?? [], visibility),
-    [evidence, enabled, visibility]
+    () => {
+      const access = describeAccess(evidence, enabled ?? [], visibility)
+      // The Models workspace also has a separate source in /config. A missing
+      // /models endpoint must not hide a readable configuration summary.
+      return {
+        ...access,
+        allowed: (key: Capability) => (key === 'models' && configuredModels) || access.allowed(key),
+        visible: (key: Capability) => (key === 'models' && configuredModels) || access.visible(key)
+      }
+    },
+    [evidence, enabled, visibility, configuredModels]
   )
 }

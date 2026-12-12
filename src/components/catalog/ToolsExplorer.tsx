@@ -24,6 +24,8 @@ import {
   getTeamRuntimeDetailsAPI
 } from '@/api/os'
 import { Button } from '@/components/ui/button'
+import { sourceStatus } from '@/search/useActivityIndex'
+import { modelCatalogId, useSearchIndex } from '@/search/useSearchIndex'
 import { useStore } from '@/store'
 import {
   AgentOSModelSummary,
@@ -39,6 +41,7 @@ type ComponentKind = 'agent' | 'team'
 
 type CatalogTool = {
   key: string
+  id?: string
   kind: ComponentKind
   componentId: string
   componentName: string
@@ -176,6 +179,7 @@ const ToolsExplorer = () => {
       'tools'
     )
   )
+  const [target, setTarget] = useQueryState('catalog_item')
   const [searches, setSearches] = useState<
     Partial<Record<DirectoryTab, string>>
   >({})
@@ -337,8 +341,18 @@ const ToolsExplorer = () => {
             const name =
               (typeof tool.name === 'string' && tool.name.trim()) ||
               'Unnamed tool'
+            const id = [tool.id, tool.tool_id]
+              .find((v) => typeof v === 'string' && v.trim())
+              ?.trim()
             nextTools.push({
-              key: `${component.kind}:${component.id}:${toolIndex}:${name}`,
+              key: JSON.stringify([
+                component.kind,
+                component.id,
+                id || null,
+                id ? null : name,
+                id ? null : toolIndex
+              ]),
+              id,
               kind: component.kind,
               componentId: component.id,
               componentName,
@@ -415,6 +429,7 @@ const ToolsExplorer = () => {
       tools.filter((tool) =>
         [
           tool.name,
+          tool.id,
           tool.description,
           tool.kind,
           tool.componentName,
@@ -448,9 +463,7 @@ const ToolsExplorer = () => {
         .map((model, index) => ({
           model,
           index,
-          key: [model.id, model.provider, model.name, model.model, index].join(
-            ':'
-          )
+          key: modelCatalogId(model)
         }))
         .filter(({ model, index }) =>
           [
@@ -476,7 +489,7 @@ const ToolsExplorer = () => {
           key: tool.key,
           name: tool.name,
           source: tool.componentName,
-          description: tool.componentId,
+          description: [tool.componentId, tool.id].filter(Boolean).join(' · '),
           category: tool.kind
         }))
       : activeTab === 'skills'
@@ -497,7 +510,9 @@ const ToolsExplorer = () => {
             category: ''
           }))
   const selectedRow =
-    rows.find((row) => row.key === selections[activeTab]) ?? rows[0]
+    target !== null
+      ? rows.find((row) => row.key === target)
+      : (rows.find((row) => row.key === selections[activeTab]) ?? rows[0])
   const selectedTool =
     activeTab === 'tools' &&
     filteredTools.find((tool) => tool.key === selectedRow?.key)
@@ -516,6 +531,50 @@ const ToolsExplorer = () => {
       : activeTab === 'tools'
         ? runtimeState
         : modelState
+  const indexStatus = (source: SourceState) =>
+    sourceStatus(
+      source.status === 'loading',
+      source.status === 'error' ? source.message || 'error' : null
+    )
+  useSearchIndex(
+    'tool',
+    tools.map((t) => ({
+      id: t.id || t.name,
+      name: t.name,
+      component: t.componentId,
+      componentType: t.kind,
+      catalogId: t.key
+    })),
+    {
+      currentId: selectedTool ? selectedTool.key : undefined,
+      status:
+        runtimeState.status === 'error' &&
+        runtimeFailures.some((f) => /\b403\b/.test(f.error))
+          ? 'restricted'
+          : indexStatus(runtimeState)
+    }
+  )
+  useSearchIndex(
+    'skill',
+    skills.map((skill) => ({ id: skill.id, catalogId: skill.id })),
+    {
+      currentId: selectedSkill ? selectedSkill.id : undefined,
+      status: indexStatus(skillState)
+    }
+  )
+  useSearchIndex(
+    'model',
+    models.map((m) => ({
+      id: m.id || m.model || m.name || '',
+      name: m.name || m.model,
+      component: m.provider,
+      catalogId: modelCatalogId(m)
+    })),
+    {
+      currentId: selectedModel ? selectedModel.key : undefined,
+      status: indexStatus(modelState)
+    }
+  )
   const retrySkills = () => setSkillRetry((value) => value + 1)
   const retryRuntime = () => setRuntimeRetry((value) => value + 1)
   const componentLinks = (components: ComponentReference[]) => (
@@ -576,7 +635,10 @@ const ToolsExplorer = () => {
               type="button"
               aria-pressed={activeTab === id}
               onClick={() => {
-                if (id !== activeTab) void setTab(id, { history: 'push' })
+                if (id !== activeTab) {
+                  void setTarget(null)
+                  void setTab(id, { history: 'push' })
+                }
               }}
               className={
                 'inline-flex items-center gap-2 border-b-2 px-0.5 pb-3 pt-2 text-sm font-semibold ' +
@@ -605,12 +667,13 @@ const ToolsExplorer = () => {
                 <input
                   type="search"
                   value={search}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    void setTarget(null)
                     setSearches((current) => ({
                       ...current,
                       [activeTab]: event.target.value
                     }))
-                  }
+                  }}
                   placeholder={'Search ' + activeTab}
                   aria-label={'Search ' + activeTab}
                   className="h-10 min-w-0 flex-1 bg-transparent text-sm text-primary placeholder:text-muted"
@@ -725,12 +788,13 @@ const ToolsExplorer = () => {
                             type="button"
                             aria-controls="catalog-inspector"
                             aria-pressed={selectedRow?.key === row.key}
-                            onClick={() =>
+                            onClick={() => {
+                              void setTarget(null)
                               setSelections((current) => ({
                                 ...current,
                                 [activeTab]: row.key
                               }))
-                            }
+                            }}
                             className={
                               'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-l-2 px-3 py-2.5 text-left lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] ' +
                               (selectedRow?.key === row.key
@@ -773,6 +837,12 @@ const ToolsExplorer = () => {
                     </ul>
                   )}
                 </section>
+                {target !== null && !selectedRow && (
+                  <p role="status" className="p-4 text-sm text-muted">
+                    This catalog item is no longer available. Choose an item
+                    from the list.
+                  </p>
+                )}
                 {selectedRow && (
                   <aside
                     id="catalog-inspector"
@@ -794,6 +864,11 @@ const ToolsExplorer = () => {
                     <div className="space-y-4 p-4">
                       {selectedTool && (
                         <>
+                          {selectedTool.id && (
+                            <p className="font-mono text-xs text-muted [overflow-wrap:anywhere]">
+                              {selectedTool.id}
+                            </p>
+                          )}
                           <p className="text-sm leading-6 text-primary [overflow-wrap:anywhere]">
                             {selectedTool.description ||
                               'AgentOS did not return a tool description.'}

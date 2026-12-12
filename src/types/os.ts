@@ -330,6 +330,7 @@ export interface AgentOSSessionDatabaseSummary {
 
 /** A deliberately small projection of `/config`; never return its raw payload to the UI. */
 export interface AgentOSConfigSummary {
+  incomplete?: ('agents' | 'teams' | 'workflows')[]
   agents: AgentOSComponentSummary[]
   teams: AgentOSComponentSummary[]
   workflows: AgentOSComponentSummary[]
@@ -397,6 +398,8 @@ export interface FactoryTeamDefinition {
 }
 
 export interface RuntimeTool {
+  id?: string
+  tool_id?: string
   name?: string
   description?: string
   parameters?: unknown

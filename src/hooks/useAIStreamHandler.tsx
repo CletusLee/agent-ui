@@ -4,13 +4,13 @@ import { APIRoutes } from '@/api/routes'
 import { cancelAgentRunAPI, cancelTeamRunAPI } from '@/api/os'
 
 import useChatActions from '@/hooks/useChatActions'
-import { useStore } from '../store'
+import { cursorPrefix, useStore } from '../store'
 import { RunEvent, RunResponseContent, type RunResponse } from '@/types/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 import useAIResponseStream from './useAIResponseStream'
 import { ToolCall } from '@/types/os'
 import { useQueryState } from 'nuqs'
-import { getJsonMarkdown } from '@/lib/utils'
+import { formatStreamContent, getJsonMarkdown } from '@/lib/utils'
 
 type ActiveChatRun = {
   endpoint: string
@@ -22,6 +22,7 @@ type ActiveChatRun = {
 
 const getChatRunCursorKey = (run: ActiveChatRun) =>
   `agent-ui:chat-run-cursor:${[
+    cursorPrefix(),
     run.endpoint,
     run.mode,
     run.componentId ?? '',
@@ -197,6 +198,7 @@ const useAIChatStreamHandler = () => {
         )
       }
 
+      if (state.scope.signal.aborted) return 'inactive' as const
       clearChatRunCursor(activeRun)
       if (useStore.getState().streamController === controller) {
         setPausedChatRun(null)
@@ -210,7 +212,7 @@ const useAIChatStreamHandler = () => {
       controller.abort()
       return 'cancelled' as const
     } finally {
-      setIsStopping(false)
+      if (!state.scope.signal.aborted) setIsStopping(false)
     }
   }, [setIsStopping, setMessages, setPausedChatRun, setRecoverableChatRun])
 
@@ -424,12 +426,7 @@ const useAIChatStreamHandler = () => {
                 const next = [...prevMessages]
                 const last = next[next.length - 1]
                 if (last?.role !== 'agent') return next
-                if (typeof chunk.content === 'string') {
-                  last.content += chunk.content
-                } else if (chunk.content !== null && chunk.content !== undefined) {
-                  const jsonBlock = getJsonMarkdown(chunk.content)
-                  last.content += jsonBlock
-                }
+                last.content += formatStreamContent(chunk.content)
                 last.tool_calls = processChunkToolCalls(
                   chunk,
                   last.tool_calls
@@ -509,6 +506,7 @@ const useAIChatStreamHandler = () => {
             }
           },
           onError: (error) => {
+            if (streamController.signal.aborted || useStore.getState().streamController !== streamController) return
             const canResume =
               canRecoverStreamError(error) &&
               readChatRunCursor(activeRun) !== undefined
@@ -671,12 +669,7 @@ const useAIChatStreamHandler = () => {
               const next = [...prevMessages]
               const last = next[next.length - 1]
               if (last?.role !== 'agent') return next
-              if (typeof chunk.content === 'string') {
-                last.content += chunk.content
-              } else if (chunk.content !== null && chunk.content !== undefined) {
-                const jsonBlock = getJsonMarkdown(chunk.content)
-                last.content += jsonBlock
-              }
+              last.content += formatStreamContent(chunk.content)
               last.tool_calls = processChunkToolCalls(chunk, last.tool_calls)
               last.images = chunk.images ?? last.images
               last.videos = chunk.videos ?? last.videos
@@ -765,6 +758,7 @@ const useAIChatStreamHandler = () => {
           }
         },
         onError: (error) => {
+            if (streamController.signal.aborted || useStore.getState().streamController !== streamController) return
           updateMessagesWithErrorState()
           setStreamingErrorMessage(error.message)
           const canResume =
@@ -882,7 +876,7 @@ const useAIChatStreamHandler = () => {
         } else if (mode === 'agent' && agentId) {
           RunUrl = APIRoutes.AgentRun(endpointUrl).replace(
             '{agent_id}',
-            agentId
+            encodeURIComponent(agentId)
           )
         }
 
@@ -1005,12 +999,8 @@ const useAIChatStreamHandler = () => {
               setMessages((prevMessages) => {
                 const newMessages = [...prevMessages]
                 const lastMessage = newMessages[newMessages.length - 1]
-                if (
-                  lastMessage &&
-                  lastMessage.role === 'agent' &&
-                  typeof chunk.content === 'string'
-                ) {
-                  lastMessage.content += chunk.content
+                if (lastMessage?.role === 'agent') {
+                  lastMessage.content += formatStreamContent(chunk.content)
 
                   // Handle tool calls streaming
                   lastMessage.tool_calls = processChunkToolCalls(
@@ -1042,16 +1032,9 @@ const useAIChatStreamHandler = () => {
                   if (chunk.audio) {
                     lastMessage.audio = chunk.audio
                   }
-                } else if (
-                  lastMessage &&
-                  lastMessage.role === 'agent' &&
-                  typeof chunk?.content !== 'string' &&
-                  chunk.content !== null
-                ) {
-                  const jsonBlock = getJsonMarkdown(chunk?.content)
-
-                  lastMessage.content += jsonBlock
-                } else if (
+                }
+                if (
+                  lastMessage?.role === 'agent' &&
                   chunk.response_audio?.transcript &&
                   typeof chunk.response_audio?.transcript === 'string'
                 ) {
@@ -1059,7 +1042,7 @@ const useAIChatStreamHandler = () => {
                   lastMessage.response_audio = {
                     ...lastMessage.response_audio,
                     transcript:
-                      lastMessage.response_audio?.transcript + transcript
+                      (lastMessage.response_audio?.transcript ?? '') + transcript
                   }
                 }
                 return newMessages
@@ -1209,6 +1192,7 @@ const useAIChatStreamHandler = () => {
             }
           },
           onError: (error) => {
+            if (streamController.signal.aborted || useStore.getState().streamController !== streamController) return
             setStreamingActivityMessage('')
             updateMessagesWithErrorState()
             setStreamingErrorMessage(error.message)
@@ -1229,6 +1213,7 @@ const useAIChatStreamHandler = () => {
           onComplete: () => {}
         })
       } catch (error) {
+        if (streamController.signal.aborted || useStore.getState().streamController !== streamController) return
         setStreamingActivityMessage('')
         updateMessagesWithErrorState()
         const streamError =

@@ -4,21 +4,22 @@ import { ModeSelector } from '@/components/chat/Sidebar/ModeSelector'
 import { EntitySelector } from '@/components/chat/Sidebar/EntitySelector'
 import useChatActions from '@/hooks/useChatActions'
 import usePrepareChatTransition from '@/hooks/usePrepareChatTransition'
+import {
+  getCanonicalViewQuery, ROUTE_QUERY_KEYS, ROUTE_QUERY_RESET,
+  type RouteQueryKey, type RouteQueryValues, type WorkspaceView
+} from '@/control/workspaceRoutes'
 import { useStore } from '@/store'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { useState, useEffect, useRef, useCallback, type KeyboardEvent } from 'react'
 import Icon from '@/components/ui/icon'
 import { getProviderIcon } from '@/lib/modelProvider'
 import Sessions from './Sessions'
 import AuthToken from './AuthToken'
-import { isValidUrl } from '@/lib/utils'
-import { toast } from 'sonner'
+import { Switcher } from '@/components/control/ConnectionManager'
 import { parseAsString, useQueryStates } from 'nuqs'
-import { truncateText } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Activity, Bot, Database, History, LayoutDashboard, Settings2, Users, Workflow, Wrench, type LucideIcon } from 'lucide-react'
+import { Network, Activity, Bot, Database, History, LayoutDashboard, Settings2, Users, Workflow, Wrench, type LucideIcon } from 'lucide-react'
 
-const ENDPOINT_PLACEHOLDER = 'NO ENDPOINT ADDED'
 const SidebarHeader = () => (
   <div className="flex items-center gap-2">
     <Icon type="agno" size="xs" />
@@ -43,17 +44,6 @@ const NewChatButton = ({
     <span>New Chat</span>
   </Button>
 )
-
-type WorkspaceView =
-  | 'overview'
-  | 'chat'
-  | 'workflows'
-  | 'agents'
-  | 'tools'
-  | 'runs'
-  | 'data'
-  | 'observability'
-  | 'system'
 
 type WorkspaceNavItem = {
   id: WorkspaceView
@@ -83,62 +73,15 @@ const EXPANDED_NAV_GROUPS: Array<{ label?: string; items: WorkspaceNavItem[] }> 
     label: 'Observe & Operate',
     items: [
       { id: 'observability', label: 'Observe', Icon: Activity },
-      { id: 'system', label: 'System', Icon: Settings2 }
+      { id: 'system', label: 'System', Icon: Settings2 },
+      { id: 'control', label: 'Control Plane', Icon: Network }
     ]
   }
 ]
 
-const ROUTE_QUERY_KEYS = [
-  'view', 'overview_db', 'db_id', 'agent', 'team', 'session', 'session_type',
-  'component_id', 'session_id', 'run_id', 'runs_page', 'runs_created_after', 'runs_created_before', 'runs_status', 'catalog', 'factory_kind',
-  'factory_id', 'factory_return_team', 'trace_page', 'trace_run_id', 'trace_session_id', 'trace_status',
-  'trace_id', 'metrics_start', 'metrics_end', 'metrics_table', 'data_type',
-  'data_page', 'knowledge_view', 'observability_view', 'eval_source', 'eval_page', 'eval_type',
-  'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
-  'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case',
-  'system_section', 'registry_page', 'registry_type', 'registry_name'
-] as const
-type RouteQueryKey = (typeof ROUTE_QUERY_KEYS)[number]
-type RouteQueryValues = Record<RouteQueryKey, string | null>
-
-const ROUTE_QUERY_RESET = Object.fromEntries(
-  ROUTE_QUERY_KEYS.map((key) => [key, null])
-) as RouteQueryValues
 const ROUTE_QUERY_PARSERS = Object.fromEntries(
   ROUTE_QUERY_KEYS.map((key) => [key, parseAsString])
 ) as Record<RouteQueryKey, typeof parseAsString>
-
-const VIEW_QUERY_ALLOWLIST: Record<WorkspaceView, readonly RouteQueryKey[]> = {
-  overview: ['overview_db'],
-  chat: ['db_id', 'agent', 'team', 'session', 'run_id'],
-  workflows: ['factory_kind', 'factory_id', 'db_id', 'session_id', 'run_id'],
-  agents: ['factory_kind', 'factory_id', 'factory_return_team'],
-  tools: ['catalog', 'factory_kind', 'factory_id'],
-  runs: ['db_id', 'session_type', 'component_id', 'runs_page', 'runs_created_after', 'runs_created_before', 'runs_status', 'session_id', 'run_id'],
-  data: ['db_id', 'data_type', 'data_page', 'knowledge_view'],
-  observability: [
-    'db_id', 'trace_page', 'trace_run_id', 'trace_session_id', 'trace_status',
-    'trace_id', 'metrics_start', 'metrics_end', 'metrics_table', 'observability_view',
-    'eval_source', 'eval_page', 'eval_type', 'eval_component_type', 'eval_component_id', 'eval_model_id', 'eval_run_id',
-    'experiment_a', 'experiment_b', 'experiment_score', 'experiment_filter', 'experiment_case'
-  ],
-  system: ['system_section', 'registry_page', 'registry_type', 'registry_name']
-}
-
-const getCanonicalViewQuery = (
-  view: WorkspaceView,
-  current: RouteQueryValues,
-  overviewDb?: string | null
-): RouteQueryValues => {
-  const next: RouteQueryValues = { ...ROUTE_QUERY_RESET, view }
-  VIEW_QUERY_ALLOWLIST[view].forEach((key) => {
-    next[key] = current[key] ?? null
-  })
-  if (view === 'overview') {
-    next.overview_db = overviewDb ?? current.overview_db ?? current.db_id ?? null
-  }
-  return next
-}
 
 const ModelDisplay = ({ model }: { model: string }) => (
   <div className="flex h-9 w-full items-center gap-3 rounded-xl border border-primary/15 bg-accent p-3 text-xs font-medium uppercase text-muted">
@@ -149,183 +92,6 @@ const ModelDisplay = ({ model }: { model: string }) => (
     {model}
   </div>
 )
-
-const Endpoint = () => {
-  const {
-    selectedEndpoint,
-    authToken,
-    isEndpointActive,
-    setSelectedEndpoint,
-    setIsEndpointActive,
-    setAuthToken,
-    setAgents,
-    setTeams,
-    setSessionsData,
-    setSessionsError,
-    setIsSessionsLoading,
-    setMessages,
-    setSelectedModel,
-    setMode,
-    setIsStreaming,
-    streamController,
-    setStreamController,
-    setStreamingErrorMessage,
-    activeView
-  } = useStore()
-  const { initialize } = useChatActions()
-  const { prepareForTransition, isStopping } = usePrepareChatTransition()
-  const [isEditing, setIsEditing] = useState(false)
-  const [endpointValue, setEndpointValue] = useState('')
-  const [isMounted, setIsMounted] = useState(false)
-  const [isHovering, setIsHovering] = useState(false)
-  const [isRotating, setIsRotating] = useState(false)
-  const [routeQuery, setRouteQuery] = useQueryStates(ROUTE_QUERY_PARSERS, { history: 'replace' })
-
-  useEffect(() => {
-    setEndpointValue(selectedEndpoint)
-    setIsMounted(true)
-  }, [selectedEndpoint])
-
-  const getStatusColor = (isActive: boolean) =>
-    isActive ? 'bg-positive' : 'bg-destructive'
-
-  const handleSave = async () => {
-    if (isStopping) return
-    if (!isValidUrl(endpointValue)) {
-      toast.error('Please enter a valid URL')
-      return
-    }
-    const cleanEndpoint = endpointValue.replace(/\/$/, '').trim()
-    if (cleanEndpoint !== selectedEndpoint) {
-      if (!(await prepareForTransition('changing AgentOS endpoint'))) return
-      streamController?.abort()
-      setStreamController(null)
-      setIsStreaming(false)
-      setIsEndpointActive(false)
-      setAuthToken('')
-      setStreamingErrorMessage('')
-      setAgents([])
-      setTeams([])
-      setSessionsData([])
-      setSessionsError(null)
-      setIsSessionsLoading(false)
-      setMessages([])
-      setSelectedModel('')
-      setMode('agent')
-      void setRouteQuery({ ...ROUTE_QUERY_RESET, view: routeQuery.view ?? activeView }, { history: 'replace' })
-    }
-    setSelectedEndpoint(cleanEndpoint)
-    setIsEditing(false)
-    setIsHovering(false)
-  }
-
-  const handleCancel = () => {
-    setEndpointValue(selectedEndpoint)
-    setIsEditing(false)
-    setIsHovering(false)
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      handleSave()
-    } else if (e.key === 'Escape') {
-      handleCancel()
-    }
-  }
-
-  const handleRefresh = async () => {
-    setIsRotating(true)
-    await initialize()
-    setTimeout(() => setIsRotating(false), 500)
-  }
-
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <div className="text-xs font-medium uppercase text-primary">AgentOS</div>
-      {isEditing ? (
-        <div className="flex w-full items-center gap-1">
-          <input
-            type="text"
-            value={endpointValue}
-            onChange={(e) => setEndpointValue(e.target.value)}
-            onKeyDown={handleKeyDown}
-            className="flex h-9 w-full items-center text-ellipsis rounded-xl border border-primary/15 bg-accent p-3 text-xs font-medium text-muted"
-            autoFocus
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleSave}
-            className="hover:cursor-pointer hover:bg-transparent"
-          >
-            <Icon type="save" size="xs" />
-          </Button>
-        </div>
-      ) : (
-        <div className="flex w-full items-center gap-1">
-          <motion.div
-            className="relative flex h-9 w-full cursor-pointer items-center justify-between rounded-xl border border-primary/15 bg-accent p-3 uppercase"
-            onMouseEnter={() => setIsHovering(true)}
-            onMouseLeave={() => setIsHovering(false)}
-            onClick={() => setIsEditing(true)}
-            transition={{ type: 'spring', stiffness: 400, damping: 10 }}
-          >
-            <AnimatePresence mode="wait">
-              {isHovering ? (
-                <motion.div
-                  key="endpoint-display-hover"
-                  className="absolute inset-0 flex items-center justify-center"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <p className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-primary">
-                    <Icon type="edit" size="xxs" /> EDIT AGENTOS
-                  </p>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="endpoint-display"
-                  className="absolute inset-0 flex items-center justify-between px-3"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <p className="text-xs font-medium text-muted">
-                    {isMounted
-                      ? truncateText(selectedEndpoint, 21) ||
-                        ENDPOINT_PLACEHOLDER
-                      : 'http://localhost:7777'}
-                  </p>
-                  <div
-                    className={`size-2 shrink-0 rounded-full ${getStatusColor(isEndpointActive && authToken.trim().length > 0)}`}
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleRefresh}
-            aria-label="Refresh AgentOS connection"
-            className="hover:cursor-pointer hover:bg-transparent"
-          >
-            <motion.div
-              key={isRotating ? 'rotating' : 'idle'}
-              animate={{ rotate: isRotating ? 360 : 0 }}
-              transition={{ duration: 0.5, ease: 'easeInOut' }}
-            >
-              <Icon type="refresh" size="xs" />
-            </motion.div>
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
 
 const Sidebar = () => {
   const [isCollapsed, setIsCollapsed] = useState(false)
@@ -338,8 +104,8 @@ const Sidebar = () => {
   initializeRef.current = initialize
   const {
     messages,
-    selectedEndpoint,
-    authToken,
+    blockedView,
+    authVersion,
     isEndpointActive,
     selectedModel,
     hydrated,
@@ -350,6 +116,7 @@ const Sidebar = () => {
   const [isMounted, setIsMounted] = useState(false)
   const [routeQuery, setRouteQuery] = useQueryStates(ROUTE_QUERY_PARSERS, { history: 'replace' })
   const routeQueryState = JSON.stringify(routeQuery)
+  const shared = routeQuery.shared_view !== null
 
   useEffect(() => {
     const views = [
@@ -361,7 +128,7 @@ const Sidebar = () => {
       'runs',
       'data',
       'observability',
-      'system'
+      'system', 'control'
     ] as const
     if (!routeQuery.view) {
       setActiveView(routeQuery.agent || routeQuery.team || routeQuery.session ? 'chat' : 'overview')
@@ -371,9 +138,9 @@ const Sidebar = () => {
   }, [routeQuery.view, routeQuery.agent, routeQuery.team, routeQuery.session, setActiveView])
 
   useEffect(() => {
-    if (!routeQuery.view) return
+    if (shared || !routeQuery.view) return
     const views: WorkspaceView[] = [
-      'overview', 'chat', 'workflows', 'agents', 'tools', 'runs', 'data', 'observability', 'system'
+      'overview', 'chat', 'workflows', 'agents', 'tools', 'runs', 'data', 'observability', 'system', 'control'
     ]
     if (!views.includes(routeQuery.view as WorkspaceView)) return
     const currentQuery = JSON.parse(routeQueryState) as RouteQueryValues
@@ -384,7 +151,7 @@ const Sidebar = () => {
     if (ROUTE_QUERY_KEYS.some((key) => currentQuery[key] !== canonical[key])) {
       void setRouteQuery(canonical, { history: 'replace' })
     }
-  }, [routeQuery.view, routeQueryState, setRouteQuery])
+  }, [shared, routeQuery.view, routeQueryState, setRouteQuery])
 
   useEffect(() => {
     const compactLayout = window.matchMedia('(max-width: 680px)')
@@ -411,7 +178,9 @@ const Sidebar = () => {
         : routeQuery.overview_db ?? routeQuery.db_id ?? null
       : undefined
     void setRouteQuery(
-      getCanonicalViewQuery(view, routeQuery as RouteQueryValues, overviewDb),
+      shared
+        ? { ...ROUTE_QUERY_RESET, view }
+        : getCanonicalViewQuery(view, routeQuery as RouteQueryValues, overviewDb),
       { history: 'push' }
     )
     if (isCompact) closeCompactSidebar()
@@ -450,8 +219,8 @@ const Sidebar = () => {
   useEffect(() => {
     setIsMounted(true)
 
-    if (hydrated) void initializeRef.current()
-  }, [selectedEndpoint, authToken, hydrated])
+    if (!shared && hydrated && isEndpointActive && activeView === 'chat' && blockedView!=='chat') void initializeRef.current()
+  }, [shared, authVersion, activeView, isEndpointActive, hydrated, blockedView])
 
   const handleNewChat = async () => {
     if (!(await prepareForTransition('starting a new chat'))) return
@@ -510,7 +279,8 @@ const Sidebar = () => {
             { id: 'tools', label: 'Tools, Skills and Models', Icon: Wrench },
             { id: 'data', label: 'Knowledge, Memory and Learnings', Icon: Database },
             { id: 'observability', label: 'Traces and metrics', Icon: Activity },
-            { id: 'system', label: 'System and integrations', Icon: Settings2 }
+            { id: 'system', label: 'System and integrations', Icon: Settings2 },
+            { id: 'control', label: 'Control Plane', Icon: Network }
           ].map(({ id, label, Icon: ItemIcon }) => (
             <Button
               key={id}
@@ -569,9 +339,9 @@ const Sidebar = () => {
         />
         {isMounted && (
           <>
-            <Endpoint />
+            <Switcher sidebar onManage={isCompact ? closeCompactSidebar : undefined} />
             <AuthToken />
-            {isEndpointActive && activeView === 'chat' && (
+            {!shared && isEndpointActive && activeView === 'chat' && blockedView!=='chat' && (
               <>
                 <motion.div
                   className="flex w-full flex-col items-start gap-2"
@@ -601,7 +371,7 @@ const Sidebar = () => {
                     </>
                   )}
                 </motion.div>
-                <Sessions />
+                <Sessions key={authVersion} />
               </>
             )}
           </>

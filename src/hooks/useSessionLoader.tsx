@@ -93,6 +93,7 @@ interface LoaderArgs {
 const useSessionLoader = () => {
   const sessionsRequestIdRef = useRef(0)
   const sessionRequestIdRef = useRef(0)
+  const scope = useStore(state=>state.scope)
   const setMessages = useStore((state) => state.setMessages)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
@@ -115,7 +116,7 @@ const useSessionLoader = () => {
       const requestId = ++sessionsRequestIdRef.current
       const selectedId = entityType === 'agent' ? agentId : teamId
       if (!selectedEndpoint || !entityType || !selectedId || !dbId) {
-        if (requestId === sessionsRequestIdRef.current) {
+        if (!scope.signal.aborted && requestId === sessionsRequestIdRef.current) {
           setIsSessionsLoading(false)
         }
         return
@@ -132,22 +133,23 @@ const useSessionLoader = () => {
           dbId,
           authToken
         )
-        if (requestId !== sessionsRequestIdRef.current) return
+        if (scope.signal.aborted || requestId !== sessionsRequestIdRef.current) return
         setSessionsData(sessions.data ?? [])
       } catch (error) {
-        if (requestId !== sessionsRequestIdRef.current) return
+        if (scope.signal.aborted || requestId !== sessionsRequestIdRef.current) return
         setSessionsError(
           error instanceof Error ? error.message : 'Unable to load sessions.'
         )
         setSessionsData([])
       } finally {
-        if (requestId === sessionsRequestIdRef.current) {
+        if (!scope.signal.aborted && requestId === sessionsRequestIdRef.current) {
           setIsSessionsLoading(false)
         }
       }
     },
     [
       selectedEndpoint,
+      scope,
       authToken,
       setSessionsData,
       setIsSessionsLoading,
@@ -180,7 +182,7 @@ const useSessionLoader = () => {
           dbId,
           authToken
         )
-        if (requestId !== sessionRequestIdRef.current) return undefined
+        if (scope.signal.aborted || requestId !== sessionRequestIdRef.current) return undefined
         if (response) {
           if (Array.isArray(response)) {
             const messagesFor = response.flatMap((run) => {
@@ -278,7 +280,7 @@ const useSessionLoader = () => {
         setChatHistoryState({ sessionId, dbId, phase: 'error', message: 'AgentOS did not return a conversation.' })
         return null
       } catch (error) {
-        if (requestId !== sessionRequestIdRef.current) return undefined
+        if (scope.signal.aborted || requestId !== sessionRequestIdRef.current) return undefined
         setChatHistoryState({
           sessionId, dbId, phase: 'error',
           message: error instanceof Error ? error.message : 'Unable to load this conversation.'
@@ -286,7 +288,7 @@ const useSessionLoader = () => {
         return null
       }
     },
-    [selectedEndpoint, authToken, setMessages, setChatHistoryState]
+    [scope, selectedEndpoint, authToken, setMessages, setChatHistoryState]
   )
 
   return {

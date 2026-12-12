@@ -32,7 +32,7 @@ export const isValidUrl = (url: string): boolean => {
   }
 }
 
-export const getJsonMarkdown = (content: object = {}) => {
+export const getJsonMarkdown = (content: object) => {
   let jsonBlock = ''
   try {
     jsonBlock = `\`\`\`json\n${JSON.stringify(content, null, 2)}\n\`\`\``
@@ -41,4 +41,15 @@ export const getJsonMarkdown = (content: object = {}) => {
   }
 
   return jsonBlock
+}
+
+export function formatStreamContent(content?: string | object | null) {
+  if (typeof content === 'string') return content
+  // Reasoning-only events can omit content or carry an empty placeholder.
+  if (
+    content == null ||
+    (!Array.isArray(content) && Object.keys(content).length === 0)
+  )
+    return ''
+  return getJsonMarkdown(content)
 }

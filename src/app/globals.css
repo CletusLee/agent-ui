@@ -133,9 +133,10 @@
   }
 
   .agent-ui-sidebar[data-compact-strip='true'] .agent-ui-icon-nav button {
-    flex: 1 0 34px;
+    flex: 1 1 34px;
     height: 36px;
-    min-width: 34px;
+    min-width: 25px;
+    padding-inline: 0;
     border-radius: 5px;
   }
 

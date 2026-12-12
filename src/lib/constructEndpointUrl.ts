@@ -4,7 +4,7 @@ export const constructEndpointUrl = (
   if (!value) return ''
 
   if (value.startsWith('http://') || value.startsWith('https://')) {
-    return decodeURIComponent(value)
+    return value
   }
 
   // Check if the endpoint is localhost or an IP address

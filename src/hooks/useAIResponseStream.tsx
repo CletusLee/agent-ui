@@ -1,3 +1,4 @@
+import { workspaceFetch } from '@/control/transport'
 import { RunResponseContent } from '@/types/os'
 import { useCallback } from 'react'
 
@@ -200,7 +201,7 @@ export default function useAIResponseStream() {
       let buffer = ''
 
       try {
-        const response = await fetch(apiUrl, {
+        const response = await workspaceFetch(apiUrl, {
           method: 'POST',
           headers: {
             // Set JSON content-type only for plain object requests.

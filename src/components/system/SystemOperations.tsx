@@ -1,15 +1,16 @@
 'use client'
 
-import Link from 'next/link'
+import RelatedRun from './RelatedRun'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
+import { AgentOSReadError } from '@/api/os'
+import { historyTarget } from '@/control/events'
 import {
   getSystemApprovals,
   getSystemScheduleRuns,
   getSystemSchedules,
-  runHref,
   SystemReadError
 } from './systemReads'
 
@@ -19,16 +20,25 @@ type Request<T> =
   | { status: 'ready'; data: T }
   | { status: 'error'; message: string; httpStatus?: number; checkedAt: string }
 
-const useSystemRead = <T,>(read: Reader<T>, refreshKey: number) => {
+export const useSystemRead = <T,>(
+  read: Reader<T>,
+  refreshKey: number,
+  enabled = true
+) => {
   const [retries, setRetries] = useState(0)
   const [settled, setSettled] = useState<{
     read: Reader<T>
     refreshKey: number
     retries: number
     result: Request<T>
+    lastSuccess?: number
   } | null>(null)
 
   useEffect(() => {
+    if (!enabled) {
+      setSettled(null)
+      return
+    }
     const controller = new AbortController()
     void read(controller.signal).then(
       (data) => {
@@ -37,41 +47,49 @@ const useSystemRead = <T,>(read: Reader<T>, refreshKey: number) => {
           read,
           refreshKey,
           retries,
+          lastSuccess: Date.now(),
           result: { status: 'ready', data }
         })
       },
       (error: unknown) => {
         if (controller.signal.aborted) return
-        setSettled({
+        setSettled((previous) => ({
           read,
           refreshKey,
           retries,
+          lastSuccess: previous?.read === read ? previous.lastSuccess : undefined,
           result: {
             status: 'error',
             message:
-              error instanceof Error
+              error instanceof SystemReadError || error instanceof AgentOSReadError
                 ? error.message
                 : 'Unable to read this AgentOS source.',
             httpStatus:
               error instanceof SystemReadError ? error.httpStatus : undefined,
             checkedAt: new Date().toISOString()
           }
-        })
+        }))
       }
     )
     return () => controller.abort()
-  }, [read, refreshKey, retries])
+  }, [read, refreshKey, retries, enabled])
 
   const result: Request<T> =
+    enabled &&
     settled?.read === read &&
     settled.refreshKey === refreshKey &&
     settled.retries === retries
       ? settled.result
       : { status: 'loading' }
-  return { result, refresh: () => setRetries((current) => current + 1) }
+  const lastSuccess = settled?.read === read ? settled.lastSuccess : undefined
+  return {
+    result,
+    lastSuccess,
+    refresh: () => setRetries((current) => current + 1)
+  }
 }
 
-const formatDate = (value?: number, timeZone?: string) => {
+export const formatDate = (value?: number, timeZone?: string) => {
   if (value === undefined) return 'Not returned'
   const date = new Date(value * 1000)
   if (Number.isNaN(date.getTime())) return 'Invalid timestamp'
@@ -94,7 +112,7 @@ const checkedStatus = (
   return `${httpStatus === undefined ? 'Request failed' : `HTTP ${httpStatus}`} · Checked ${new Date(checkedAt).toLocaleString()}`
 }
 
-const SourceResult = ({
+export const SourceResult = ({
   result,
   label,
   onRetry
@@ -129,7 +147,7 @@ const SourceResult = ({
   )
 }
 
-const Pagination = ({
+export const Pagination = ({
   page,
   totalPages,
   onChange
@@ -139,7 +157,7 @@ const Pagination = ({
   onChange: (page: number) => void
 }) => {
   if (page <= 1 && (totalPages ?? 1) <= 1) return null
-  const pageCount = Math.max(1, totalPages ?? 1)
+  const pageCount = totalPages == null ? undefined : Math.max(1, totalPages)
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs text-muted">
       <Button
@@ -152,13 +170,13 @@ const Pagination = ({
         <ChevronLeft className="size-3.5" /> Previous
       </Button>
       <span>
-        Page {page} of {pageCount}
+        Page {page} of {pageCount ?? '—'}
       </span>
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        disabled={page >= pageCount}
+        disabled={pageCount === undefined || page >= pageCount}
         onClick={() => onChange(page + 1)}
       >
         Next <ChevronRight className="size-3.5" />
@@ -295,20 +313,12 @@ export const ApprovalsPanel = ({ refreshKey }: { refreshKey: number }) => {
                       </td>
                       <td className={cell}>{formatDate(record.sourceAt)}</td>
                       <td className={cell}>
-                        {record.href && (
-                          <Link
-                            href={record.href}
-                            className="font-semibold text-brand underline underline-offset-2"
-                          >
-                            View run
-                          </Link>
-                        )}
+                        <RelatedRun {...record}/>
                         {record.runStatus && (
                           <p className="text-xs text-muted">
                             {record.runStatus}
                           </p>
                         )}
-                        {!record.href && !record.runStatus && 'Not identified'}
                       </td>
                     </tr>
                   ))}
@@ -349,9 +359,7 @@ const ScheduleHistory = ({
   )
   const { result, refresh } = useSystemRead(read, refreshKey)
   const data = result.status === 'ready' ? result.data : null
-  const records = data?.records.filter(
-    (record) => record.scheduleId === schedule.id
-  )
+  const records = data?.records
 
   return (
     <div className="space-y-3 border-t border-border p-4">
@@ -378,12 +386,7 @@ const ScheduleHistory = ({
         label="schedule history"
         onRetry={refresh}
       />
-      {data && records && records.length !== data.records.length && (
-        <p role="alert" className="text-sm text-destructive">
-          AgentOS returned history for a different schedule.
-        </p>
-      )}
-      {records?.length === 0 && data?.records.length === 0 && (
+      {records?.length === 0 && (
         <p className="text-sm text-muted">
           No run history was returned for this schedule.
         </p>
@@ -408,11 +411,6 @@ const ScheduleHistory = ({
             </thead>
             <tbody className="divide-y divide-border">
               {records.map((record) => {
-                const href = runHref(
-                  schedule.target,
-                  record.sessionId,
-                  record.runId
-                )
                 return (
                   <tr key={record.id}>
                     <td className={cell}>{record.attempt ?? 'Not returned'}</td>
@@ -428,16 +426,7 @@ const ScheduleHistory = ({
                       {formatDate(record.completedAt, schedule.timezone)}
                     </td>
                     <td className={cell}>
-                      {href ? (
-                        <Link
-                          href={href}
-                          className="font-semibold text-brand underline underline-offset-2"
-                        >
-                          View run
-                        </Link>
-                      ) : (
-                        'Not identified'
-                      )}
+                      <RelatedRun {...record} target={historyTarget(schedule.target, record.reportedTarget)}/>
                     </td>
                   </tr>
                 )

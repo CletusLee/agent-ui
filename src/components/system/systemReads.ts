@@ -1,7 +1,9 @@
+import { workspaceFetch } from '@/control/transport'
 import { APIRoutes, resolveAgentOSRequestUrl } from '@/api/routes'
+import { readJson, readPageMeta, usableId } from '@/api/os'
 import type { SessionComponentType } from '@/types/os'
 
-type RunTarget = { type: SessionComponentType; id: string }
+export type RunTarget = { type: SessionComponentType; id: string }
 
 const PAGE_SIZE = 10
 const REQUEST_TIMEOUT = 15_000
@@ -38,13 +40,13 @@ export const systemReadStatus = (status: number) => {
     case 404:
       return 'This endpoint is unavailable in the current deployment.'
     case 503:
-      return 'This capability is unavailable. Check the AgentOS deployment configuration.'
+      return 'Temporarily unavailable. Try again later.'
     default:
       return `AgentOS returned HTTP ${status}.`
   }
 }
 
-const readPage = async <T>(
+const readPage = async <T extends { id: string }>(
   route: string,
   query: Record<string, string | undefined>,
   project: (record: Record<string, unknown>) => T | undefined,
@@ -61,7 +63,7 @@ const readPage = async <T>(
   let response: Response
   let payload: unknown
   try {
-    response = await fetch(url, {
+    response = await workspaceFetch(url, {
       cache: 'no-store',
       headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
       signal: requestSignal
@@ -71,7 +73,7 @@ const readPage = async <T>(
         systemReadStatus(response.status),
         response.status
       )
-    payload = await response.json()
+    payload = await readJson(response)
   } catch (error) {
     if (!signal?.aborted && timeout.aborted) {
       throw new SystemReadError('AgentOS did not respond within 15 seconds.')
@@ -85,23 +87,23 @@ const readPage = async <T>(
       response.status
     )
   }
-  const records = payload.data.flatMap((raw: unknown) => {
-    if (!isRecord(raw)) return []
-    const item = project(raw)
-    return item ? [item] : []
+  const seen = new Set<string>()
+  const records = payload.data.map((raw: unknown) => {
+    const item = isRecord(raw) && usableId(raw.id) ? project(raw) : undefined
+    if (!item || seen.has(item.id))
+      throw new SystemReadError(
+        'AgentOS returned a missing or ambiguous record identity.',
+        response.status
+      )
+    seen.add(item.id)
+    return item
   })
-  if (records.length !== payload.data.length) {
-    throw new SystemReadError(
-      'AgentOS returned records without a usable identity.',
-      response.status
-    )
-  }
-  const meta = isRecord(payload.meta) ? payload.meta : {}
+  const meta = readPageMeta(payload.meta, Number(query.page || 1), records.length)
   return {
     records,
-    page: number(meta.page) ?? Number(query.page || 1),
-    totalPages: number(meta.total_pages),
-    totalCount: number(meta.total_count),
+    page: meta.page,
+    totalPages: meta.totalPages,
+    totalCount: meta.totalCount,
     httpStatus: response.status,
     checkedAt: new Date().toISOString()
   }
@@ -111,23 +113,35 @@ export const runTarget = (
   type: unknown,
   id: unknown
 ): RunTarget | undefined => {
-  const targetId = text(id)
   if (
-    targetId &&
+    usableId(id) &&
     (type === 'agent' || type === 'team' || type === 'workflow')
   ) {
-    return { type, id: targetId }
+    return { type, id }
+  }
+}
+
+function relatedIds(record: Record<string, unknown>) {
+  const { session_id, run_id, db_id } = record
+  // An invalid explicit database must never fall back to the only visible DB.
+  const validDB = db_id == null || usableId(db_id)
+  return {
+    sessionId: validDB && usableId(session_id) ? session_id : undefined,
+    runId: usableId(run_id) ? run_id : undefined,
+    dbId: usableId(db_id) ? db_id : undefined
   }
 }
 
 export const runHref = (
   target?: RunTarget,
   sessionId?: string,
-  runId?: string
+  runId?: string,
+  dbId?: string
 ) => {
-  if (!target || !sessionId || !runId) return undefined
+  if (!target || !sessionId || !runId || !dbId) return undefined
   return `/?${new URLSearchParams({
     view: 'runs',
+    db_id: dbId,
     session_type: target.type,
     component_id: target.id,
     session_id: sessionId,
@@ -135,18 +149,32 @@ export const runHref = (
   })}`
 }
 
+// Absence permits the schedule's target, but conflicting evidence never does.
+function reportedTarget(record: Record<string, unknown>): RunTarget | null | undefined {
+  const fields = [
+    ['agent', record.agent_id],
+    ['team', record.team_id],
+    ['workflow', record.workflow_id]
+  ].filter(([, id]) => id != null)
+  if (record.target_type != null || record.target_id != null)
+    fields.push([record.target_type, record.target_id])
+  if (record.component_type != null || record.component_id != null)
+    fields.push([record.component_type, record.component_id])
+  let current: RunTarget | undefined
+  for (const [type, id] of fields) {
+    const next = runTarget(type, id)
+    if (!next || (current && (current.id !== next.id || current.type !== next.type))) return null
+    current = next
+  }
+  return current
+}
+
 const projectApproval = (record: Record<string, unknown>) => {
   const id = text(record.id)
   if (!id) return undefined
-  const targets = [
-    runTarget('agent', record.agent_id),
-    runTarget('team', record.team_id),
-    runTarget('workflow', record.workflow_id)
-  ].filter((target) => target !== undefined)
-  const target = targets.length === 1 ? targets[0] : undefined
   return {
     id,
-    target,
+    target: reportedTarget(record) ?? undefined,
     status: text(record.status),
     sourceType: text(record.source_type),
     sourceName: text(record.source_name),
@@ -154,7 +182,7 @@ const projectApproval = (record: Record<string, unknown>) => {
     pauseType: text(record.pause_type),
     runStatus: text(record.run_status),
     sourceAt: number(record.created_at),
-    href: runHref(target, text(record.session_id), text(record.run_id))
+    ...relatedIds(record)
   }
 }
 
@@ -211,18 +239,18 @@ export const getSystemSchedules = (
 
 const projectScheduleRun = (record: Record<string, unknown>) => {
   const id = text(record.id)
-  const scheduleId = text(record.schedule_id)
-  if (!id || !scheduleId) return undefined
+  const scheduleId = record.schedule_id
+  if (!id || !usableId(scheduleId)) return undefined
   return {
     id,
     scheduleId,
+    reportedTarget: reportedTarget(record),
     attempt: number(record.attempt),
     status: text(record.status),
     httpStatus: number(record.status_code),
     triggeredAt: number(record.triggered_at),
     completedAt: number(record.completed_at),
-    runId: text(record.run_id),
-    sessionId: text(record.session_id)
+    ...relatedIds(record)
   }
 }
 
@@ -230,15 +258,21 @@ export const getSystemScheduleRuns = (
   endpoint: string,
   scheduleId: string,
   authToken: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  page=1
 ) =>
   readPage(
     `${resolveAgentOSRequestUrl(endpoint)}/schedules/${encodeURIComponent(scheduleId)}/runs`,
     {
-      page: '1',
+      page: String(page),
       limit: String(PAGE_SIZE)
     },
-    projectScheduleRun,
+    (record) => {
+      const run = projectScheduleRun(record)
+      if (run && run.scheduleId !== scheduleId)
+        throw new SystemReadError('AgentOS returned history for a different schedule.')
+      return run
+    },
     authToken,
     signal
   )

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
 import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, RefreshCw, Workflow as WorkflowIcon } from 'lucide-react'
 import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs'
 
@@ -15,7 +16,13 @@ import {
   getSessionRunsAPI
 } from '@/api/os'
 import { Button } from '@/components/ui/button'
+import { SaveViewButton } from '@/views/SavedViews'
+import { useSearchIndex } from '@/search/useSearchIndex'
+import { sourceStatus } from '@/search/useActivityIndex'
 import { useStore } from '@/store'
+import { flattenWorkflowStepResults, stepStatus, matchesRun } from './compare'
+import RunCompare from './RunCompare'
+import BackToOperations from '../control/BackToOperations'
 import {
   Pagination,
   SessionComponentOption,
@@ -148,31 +155,6 @@ const JsonDisclosure = ({
   </details>
 )
 
-const stepStatus = (step: WorkflowStepResult) => {
-  if (step.error) return 'FAILED'
-  if (step.is_paused) return 'PAUSED'
-  if (step.stop) return 'STOPPED'
-  if (step.success === true) return 'COMPLETED'
-  if (step.success === false) return 'FAILED'
-  return 'RECORDED'
-}
-
-const nestedStepResults = (step: WorkflowStepResult): WorkflowStepResult[] =>
-  Array.isArray(step.steps) ? step.steps as WorkflowStepResult[] : []
-
-const flattenWorkflowStepResults = (steps?: WorkflowStepResult[] | null) => {
-  const results: Array<{ step: WorkflowStepResult; path: string; depth: number }> = []
-  const visit = (items: WorkflowStepResult[], parentPath = '', depth = 0) => {
-    items.forEach((step, index) => {
-      const path = parentPath ? `${parentPath}.${index + 1}` : String(index + 1)
-      results.push({ step, path, depth })
-      visit(nestedStepResults(step), path, depth + 1)
-    })
-  }
-  visit(steps || [])
-  return results
-}
-
 const formatRunUsage = (metrics?: Record<string, unknown> | null) => {
   const readMetric = (...keys: string[]) => {
     const value = keys.map((key) => metrics?.[key]).find(
@@ -216,6 +198,8 @@ const RunExplorer = () => {
     run_id: parseAsString,
     runs_created_after: parseAsString,
     runs_created_before: parseAsString,
+    exact_record: parseAsString,
+    runs_pick: parseAsString,
     runs_status: parseAsString
   })
   const {
@@ -235,21 +219,11 @@ const RunExplorer = () => {
     sessionTypeQuery === 'workflow'
       ? sessionTypeQuery
       : 'workflow'
+  const exactParent = query.exact_record === '1'
+  const pickSession = query.runs_pick === '1'
   const selectedComponentId = componentIdQuery || ''
   const page = Math.max(1, requestedPage)
-  const [, setTraceQuery] = useQueryStates(
-    {
-      view: parseAsString,
-      observability_view: parseAsString,
-      db_id: parseAsString,
-      trace_page: parseAsInteger.withDefault(1),
-      trace_run_id: parseAsString,
-      trace_session_id: parseAsString,
-      trace_status: parseAsString,
-      trace_id: parseAsString
-    },
-    { history: 'push' }
-  )
+  const router = useRouter()
   const [, setWorkflowRunQuery] = useQueryStates(
     {
       view: parseAsString,
@@ -264,6 +238,7 @@ const RunExplorer = () => {
   const [components, setComponents] = useState<SessionComponentOption[]>([])
   const [sessionDatabaseIds, setSessionDatabaseIds] = useState<string[]>([])
   const [sessions, setSessions] = useState<SessionEntry[]>([])
+  const comparison = useStore(s=>s.comparison)
   const [pagination, setPagination] = useState<Pagination | null>(null)
   const [runs, setRuns] = useState<SessionRunRecord[]>([])
   const [compactions, setCompactions] = useState<SessionCompactionRecord[]>([])
@@ -306,7 +281,7 @@ const RunExplorer = () => {
     workflowSessionLookupId.current = selectedSessionId
   }
   const runDetailsKey = JSON.stringify([
-    componentsRequestKey, selectedComponentId, dbId, selectedSessionId, selectedRunId, runDetailsRetry
+    componentsRequestKey, selectedComponentId, dbId, selectedSessionId, selectedRunId, exactParent, runDetailsRetry
   ])
   const runDetails = runDetailsResult?.key === runDetailsKey ? runDetailsResult.run : null
   const runDetailsError = runDetailsFailure?.key === runDetailsKey ? runDetailsFailure.message : ''
@@ -333,7 +308,11 @@ const RunExplorer = () => {
   const selectedComponent = currentComponents.find(
     (component) => component.id === selectedComponentId
   )
-  const currentSessions = sessionsLoadedKey === sessionsQueryKey ? sessions : []
+  const sessionOptions = sessionsLoadedKey === sessionsQueryKey ? sessions : []
+  const currentSessions = componentType === 'workflow'
+    ? sessionOptions.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+    : sessionOptions
+  const firstSessionId = currentSessions[0]?.session_id
   const selectedSession = currentSessions.find((session) => session.session_id === selectedSessionId)
   const sessionsLoading = Boolean(isEndpointActive && selectedComponent && sessionsLoadedKey !== sessionsQueryKey)
   const selectedSessionType: SessionComponentType =
@@ -344,6 +323,28 @@ const RunExplorer = () => {
   const showWorkItem = componentType === 'workflow' || currentRuns.some(workItemForRun)
   const runsLoading = Boolean(isEndpointActive && selectedSession && runsLoadedKey !== runsQueryKey && !invalidRunFilter)
   const currentRunsError = runsLoadedKey === runsQueryKey ? runsError : ''
+  const searchScope = { componentType, component: selectedComponentId, page }
+  useSearchIndex('session', currentSessions.map((item) => ({
+    ...searchScope, id: item.session_id
+  })), {
+    db: dbId, currentId: selectedSession?.session_id,
+    status: sourceStatus(componentsLoading || sessionsLoading, componentsError || sessionsError)
+  })
+  const verified = runDetails && matchesRun(runDetails, {
+    db: dbId || '', type: componentType, component: selectedComponentId,
+    session: selectedSessionId || '', run: selectedRunId || ''
+  })
+  const indexedRuns = verified ? [...currentRuns, runDetails] : currentRuns
+  useSearchIndex('run', indexedRuns.flatMap((item) =>
+    item.parent_run_id || (item.session_id && item.session_id !== selectedSessionId) ||
+    (item[componentType + '_id'] && item[componentType + '_id'] !== selectedComponentId) ||
+    ('db_id' in item && item.db_id !== dbId)
+      ? []
+      : [{ ...searchScope, id: item.run_id, session: selectedSessionId }]
+  ), {
+    db: dbId, currentId: verified ? selectedRunId : null,
+    status: sourceStatus(runsLoading || sessionsLoading, componentsError || sessionsError || currentRunsError)
+  })
   const compactionsQueryKey = JSON.stringify([componentsRequestKey, dbId, selectedSessionId, selectedSessionType, compactionsRetry])
   const compactionsLoading = Boolean(isEndpointActive && selectedSession && compactionsLoadedKey !== compactionsQueryKey)
   const currentCompactions = compactionsLoadedKey === compactionsQueryKey ? compactions : []
@@ -422,12 +423,13 @@ const RunExplorer = () => {
       componentsLoadedKey !== componentsRequestKey ||
       componentsError ||
       selectedComponentId ||
+      pickSession ||
       components.length === 0
     ) {
       return
     }
     void setQuery({ component_id: components[0].id })
-  }, [components, componentsError, componentsLoadedKey, componentsLoading, componentsRequestKey, isEndpointActive, selectedComponentId, setQuery])
+  }, [pickSession, components, componentsError, componentsLoadedKey, componentsLoading, componentsRequestKey, isEndpointActive, selectedComponentId, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -474,7 +476,7 @@ const RunExplorer = () => {
           selectedComponentId,
           dbId || undefined,
           authToken,
-          { page, limit: PAGE_SIZE, signal: controller.signal, selectedSessionId: workflowSessionLookupId.current }
+          { page, limit: PAGE_SIZE, signal: controller.signal, selectedSessionId: workflowSessionLookupId.current, includeAll: true }
         )
       : getAllSessionsAPI(
           selectedEndpoint,
@@ -486,6 +488,11 @@ const RunExplorer = () => {
         ))
       .then((response) => {
         if (controller.signal.aborted) return
+        if (dbId && response.data?.some((item) =>
+          item.db_id != null && item.db_id !== dbId
+        )) {
+          throw new Error('AgentOS returned sessions outside the selected database.')
+        }
         const lastPage = Math.max(1, response.meta?.total_pages ?? 1)
         const responsePage = Math.max(1, Math.min(response.meta?.page ?? page, lastPage))
         if (responsePage !== page) {
@@ -516,12 +523,13 @@ const RunExplorer = () => {
       sessionsLoadedKey !== sessionsQueryKey ||
       sessionsError ||
       selectedSessionId ||
-      sessions.length === 0
+      pickSession ||
+      !firstSessionId
     ) {
       return
     }
-    void setQuery({ session_id: sessions[0].session_id })
-  }, [isEndpointActive, sessions, sessionsError, sessionsLoadedKey, sessionsLoading, sessionsQueryKey, selectedSessionId, setQuery])
+    void setQuery({ session_id: firstSessionId })
+  }, [isEndpointActive, pickSession, firstSessionId, sessionsError, sessionsLoadedKey, sessionsLoading, sessionsQueryKey, selectedSessionId, setQuery])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -552,6 +560,12 @@ const RunExplorer = () => {
     )
       .then((items) => {
         if (controller.signal.aborted) return
+        if (items.some((item) =>
+          (dbId && item.db_id != null && item.db_id !== dbId) ||
+          (item.session_id && item.session_id !== selectedSessionId)
+        )) {
+          throw new Error('AgentOS returned runs outside the selected session or database.')
+        }
         setRuns(items)
         setRunsLoadedKey(runsQueryKey)
       })
@@ -597,7 +611,7 @@ const RunExplorer = () => {
       runs_created_after: createdAfter,
       runs_created_before: createdBefore,
       runs_status: runStatus,
-      run_id: null
+      exact_record: null, run_id: null
     }, { history: 'push' })
   }
 
@@ -610,7 +624,7 @@ const RunExplorer = () => {
       runs_created_after: null,
       runs_created_before: null,
       runs_status: null,
-      run_id: null
+      exact_record: null, run_id: null
     }, { history: 'push' })
   }
 
@@ -681,6 +695,9 @@ const RunExplorer = () => {
     )
       .then((run) => {
         if (controller.signal.aborted) return
+        if (dbId && 'db_id' in run && run.db_id !== dbId) {
+          throw new Error('AgentOS returned a run from a different database.')
+        }
         if (run.run_id !== selectedRunId) {
           throw new Error('AgentOS returned a different run than the one requested.')
         }
@@ -696,6 +713,12 @@ const RunExplorer = () => {
         if (selectedComponentId && runComponentId && runComponentId !== selectedComponentId) {
           throw new Error('AgentOS returned a run for a different component.')
         }
+        if (exactParent && !matchesRun(run, {
+          type: componentType, component: selectedComponentId, db: dbId || '',
+          session: selectedSessionId, run: selectedRunId
+        })) {
+          throw new Error('The selected parent run could not be verified.')
+        }
         setRunDetailsResult({ key: runDetailsKey, run })
       })
       .catch((error: unknown) => {
@@ -707,7 +730,7 @@ const RunExplorer = () => {
         }
       })
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, runDetailsKey])
+  }, [selectedEndpoint, authToken, dbId, isEndpointActive, componentType, selectedComponentId, selectedSessionId, selectedRunId, runDetailLookupReady, runDetailsKey, exactParent])
 
   const databaseIds = Array.from(
     new Set([
@@ -719,16 +742,16 @@ const RunExplorer = () => {
   const currentPagination = sessionsLoadedKey === sessionsQueryKey ? pagination : null
   const pageCount = Math.max(1, currentPagination?.total_pages || 1)
   const changeSessionPage = (nextPage: number) => {
-    void setQuery({ runs_page: nextPage, session_id: null, run_id: null }, { history: 'push' })
+    void setQuery({ runs_page: nextPage, session_id: null, exact_record: null, run_id: null }, { history: 'push' })
   }
   const chooseSession = (sessionId: string) => {
     if (sessionId && sessionId !== selectedSessionId) {
-      void setQuery({ session_id: sessionId, run_id: null }, { history: 'push' })
+      void setQuery({ session_id: sessionId, exact_record: null, run_id: null }, { history: 'push' })
     }
   }
   const returnToRunHistory = () => {
     if (!selectedSession) {
-      void setQuery({ session_id: null, run_id: null, runs_page: 1 }, { history: 'push' })
+      void setQuery({ session_id: null, exact_record: null, run_id: null, runs_page: 1 }, { history: 'push' })
       sessionHistoryRef.current?.focus()
       return
     }
@@ -736,17 +759,17 @@ const RunExplorer = () => {
     const historyTarget = selectedRow ?? runHistoryRef.current
     historyTarget?.focus()
   }
-  const openRunTraces = (runId: string) => {
-    void setTraceQuery({
+  const openRunTraces = (runId: string, sessionId = selectedSessionId, database = dbId) => {
+    // Push the complete destination at once so a later route cleanup cannot
+    // overwrite the history entry restored by Back.
+    const destination = new URLSearchParams({
       view: 'observability',
       observability_view: 'traces',
-      db_id: dbId,
-      trace_page: 1,
-      trace_run_id: runId,
-      trace_session_id: null,
-      trace_status: null,
-      trace_id: null
-    }).then(() => setActiveView('observability'))
+      trace_run_id: runId
+    })
+    if (database) destination.set('db_id', database)
+    if (sessionId) destination.set('trace_session_id', sessionId)
+    router.push('/?' + destination)
   }
   const openWorkflowRun = (runId: string) => {
     if (componentType !== 'workflow' || !selectedComponentId || !selectedSessionId) return
@@ -783,11 +806,44 @@ const RunExplorer = () => {
         ]
     : []
 
+  const confirmedDb = dbId || (
+    typeof runDetails?.db_id === 'string' ? runDetails.db_id :
+      sessionDatabaseIds.length === 1 ? sessionDatabaseIds[0] : ''
+  )
+  const identity = {
+    db: confirmedDb,
+    type: componentType,
+    component: selectedComponentId,
+    session: selectedSessionId || '',
+    run: selectedRunId || ''
+  }
+  const canCompare = runDetails && matchesRun(runDetails, identity)
+  if (comparison && canCompare && matchesRun(runDetails, comparison.origin) &&
+      confirmedDb === comparison.origin.db && componentType === comparison.origin.type) {
+    return (
+      <RunCompare
+        key={runDetailsKey}
+        current={identity}
+        sessions={sessionOptions}
+        page={page}
+        pageCount={pageCount}
+        pageSize={PAGE_SIZE}
+        storage={selectedSession?.session_type}
+        openTraces={(id) => openRunTraces(id.run, id.session, id.db)}
+        exit={() => {
+          useStore.setState({ comparison: undefined })
+          requestAnimationFrame(() => runDetailsRef.current?.focus())
+        }}
+      />
+    )
+  }
+
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
       <div className="mx-auto min-w-0 max-w-[100rem] space-y-4 px-3 py-4 sm:px-6 sm:py-6">
         <header className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 basis-64">
+            <BackToOperations db={dbId} />
             <h1 className="text-3xl font-semibold tracking-tight text-primary sm:text-4xl">
               Sessions &amp; Runs
             </h1>
@@ -795,6 +851,7 @@ const RunExplorer = () => {
               Browse recorded runs and follow their workflow paths or traces.
             </p>
           </div>
+          <SaveViewButton />
           <Button
             type="button"
             variant="outline"
@@ -827,7 +884,7 @@ const RunExplorer = () => {
                           session_type: event.target.value,
                           component_id: null,
                           session_id: null,
-                          run_id: null,
+                          exact_record: null, run_id: null,
                           runs_page: 1
                         },
                         { history: 'push' }
@@ -849,7 +906,7 @@ const RunExplorer = () => {
                         {
                           component_id: event.target.value || null,
                           session_id: null,
-                          run_id: null,
+                          exact_record: null, run_id: null,
                           runs_page: 1
                         },
                         { history: 'push' }
@@ -885,7 +942,7 @@ const RunExplorer = () => {
                         {
                           db_id: event.target.value || null,
                           session_id: null,
-                          run_id: null,
+                          exact_record: null, run_id: null,
                           runs_page: 1
                         },
                         { history: 'push' }
@@ -998,6 +1055,11 @@ const RunExplorer = () => {
               </form>
             </section>
 
+            {pickSession && !selectedSessionId && (
+              <p className="rounded-lg border border-input bg-card px-4 py-3 text-sm" role="status">
+                Select a session to apply these run filters.
+              </p>
+            )}
             <div className="grid min-w-0 items-start gap-4 min-[900px]:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)]">
               <aside
                 ref={sessionHistoryRef}
@@ -1279,7 +1341,7 @@ const RunExplorer = () => {
                                       onClick={() => {
                                         if (!selected) {
                                           void setQuery(
-                                            { run_id: run.run_id },
+                                            { exact_record: null, run_id: run.run_id },
                                             { history: 'push' }
                                           )
                                         }
@@ -1528,6 +1590,22 @@ const RunExplorer = () => {
                           </div>
 
                           <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!canCompare}
+                              onClick={() => useStore.setState({ comparison: { origin: identity } })}
+                            >
+                              Compare runs
+                            </Button>
+                            {!canCompare && (
+                              <p className="text-xs text-muted">
+                                {!confirmedDb
+                                  ? 'Select a database above to compare runs.'
+                                  : 'Comparison requires a parent run with verified session and component IDs.'}
+                              </p>
+                            )}
                             {componentType === 'workflow' && (
                               <Button
                                 type="button"

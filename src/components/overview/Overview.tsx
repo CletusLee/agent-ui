@@ -12,14 +12,13 @@ import {
   getAgentOSHealthAPI,
   getAgentOSInfoAPI,
   getFactoryRevisionAPI,
-  getQueueStatsAPI,
-  getRecentSessionsAPI,
-  getSessionRunPreviewsAPI
+  getQueueStatsAPI
 } from '@/api/os'
 import { getSystemApprovals } from '@/components/system/systemReads'
 import { Button } from '@/components/ui/button'
+import { useActivityIndex } from '@/search/useActivityIndex'
 import { useStore } from '@/store'
-import type { OverviewSession, SessionComponentType } from '@/types/os'
+import { readRecentActivity, type RecentActivity } from './recentActivity'
 
 type Source<T> = {
   data?: T
@@ -131,29 +130,6 @@ function ComponentCard({ label, count, icon: Icon, href }: {
   )
 }
 
-type RecentActivity = {
-  session: OverviewSession
-  type?: SessionComponentType
-  componentId?: string
-  run?: Awaited<ReturnType<typeof getSessionRunPreviewsAPI>>[number]
-  runError?: true
-}
-
-function sessionTarget(session: OverviewSession): Pick<RecentActivity, 'type' | 'componentId'> {
-  if (session.workflow_id) return { type: 'workflow', componentId: session.workflow_id }
-  const type = session.session_type
-  if (type === 'agent' || type === 'team' || type === 'workflow') {
-    return { type, componentId: session.component_id }
-  }
-  return {}
-}
-
-function runTime(value: string | number | undefined) {
-  if (typeof value === 'string') return Date.parse(value) || 0
-  if (typeof value === 'number') return value < 1e12 ? value * 1000 : value
-  return 0
-}
-
 function activityHref(row: RecentActivity, databaseId?: string) {
   if (!row.type || !row.componentId) return undefined
   const query = new URLSearchParams({
@@ -188,30 +164,15 @@ const Overview = () => {
     [selectedEndpoint, authToken])
   const readQueue = useCallback((signal: AbortSignal) =>
     getQueueStatsAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
-  const readActivity = useCallback(async (signal: AbortSignal): Promise<RecentActivity[]> => {
-    const sessions = await getRecentSessionsAPI(selectedEndpoint, databaseId, authToken, signal)
-    return Promise.all(sessions.map(async (session): Promise<RecentActivity> => {
-      const { type, componentId } = sessionTarget(session)
-      if (!type || !componentId) return { session }
-      try {
-        const previews = await getSessionRunPreviewsAPI(selectedEndpoint, type, session.session_id, databaseId, authToken, signal)
-        const matching = previews.filter((entry) =>
-          !entry.parentRunId && (!entry.componentId || entry.componentId === componentId)
-        )
-        const lastRun = matching.reduce<(typeof matching)[number] | undefined>((latest, entry) =>
-          !latest || runTime(entry.createdAt) > runTime(latest.createdAt) ? entry : latest, undefined)
-        return { session, type, componentId, run: lastRun }
-      } catch {
-        return { session, type, componentId, runError: true }
-      }
-    }))
-  }, [selectedEndpoint, authToken, databaseId])
+  const readActivity = useCallback((signal: AbortSignal) =>
+    readRecentActivity(selectedEndpoint, databaseId, authToken, signal), [selectedEndpoint, authToken, databaseId])
 
   const health = useOverviewSource(readHealth, refreshAll)
   const info = useOverviewSource(readInfo, refreshAll)
   const config = useOverviewSource(readConfig, refreshAll)
   const revision = useOverviewSource(readRevision, refreshAll)
   const activity = useOverviewSource(readActivity, refreshAll)
+  useActivityIndex(databaseId, activity.data, activity.error || undefined)
   const approvals = useOverviewSource(readApprovals, refreshAll)
   const queue = useOverviewSource(readQueue, refreshAll)
   const databaseName = config.data?.session_databases.find((item) => item.db_id === databaseId)?.display_name

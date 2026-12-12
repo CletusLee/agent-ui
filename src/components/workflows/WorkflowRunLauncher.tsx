@@ -1,5 +1,6 @@
 'use client'
 
+import { cursorPrefix, useStore } from '@/store'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { AlertCircle, LoaderCircle, Play, Workflow as WorkflowIcon } from 'lucide-react'
 
@@ -72,7 +73,7 @@ const integerField = (value: unknown, key: string) =>
   isRecord(value) && Number.isSafeInteger(value[key]) ? value[key] as number : undefined
 
 const eventCursorKey = (endpoint: string, workflowId: string, sessionId: string, runId: string) =>
-  `agno:workflow-event-index:${[endpoint, workflowId, sessionId, runId].map(encodeURIComponent).join(':')}`
+  `agno:workflow-event-index:${[cursorPrefix(), endpoint, workflowId, sessionId, runId].map(encodeURIComponent).join(':')}`
 
 const eventStatus = (eventName: string) => {
   if (/error|failed/i.test(eventName)) return 'ERROR'
@@ -116,6 +117,7 @@ const WorkflowRunLauncher = ({
   onRunIdentified,
   onViewGraph
 }: WorkflowRunLauncherProps) => {
+  const scope = useStore(state => state.scope)
   const [message, setMessage] = useState('')
   const [workItems, setWorkItems] = useState<FactoryWorkItem[]>([])
   const [workItemsLoading, setWorkItemsLoading] = useState(true)
@@ -275,6 +277,7 @@ const WorkflowRunLauncher = ({
     eventName = '',
     authoritativeRunResponse = false
   ) => {
+    if (scope.signal.aborted || connectionRef.current?.signal.aborted) return
     const outer = isRecord(payload) ? payload : {}
     const data = isRecord(outer.data) ? outer.data : outer
     const run = isRecord(data.run) ? data.run : data
@@ -354,6 +357,7 @@ const WorkflowRunLauncher = ({
 
     while (true) {
       const { value, done } = await reader.read()
+      if (scope.signal.aborted || connectionRef.current?.signal.aborted) return
       buffer += decoder.decode(value, { stream: !done })
       let separator = /\r?\n\r?\n/.exec(buffer)
       while (separator) {
@@ -672,6 +676,8 @@ const WorkflowRunLauncher = ({
   return (
     <section
       id="workflow-run-launcher"
+      data-unsent={Boolean((formEditable && (message.trim() || selectedWorkItemId || sessionId || userId || version || factoryInput)) || (initialRun && stepRequirements !== JSON.stringify(initialRun.stepRequirements ?? [],null,2)))}
+      data-receiving={busy}
       aria-labelledby="workflow-run-launcher-title"
       className="mb-5 min-w-0 overflow-hidden rounded-xl border border-primary/10 bg-card"
       onKeyDown={(event) => {

@@ -1,6 +1,67 @@
 # Agent UI
 
-A modern chat interface for AgentOS built with Next.js, Tailwind CSS, and TypeScript. This template provides a ready-to-use UI for connecting to and interacting with your AgentOS instances through the Agno platform.
+Agent UI is a Next.js, Tailwind CSS and TypeScript client for AgentOS. Use one tab to work with multiple deployments, including separate identities on the same URL.
+
+## Control Plane · 2026-12-12
+
+### Know where messages go
+
+Run these commands in this checkout after `pnpm install --frozen-lockfile` with pnpm 9.15.5.
+
+| Command | Open | What the header means |
+| --- | --- | --- |
+| `pnpm dev` | [Direct development](http://localhost:3000/?view=control) | **Direct** sends requests to the selected URL. An empty list offers Add AgentOS and Import. |
+| `pnpm build` followed by `pnpm start` | [Production](http://localhost:3000/?view=control) | **Direct** uses the same checks. Click the badge for the destination and last results. Connected means the current credential could read valid configuration. Model replies are unverified. |
+| `pnpm dev:mock` | [Local demonstration](http://127.0.0.1:3198/?view=control) | The orange **MOCK DEVELOPMENT MODE** banner and **Simulated** badge identify a separate, browser-only example workspace. Use the exact loopback address. |
+
+In the demonstration, choose **Test scenarios** for healthy, missing credentials, 401, 403 or offline responses. Open **Chat** to try a message. Replies carry **SIMULATED**. Use sample text only. The five addresses are labels. There is no credential input, import or export. **Reset examples** or reload to discard changes and conversations. No AgentOS, model, proxy or database is required. To return to Direct, close the demo tab, stop it with Ctrl+C and open port 3000. Restart the demo after source edits.
+
+The demo runs from `coverage/isolated-ui/manual` with a separate Next output and a browser network policy restricted to the test origin. If the interceptor fails, the workspace stays closed. If port 3198 is occupied, stop the existing preview before launching another one. Query parameters, stored fields, environment labels and request failures cannot enable mock responses in Direct.
+
+Open **Observe & Operate → Control Plane** or [Connections](http://localhost:3000/?view=control). The header and sidebar share the same active connection. Selecting a name in the table only changes the checks panel. Use **Switch** to change the deployment for every workspace. [Connection setup and offline checks](#connecting-to-your-agentos) cover first use and troubleshooting.
+
+[Operations](http://localhost:3000/?view=control&control_tab=operations) shows the active deployment’s pending approvals, queued jobs and schedules. Expand jobs and history on demand. Totals cover the deployment’s visible records. A dash means the source did not supply a value. For a pending approval, pick a database when needed. **View run** verifies the database, component, session and run before opening Runs. **View traces** keeps both identifiers and the database.
+
+### Investigate a failed run
+
+1. In **Operations → Needs attention**, choose a database and inspect the latest parent run in each of up to five recent sessions. Pending approvals, queues and schedules are deployment-wide. Expand a row for evidence and actions. **Back to Operations** restores your place.
+2. In **Runs**, open the parent run and choose **Compare runs**. Select a baseline session and run for the same component and database. Compare status, duration, token usage, step attempts and trace links. Missing evidence or ambiguous steps have no calculated difference.
+3. Open [Configuration Diff](http://localhost:3000/?view=control&control_tab=configuration-diff). Choose a scope, **Capture & keep A**, switch to the other connection, and **Capture B**. Expand tool impact to follow references. These are current settings. The snapshots exist only in this tab and clear on reload or credential invalidation.
+
+### Search and saved views
+
+Open **Search** with Ctrl+K or ⌘K. Use the arrow keys and Enter to open a result. Escape dismisses the panel. Typing searches only public names and IDs already loaded in the active connection. For an exact Run or Trace lookup, select the lookup type and supply the required scope before verification.
+
+Apply filters in **Runs** or **Observe → Traces / Metrics** and choose **Save view**. Use **My views** to pin, rename, update, share or delete them. Metrics can use fixed UTC dates or a rolling seven-day range. Runs asks you to pick a session each time. Views are browser preferences scoped to the connection ID. Changing its endpoint creates a new identity. A shared link contains public filters only. Recipients confirm their own destination before loading data.
+
+### Back up and restore connections
+
+1. Open **Control Plane → Connections → Export**. **Download JSON** saves all profiles, even when the list is filtered. This file contains IDs, names, environments and base URLs. Treat private endpoint names and URLs as sensitive.
+2. To avoid retyping tokens, select **Include tokens in an encrypted backup** while your tokens are still in memory. Enter a unique password of at least 12 characters twice and choose **Download backup**. Keep the password separately. The app cannot recover it. Encrypted backups require Web Crypto on localhost or HTTPS.
+3. In another browser or after a reload, use **Import** and select the JSON file. Choose **Unlock** with the backup password if prompted. Review each target before confirming **Import**. Files are processed locally. Only use files from trusted sources. Each file supports up to 500 profiles and 1 MiB.
+4. New IDs are added. Matching IDs restore missing tokens only when the name, environment and URL also match. Conflicts and existing credentials are skipped. Choose **Switch** to verify a restored connection. Reloading clears tokens again. **Clear all tokens** leaves exported files intact.
+
+[Review a backup before importing](docs/screenshots/control-import.jpg) · [Encrypted export on mobile](docs/screenshots/control-export-mobile.jpg)
+
+### Switch between two live AgentOS instances
+
+1. Start the [Factory Compose backends](https://github.com/CletusLee/AI-Software-Factory-Lab/tree/main/pocs/agno#two-local-agentos-instances) and run `pnpm dev` in this checkout.
+2. Download [the two LOCAL profiles](docs/agentos-connections.json). In [Connections](http://127.0.0.1:3000/?view=control), choose **Import**, review the URLs and confirm. The test used ports **7787** and **7779**. If your primary uses the Compose default, edit its URL to use **7777**.
+3. Use **Add token** for each profile with the Factory `OS_SECURITY_KEY`. The file contains settings only. Select **Switch**, then check the active name and the Operations URL before sending a message.
+
+On 2026-12-12 both Agno 3.2.1 instances returned HTTP 200 for Health, Runtime and Configuration. In the same tab we activated the secondary, inspected [its Operations page](docs/screenshots/dual-operations.png), then [switched back to the primary](docs/screenshots/dual-primary.png). Each instance also completed an API request with `PONG`. Each returned 404 for the other instance’s test session. A fresh browser context imported both profiles without credentials.
+
+![Live secondary on port 7779 with the primary available on port 7787](docs/screenshots/dual-secondary.png)
+
+### Control Plane examples with synthetic data
+
+The following examples use synthetic responses to show additional states and mobile layouts. The pinned Factory Docker UI image predates Control Plane.
+
+![Connections and independent checks](docs/screenshots/control-connections.jpg)
+
+![Read-only Operations with queue and schedule history expanded](docs/screenshots/control-operations.jpg)
+
+<img src="docs/screenshots/control-mobile.jpg" width="320" alt="Connections at 375 px" /> <img src="docs/screenshots/control-editor-mobile.jpg" width="320" alt="Full-width Add AgentOS editor at 375 px" />
 
 <img src="https://agno-public.s3.us-east-1.amazonaws.com/assets/agent_ui_banner.svg" alt="agent-ui" style="border-radius: 10px; width: 100%; max-width: 800px;" />
 
@@ -10,10 +71,10 @@ A modern chat interface for AgentOS built with Next.js, Tailwind CSS, and TypeSc
 - **Workflow explorer**: Switch between tree and zoomable graph views of sequences, true/false branches, branch joins and parallel groups. Select a database, a Workflow session from Agent, Team, or Workflow storage, and a saved run; inspect step-ID-mapped outcomes, retries, event times, durations and raw result evidence in the graph and execution timeline, then open a Workflow launcher with an input preview. The selected workflow, database, session, and run are deep-linkable.
 - **Tools, Skills and Models**: Browse runtime tool descriptions and parameter schemas, Factory skills and their Agent references, and models reported by AgentOS.
 - **Chat, Sessions and Runs**: Stream Agent and Team conversations, inspect Agent/Team/Workflow sessions and runs, and follow exact run links. Workflow runs stored in Agent- or Team-typed sessions are included in the Workflow view and labeled with their actual storage type. Run details include top-level errors, nested Workflow step outcomes, input/output, events, executor runs, session state, token metrics, and compaction metadata when AgentOS returns them; Run → Workflow and Run → Trace links retain the selected run context.
-- **Run controls**: Agent and Team Stop, Workflow create/cancel, and Agent background stream recovery after a tab reload have passed browser acceptance on the POC deployment. Agent Chat also passed a small text-file upload and saved-session metadata restoration. Continue after a PAUSED event and rich media playback remain open; see [Current delivery and limitations](#current-delivery-and-limitations).
+- **Run controls**: Agent and Team Stop, Workflow create/cancel, and Agent background stream recovery after a tab reload passed on the earlier POC deployment. CP-00 clears credentials and invalidates old cursors on a new activation. Agent Chat also passed a small text-file upload and saved-session metadata restoration. Continue after a PAUSED event and rich media playback remain open; see [Current delivery and limitations](#current-delivery-and-limitations).
 - **Data**: Read-only Knowledge, Memory and Learnings views distinguish empty, unavailable and failed sources. The File System explorer supports scoped entry/file listing, search and pagination, with content preview loaded only after a user opens a listed file. File responses are allowlisted; user IDs and Agent ID arrays are omitted.
 - **Observability**: Native traces, daily metrics, AgentOS operational metrics and read-only evaluations. Incomplete token totals and costs not supplied by the API are identified instead of estimated.
-- **System and integrations**: AgentOS configuration, registry, components and independent health checks for configured local integrations. The POC overlay adds paginated, read-only Approvals and Schedules summaries, on-demand Schedule run history, and Durable Queue counts plus paginated job summaries. Queue payloads and errors are omitted.
+- **System and integrations**: AgentOS configuration, registry and components. Direct connections skip Compose-only integration probes. The POC overlay adds paginated, read-only Approvals and Schedules summaries, on-demand Schedule run history, and Durable Queue counts plus paginated job summaries. Queue payloads and errors are omitted.
 - **Multimodal chat**: A small `text/plain` attachment passed multipart submission and saved-session restoration. Inline file content up to 4 MiB now produces a download link; that link was verified after reloading the saved Session. Model ingestion of file bytes and image, video and audio playback remain unverified.
 - **Modern stack**: Next.js, TypeScript, Tailwind CSS, shadcn/ui and Framer Motion.
 
@@ -121,22 +182,24 @@ These updated screenshots were captured in ChatGPT's in-app browser with isolate
 
 ### Desktop navigation
 
-The desktop UI groups nine sidebar destinations.
+The desktop UI groups ten sidebar destinations.
 
 | Sidebar group | Destinations | Main destination |
 |---|---|---|
 | Overview | Overview | Deployment health and recent sessions |
 | Workspaces | Chat · Workflows · Runs | Conversations, definitions, and run history |
 | Components & Data | Agents · Tools · Data | Runtime components, Skills, Models, and AgentOS data |
-| Observe & Operate | Observe · System | Traces, metrics, evaluations, registry, management routes, integrations |
+| Observe & Operate | Observe · System · Control Plane | Traces, metrics, evaluations, registry, management routes, connections and operations |
 
-All nine existing `view` routes, selection state and page query parameters are preserved.
+All nine existing `view` routes remain available. Switching connections keeps the workspace and clears deployment-specific selections.
 
 ### Desktop environments
 
-The production UI is served on localhost:3000 with local AgentOS on localhost:7777. The separate Compose fixture UI on localhost:3002 mounts this checkout and reads synthetic Workflow, Run, Trace, and Evaluation records.
+The previous Compose setup used ports 3000 and 7777 for the UI and local AgentOS. Its port 3002 fixture depended on proxy forwarding. Use the isolated CP-00 test page below with this source tree.
 
 ## Current delivery and limitations
+
+The following deployment checks are historical. CP-00 was verified separately in the browser with intercepted requests.
 
 The integrated POC builds this UI from a pinned upstream checkout and applies `pocs/agno/agent-ui.patch`. The production image was built and deployed on **2026-12-10** for AgentOS 3.2.1. Docker production compilation, lint/type validation, static generation and patch application passed. The [POC implementation log](https://github.com/CletusLee/AI-Software-Factory-Lab/blob/main/pocs/agno/docs/agent-ui-implementation-log.md) records the image ID and live checks.
 
@@ -148,11 +211,7 @@ The integrated POC builds this UI from a pinned upstream checkout and applies `p
 
 ### Prerequisites
 
-Before setting up Agent UI, you need a running AgentOS instance. If you haven't created one yet, check out our [Creating Your First OS](/agent-os/creating-your-first-os) guide.
-
-> **Note**: Agent UI connects to AgentOS instances through the Agno platform. Make sure your AgentOS is running before attempting to connect.
-
-### Installation
+Use Node.js 20+ and pnpm 9.15.5. Saved connection management and the isolated frontend tests work without a running AgentOS. A live workspace needs an AgentOS reachable from your browser and a token with read access to its configuration.
 
 ### POC Docker deployment
 
@@ -193,44 +252,74 @@ pnpm dev
 
 ## Connecting to Your AgentOS
 
-Agent UI connects directly to your AgentOS instance, allowing you to interact with your agents through a modern chat interface.
+1. Open **Control Plane → Add AgentOS**. Choose LOCAL, DEV, UAT or PROD. Supply a name or let the host name fill it in. Check the displayed target, including the port and base path. Use HTTPS for production. HTTP is allowed only on a non-production loopback address such as `http://localhost:7777`. Credentials, query strings and fragments in URLs are rejected.
+2. Use **Save** to keep a profile offline. Use **Test connection** to try the draft without changing the active profile. Health and Runtime read `/health` and `/info` without authentication. Configuration sends the selected token only to `/config`. Each check has a 15-second timeout, cancellation and individual retry. **Connected** requires readable configuration. **Available** records a previous successful check on an inactive profile.
+3. Enter the token without a Bearer prefix and choose **Save & switch**. Returning to a saved profile in the same tab reuses its in-memory token. Confirm production switches, unsent work or active streams. Cancelling preserves the current workspace. Confirming stops local reception and leaves the remote run alone. Use **Stop** separately when you intend to cancel a remote run.
+4. Reloading or opening another tab restores only IDs, names, environments, URLs and the last selection. Use **Add token** or restore a previously exported encrypted backup. When following a saved resource link, explicitly opt in to opening that resource on the chosen connection. The row menu supports editing, testing, replacing or clearing a token, and removal. A blank token keeps the existing one for an unchanged URL. Changing the URL detaches it. **Clear all tokens** retains the profiles.
 
-> **Prerequisites**: You need a running AgentOS instance before you can connect Agent UI to it. If you haven't created one yet, check out our [Creating Your First OS](https://docs.agno.com/agent-os/creating-your-first-os) guide.
+Requests go directly to the chosen base URL. Redirects and cookies are disabled. There is no fallback to the local proxy or Compose health checks. For **Unreachable**, check browser reachability, CORS, TLS and mixed-content restrictions. A 401 invalidates the matching credential version. A 403 indicates restricted access. A missing route or temporarily unavailable source does not establish the state of other sources.
 
-## Step-by-Step Connection Process
+### Verify separation before release
 
-### 1. Configure the Endpoint
+The direct commands check application inputs before development and production builds. The production build and start scripts also scan the server and client bundles, manifests and public assets. A failed check stops the command. Keep `scripts/check-direct-build.mjs` with the checkout. Never publish `coverage/` or `tests/`.
 
-By default, Agent UI connects to `http://localhost:7777`. You can easily change this by:
+1. Run the [Node tests](#operations-comparison-search-and-saved-view-checks). With Chrome installed, set up the optional browser runner in PowerShell from this checkout. The optional tools stay under the ignored coverage directory.
 
-1. Hovering over the endpoint URL in the left sidebar
-2. Clicking the edit option to modify the connection settings
+   ```powershell
+   npm install --prefix coverage/qa --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+   $env:NODE_PATH = (Resolve-Path coverage/qa/node_modules).Path
+   ```
 
-### 2. Choose Your Environment
+2. In separate terminals start `pnpm dev` and `pnpm dev:mock`. Run `node tests/control-browser-check.mjs --manual` in the prepared terminal. It checks 1440 and 375 px, blocks the interceptor, exercises all scenarios and checks Chat success and failure. Both browser passes use an isolated profile, local test credentials and browser-supplied responses for two paths under `/qa/`. They never require a live AgentOS.
+3. Stop both servers. From the same checkout run `pnpm build` and then `pnpm start`. Leave the test copies in place. In the prepared terminal run both commands below. The first verifies the served build ID and 404s. The second checks stale bookmarks, persisted data, failed connections and a single failed Chat POST. Inspect screenshots under `coverage/control-check/`.
 
-- **Local Development**: Use `http://localhost:7777` (default) or your custom local port
-- **Production**: Enter your production AgentOS HTTPS URL
+   ```powershell
+   pnpm check:direct --url http://127.0.0.1:3000
+   node tests/control-browser-check.mjs
+   ```
 
-> **Warning**: Make sure your AgentOS is actually running on the specified endpoint before attempting to connect.
+### Isolated browser checks
 
-### 3. Configure Authentication (Optional)
+Run from this checkout after installing the locked dependencies.
 
-If your AgentOS instance requires authentication, enter the existing token in the UI:
+```sh
+pnpm run typecheck
+pnpm run lint
+node tests/control-browser.mjs
+```
 
-1. In the left sidebar, locate the "Auth Token" section
-2. Click on the token field to edit it
-3. Enter your authentication token
-4. The token is sent as a Bearer token to the configured AgentOS endpoint. In the standalone checkout it remains in memory and is cleared on reload. In the integrated POC overlay it is held in the current tab's `sessionStorage`, survives reload in that tab, and is cleared when that tab session ends; the field remains masked.
+Stop `dev:mock` first. Open [the browser suite](http://127.0.0.1:3198/?view=control&suite=main) in a separate test browser profile. The runner copies the frontend into `coverage/isolated-ui/suite` and serves it only on loopback. It skips external font downloads and intercepts AgentOS requests in the browser. Automation still exercises the real credential forms, so use synthetic values only. The fixture setup resets saved connections on the test origin. The reload check uses the preceding test’s profiles. Use Ctrl+C to stop the frontend.
 
-The POC production image does not inject a public token environment variable. For the POC's same-origin proxy, `AGENTOS_URL` is a server-side upstream setting; see the POC README for Docker commands.
+| `suite` | Coverage |
+| --- | --- |
+| `files` | JSON and encrypted backup round trips, invalid files and passwords, cancellation, merge rules and restored identities |
+| `feedly`, `hydration-control` | Simulated Feedly annotation and an unrelated attribute. Only the negative control intentionally triggers a Next.js Issue. |
+| `main`, `migration`, `broken`, `disabled` | Multiple identities, editing, filtering, deletion, storage migration and unavailable storage |
+| `errors`, `guards` | URL policy, request identity, denied reads, timeout during body consumption, cancellation and delayed replies |
+| `stream`, `matrix` | Chat and Workflow streams, drafts, attachments and switching in the nine original workspaces |
+| `ops` | Partial failures, on-demand jobs and history, verified Run and exact Trace links, browser history |
+| `preview`, then `reload` | Populate synthetic connections for manual inspection, then check that tokens have cleared |
 
-### 4. Test the Connection
+### Operations, comparison, search and saved view checks
 
-Once you've configured the endpoint:
+Use Node.js 22.6+ for the TypeScript tests. Run the isolated server from the same checkout and use synthetic values only.
 
-1. The Agent UI will automatically attempt to connect to your AgentOS
-2. If successful, you'll see your agents available in the chat interface
-3. If there are connection issues, check that your AgentOS is running and accessible. Check out the troubleshooting guide [here](https://docs.agno.com/faq/agentos-connection)
+```sh
+node --experimental-strip-types --test tests/*.test.mjs
+node tests/control-browser.mjs --frontend
+```
+
+Open the [Operations demo](http://127.0.0.1:3199/?view=control&suite=demo) or [Search demo](http://127.0.0.1:3199/?view=control&suite=search-demo). For a 375 px frame, open the [mobile suite](http://127.0.0.1:3199/mobile.html?suite=views). Change `suite` to run a check. Use one test at a time. The suites reset synthetic profiles and saved views on this origin. Run `view-restore` immediately after `views`. Use `node tests/control-browser.mjs --frontend --sync` after source edits and reload the test page.
+
+| Area | Suites |
+| --- | --- |
+| Operations and comparisons | `events`, `compare`, `timeout`, `snapshots`, `snapshot-auth`, `journey` |
+| Search | `search`, `search-scope`, `search-stream`, `search-timeout`, `search-conflict`, `search-back`, `search-target` |
+| Saved views | `views`, `view-restore`, `view-guards`, `view-binding`, `view-share`, `view-dates`, `view-storage`, `view-disabled`, `view-broken`, `view-version` |
+
+### Browser extensions and hydration
+
+Agent UI recognizes an existing `data-feedly-mini="yes"` on `<body>` during hydration. Other mismatches still surface in the Next.js development overlay. Reload older tabs to pick up the fix. If a different warning persists, inspect its attribute diff in a clean browser profile. The fixture scripts in the port 3198 stack trace are limited to the isolated test copy.
 
 ## Contributing
 

@@ -158,6 +158,7 @@ const ChatInput = ({ canSend }: { canSend: boolean }) => {
 
   return (
     <form
+      data-unsent={Boolean(inputMessage.trim() || selectedFiles.length)}
       aria-label="Chat composer"
       className="mx-auto w-full min-w-0 max-w-4xl rounded-xl border border-primary/15 bg-background p-2 shadow-sm"
       onSubmit={(event) => {

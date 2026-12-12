@@ -1,23 +1,4 @@
-export const resolveAgentOSRequestUrl = (url: string): string => {
-  const normalized = url.replace(/\/+$/, '')
-
-  if (typeof window !== 'undefined') {
-    try {
-      const target = new URL(normalized)
-      const isLocalAgentOS =
-        (target.hostname === 'localhost' || target.hostname === '127.0.0.1') &&
-        target.port === '7777'
-
-      if (isLocalAgentOS && target.origin !== window.location.origin) {
-        return `${window.location.origin}/api/agentos`
-      }
-    } catch {
-      // Preserve malformed endpoints so the caller can report the request error.
-    }
-  }
-
-  return normalized
-}
+export const resolveAgentOSRequestUrl = (url: string) => url.replace(/\/+$/, '')
 
 const api = (agentOSUrl: string, path: string) =>
   `${resolveAgentOSRequestUrl(agentOSUrl)}${path}`
@@ -80,7 +61,7 @@ export const APIRoutes = {
   GetSessionCompactions: (agentOSUrl: string, sessionId: string) =>
     api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}/compactions`),
   DeleteSession: (agentOSUrl: string, sessionId: string) =>
-    api(agentOSUrl, `/sessions/${sessionId}`),
+    api(agentOSUrl, `/sessions/${encodeURIComponent(sessionId)}`),
   CancelTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
     api(
       agentOSUrl,
@@ -130,7 +111,7 @@ export const APIRoutes = {
     ),
   GetRegistry: (agentOSUrl: string) => api(agentOSUrl, '/registry'),
   TeamRun: (agentOSUrl: string, teamId: string) =>
-    api(agentOSUrl, `/teams/${teamId}/runs`),
+    api(agentOSUrl, `/teams/${encodeURIComponent(teamId)}/runs`),
   DeleteTeamSession: (agentOSUrl: string, teamId: string, sessionId: string) =>
-    api(agentOSUrl, `/v1//teams/${teamId}/sessions/${sessionId}`)
+    api(agentOSUrl, `/v1//teams/${encodeURIComponent(teamId)}/sessions/${encodeURIComponent(sessionId)}`)
 }

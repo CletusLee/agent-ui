@@ -81,6 +81,7 @@ const SessionItem = ({
         authToken
       )
 
+      if (activeState.scope.signal.aborted) return
       if (response?.ok && sessionsData) {
         setSessionsData(sessionsData.filter((s) => s.session_id !== session_id))
         // If the deleted session was the active one, clear the chat
@@ -96,6 +97,7 @@ const SessionItem = ({
         )
       }
     } catch (error) {
+      if (activeState.scope.signal.aborted) return
       toast.error(
         `Failed to delete session: ${error instanceof Error ? error.message : String(error)}`
       )

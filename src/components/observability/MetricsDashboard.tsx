@@ -35,9 +35,9 @@ type Operation = {
 const pending: Operation = { loading: true, status: null, error: null, result: null }
 
 function useOperational(name: Name, dbId: string | null, start: string, end: string, refreshKey: number) {
-  const { selectedEndpoint, authToken } = useStore()
+  const { selectedEndpoint, authVersion, authToken } = useStore()
   const [retry, setRetry] = useState(0)
-  const scope = JSON.stringify([selectedEndpoint, authToken, dbId, start, end, refreshKey, retry])
+  const scope = JSON.stringify([selectedEndpoint, authVersion, dbId, start, end, refreshKey, retry])
   const [state, setState] = useState({ scope: '', ...pending })
   useEffect(() => {
     const controller = new AbortController()
@@ -200,7 +200,7 @@ type Props = {
 
 export default function MetricsDashboard(props: Props) {
   const { dbId, refreshKey, appliedStartDate: start, appliedEndDate: end } = props
-  const { selectedEndpoint, authToken } = useStore()
+  const { selectedEndpoint, authVersion } = useStore()
   const [, setObserveView] = useQueryState('observability_view')
   const runs = useOperational('runs', dbId, start, end, refreshKey)
   const sessions = useOperational('sessions', dbId, start, end, refreshKey)
@@ -210,7 +210,7 @@ export default function MetricsDashboard(props: Props) {
   const users = useOperational('users', dbId, start, end, refreshKey)
   const operations = { runs, sessions, tokens, models, latency, users }
   const rows = useMemo(() => [...(props.result?.metrics ?? [])].sort((a, b) => a.date.localeCompare(b.date)), [props.result])
-  const source = JSON.stringify([selectedEndpoint, authToken, dbId, start, end, props.tableName])
+  const source = JSON.stringify([selectedEndpoint, authVersion, dbId, start, end, props.tableName])
   const [selection, setSelection] = useState<{ source: string; date: string }>()
   const selected = selection?.source === source ? selection.date : null
   const selectDay = (date: string) => setSelection({ source, date })

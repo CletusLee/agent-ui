@@ -1,0 +1,153 @@
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 6px 10px;
+  background: white;
+  color: #425a75;
+  border: 1px solid #ced9e6;
+  border-radius: 7px;
+  font-weight: 500;
+  min-height: 34px;
+}
+.trigger:hover {
+  background: #f0f5fc;
+  color: #1647c5;
+}
+.trigger kbd {
+  border-radius: 4px;
+  font:
+    11px/18px Arial,
+    sans-serif;
+  padding: 0 5px;
+  background: #eef2f7;
+}
+@media (max-width: 1050px) {
+  .trigger {
+    padding: 7px;
+  }
+  .trigger span,
+  .trigger kbd {
+    display: none;
+  }
+}
+:global(.cp-dialog):has(.panel) {
+  width: min(600px, calc(100vw - 24px));
+}
+.panel {
+  min-width: 0;
+  padding: 12px 18px 16px;
+}
+.scope {
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.input > svg {
+  position: absolute;
+  left: 12px;
+  color: #607897;
+}
+.input input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 40px;
+  font-size: 15px;
+}
+.input button {
+  position: absolute;
+  right: 6px;
+}
+.info,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.info {
+  justify-content: space-between;
+  color: #556980;
+  font-size: 12px;
+}
+.empty {
+  padding: 18px 0;
+  text-align: center;
+}
+.list {
+  max-height: min(44dvh, 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.group {
+  color: #627792;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  padding: 12px 10px 5px;
+}
+.list button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.list button:hover {
+  background: #f4f7fb;
+}
+.list button[aria-selected='true'] {
+  background: #e8f0ff;
+  box-shadow: inset 3px 0 #214fc6;
+  color: #214fc6;
+}
+.list small {
+  display: block;
+  margin-top: 1px;
+}
+.coverage:not(:empty) {
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid #e0e8f1;
+  font-size: 12px;
+}
+.form {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.form h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.form label {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  font-weight: 600;
+}
+.form :is(input, select) {
+  min-height: 38px;
+  font-weight: 400;
+}
+@media (max-width: 500px) {
+  .panel {
+    padding: 12px;
+  }
+  .info {
+    gap: 4px;
+  }
+  .list {
+    max-height: 40dvh;
+  }
+}

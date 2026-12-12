@@ -1,9 +1,20 @@
 'use client'
+import ConnectionManager, {
+  ConnectPrompt,
+  HistoryPrompt,
+  Switcher
+} from '@/components/control/ConnectionManager'
+import ConnectionSource from '@/components/control/ConnectionSource'
+import ControlPlane from '@/components/control/ControlPlane'
+import './control.css'
+import { NavigationProvider, useWorkspaceRevision } from '@/control/useNavigate'
+import { ViewsProvider, MyViews, SharedView } from '@/views/SavedViews'
+import GlobalSearch from '@/search/GlobalSearch'
 import Sidebar from '@/components/chat/Sidebar/Sidebar'
 import { ChatArea } from '@/components/chat/ChatArea'
 import { Fragment, Suspense, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { useStore } from '@/store'
+import { previousResource, useStore } from '@/store'
 import WorkflowExplorer from '@/components/workflows/WorkflowExplorer'
 import AgentExplorer from '@/components/factory/AgentExplorer'
 import RunExplorer from '@/components/runs/RunExplorer'
@@ -22,23 +33,37 @@ const viewLabels = {
   runs: 'Sessions & Runs',
   data: 'Knowledge, Memory & Learnings',
   observability: 'Observability',
-  system: 'System'
+  system: 'System',
+  control: 'Control Plane'
 }
 
 type WorkspaceView = keyof typeof viewLabels
 
 function Workspace() {
   const searchParams = useSearchParams()
+  const revision = useWorkspaceRevision()
+  const shared = searchParams.has('shared_view')
   const requestedView = searchParams.get('view')
-  const activeView = requestedView && Object.hasOwn(viewLabels, requestedView)
-    ? requestedView as WorkspaceView
-    : (searchParams.has('agent') || searchParams.has('team') || searchParams.has('session') ? 'chat' : 'overview')
+  const activeView =
+    requestedView && Object.hasOwn(viewLabels, requestedView)
+      ? (requestedView as WorkspaceView)
+      : searchParams.has('agent') ||
+          searchParams.has('team') ||
+          searchParams.has('session')
+        ? 'chat'
+        : 'overview'
   const workspaceRef = useRef<HTMLDivElement>(null)
   const authVersion = useStore((state) => state.authVersion)
-  const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const isEndpointActive = useStore((state) => state.isEndpointActive)
-  const authToken = useStore((state) => state.authToken)
-  const isConnected = isEndpointActive && authToken.trim().length > 0
+  const storageError = useStore((state) => state.storageError)
+  const routeFence = useStore((state) => state.routeFence)
+  const scope = useStore((state) => state.cursorScope)
+  const ready =
+    useStore((state) => state.hydrated) &&
+    routeFence === null &&
+    !previousResource(scope)
+  const isConnected = isEndpointActive && ready
+  const blocked = useStore((state) => state.blockedView !== null)
   return (
     <div className="agent-ui-shell relative flex h-screen min-h-0 overflow-hidden bg-background/80 supports-[height:100dvh]:h-dvh">
       <a
@@ -51,54 +76,78 @@ function Workspace() {
       >
         Skip to workspace
       </a>
-      <Sidebar />
+      {ready && <Sidebar />}
       <div className="agent-ui-frame flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="agent-ui-topbar">
           <div className="agent-ui-context" aria-label="Current workspace">
-            <span className="hidden whitespace-nowrap min-[420px]:inline">Agno Factory</span>
-            <span className="agent-ui-separator hidden min-[420px]:inline" aria-hidden="true">/</span>
-            <span className="truncate">{viewLabels[activeView]}</span>
-          </div>
-          <div
-            className="agent-ui-connection"
-            data-connected={isConnected ? 'true' : 'false'}
-            aria-label={isConnected ? `Connected to ${selectedEndpoint}` : 'AgentOS disconnected'}
-          >
-            <span className="hidden min-[420px]:inline">
-              {isConnected ? 'AgentOS connected' : 'AgentOS disconnected'}
+            <span className="hidden whitespace-nowrap min-[420px]:inline">
+              Agno Factory
             </span>
-            <span className="min-[420px]:hidden">
-              {isConnected ? 'Connected' : 'Disconnected'}
+            <span
+              className="agent-ui-separator hidden min-[420px]:inline"
+              aria-hidden="true"
+            >
+              /
             </span>
+            <span className="truncate">{shared ? 'Shared view' : viewLabels[activeView]}</span>
           </div>
+          <div className="agent-ui-actions">
+            <GlobalSearch />
+            <MyViews />
+          </div>
+          <Switcher />
+          <ConnectionSource ready={ready} />
         </header>
+        {storageError && (
+          <p role="alert" className="cp-warning">
+            Browser storage is unavailable or damaged. Changes may not survive
+            reload.
+          </p>
+        )}
         <div
           id="workspace-content"
           ref={workspaceRef}
           tabIndex={-1}
           className="agent-ui-content flex min-h-0 min-w-0 flex-1"
         >
-          <Fragment key={`${selectedEndpoint}:${authVersion}`}>
-            {activeView === 'overview' ? (
-              <Overview />
-            ) : activeView === 'workflows' ? (
-              <WorkflowExplorer />
-            ) : activeView === 'agents' ? (
-              <AgentExplorer />
-            ) : activeView === 'tools' ? (
-              <ToolsExplorer />
-            ) : activeView === 'runs' ? (
-              <RunExplorer />
-            ) : activeView === 'data' ? (
-              <DataExplorer />
-            ) : activeView === 'observability' ? (
-              <ObservabilityExplorer />
-            ) : activeView === 'system' ? (
-              <SystemExplorer />
-            ) : (
-              <ChatArea />
-            )}
-          </Fragment>
+          {!ready ? (
+            <p role="status" className="p-6">
+              Loading workspace…
+            </p>
+          ) : shared ? (
+            <SharedView />
+          ) : activeView === 'control' ? (
+            <ControlPlane />
+          ) : !isConnected ? (
+            <main className="cp cp-page">
+              <h1>{viewLabels[activeView]}</h1>
+              <ConnectPrompt />
+            </main>
+          ) : blocked ? (
+            <HistoryPrompt />
+          ) : (
+            <Fragment key={`${authVersion}-${revision}`}>
+              {activeView === 'overview' ? (
+                <Overview />
+              ) : activeView === 'workflows' ? (
+                <WorkflowExplorer />
+              ) : activeView === 'agents' ? (
+                <AgentExplorer />
+              ) : activeView === 'tools' ? (
+                <ToolsExplorer />
+              ) : activeView === 'runs' ? (
+                <RunExplorer />
+              ) : activeView === 'data' ? (
+                <DataExplorer />
+              ) : activeView === 'observability' ? (
+                <ObservabilityExplorer />
+              ) : activeView === 'system' ? (
+                <SystemExplorer />
+              ) : (
+                <ChatArea />
+              )}
+            </Fragment>
+          )}
         </div>
       </div>
     </div>
@@ -107,8 +156,20 @@ function Workspace() {
 
 export default function Home() {
   return (
-    <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading workspace…</p>}>
-      <Workspace />
+    <Suspense
+      fallback={
+        <p role="status" className="p-6 text-sm text-muted">
+          Loading workspace…
+        </p>
+      }
+    >
+      <ConnectionManager>
+        <NavigationProvider>
+          <ViewsProvider>
+            <Workspace />
+          </ViewsProvider>
+        </NavigationProvider>
+      </ConnectionManager>
     </Suspense>
   )
 }

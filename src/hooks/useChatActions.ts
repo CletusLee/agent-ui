@@ -1,10 +1,10 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useEffect } from 'react'
 import { toast } from 'sonner'
 
 import { useStore } from '../store'
 
-import { AgentDetails, TeamDetails, type ChatMessage } from '@/types/os'
-import { getAgentsAPI, getStatusAPI, getTeamsAPI } from '@/api/os'
+import { type ChatMessage } from '@/types/os'
+import { getAgentsAPI, getTeamsAPI } from '@/api/os'
 import { useQueryState } from 'nuqs'
 
 const useChatActions = () => {
@@ -15,7 +15,7 @@ const useChatActions = () => {
   const [, setSessionId] = useQueryState('session')
   const [, setRunId] = useQueryState('run_id')
   const setMessages = useStore((state) => state.setMessages)
-  const setIsEndpointActive = useStore((state) => state.setIsEndpointActive)
+  const scope = useStore((state) => state.scope)
   const setIsEndpointLoading = useStore((state) => state.setIsEndpointLoading)
   const setAgents = useStore((state) => state.setAgents)
   const setTeams = useStore((state) => state.setTeams)
@@ -25,35 +25,33 @@ const useChatActions = () => {
   const [teamId, setTeamId] = useQueryState('team')
   const [dbId, setDbId] = useQueryState('db_id')
   const [viewQuery] = useQueryState('view')
+  useEffect(() => () => initializeControllerRef.current?.abort(), [viewQuery])
 
-  const getStatus = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const status = await getStatusAPI(selectedEndpoint, authToken, signal)
-      return status
-    } catch {
-      return signal?.aborted ? 0 : 503
-    }
-  }, [selectedEndpoint, authToken])
+  const getAgents = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const agents = await getAgentsAPI(selectedEndpoint, authToken, signal)
+        return agents
+      } catch {
+        if (!signal?.aborted) toast.error('Error fetching agents')
+        return []
+      }
+    },
+    [selectedEndpoint, authToken]
+  )
 
-  const getAgents = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const agents = await getAgentsAPI(selectedEndpoint, authToken, signal)
-      return agents
-    } catch {
-      if (!signal?.aborted) toast.error('Error fetching agents')
-      return []
-    }
-  }, [selectedEndpoint, authToken])
-
-  const getTeams = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const teams = await getTeamsAPI(selectedEndpoint, authToken, signal)
-      return teams
-    } catch {
-      if (!signal?.aborted) toast.error('Error fetching teams')
-      return []
-    }
-  }, [selectedEndpoint, authToken])
+  const getTeams = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const teams = await getTeamsAPI(selectedEndpoint, authToken, signal)
+        return teams
+      } catch {
+        if (!signal?.aborted) toast.error('Error fetching teams')
+        return []
+      }
+    },
+    [selectedEndpoint, authToken]
+  )
 
   const clearChat = useCallback(() => {
     setMessages([])
@@ -83,87 +81,79 @@ const useChatActions = () => {
     initializeControllerRef.current?.abort()
     const controller = new AbortController()
     initializeControllerRef.current = controller
-    const { signal } = controller
+    const signal = AbortSignal.any([controller.signal, scope.signal])
+    if (signal.aborted || !authToken) return
     setIsEndpointLoading(true)
     try {
-      const status = await getStatus(signal)
+      const [teams, agents] = await Promise.all([
+        getTeams(signal),
+        getAgents(signal)
+      ])
       if (signal.aborted) return
-      let agents: AgentDetails[] = []
-      let teams: TeamDetails[] = []
-      if (status === 200) {
-        setIsEndpointActive(true)
-        teams = await getTeams(signal)
-        if (signal.aborted) return
-        agents = await getAgents(signal)
-        if (signal.aborted) return
+      setAgents(agents)
+      setTeams(teams)
+
+      if (!agentId && !teamId) {
+        const currentMode = useStore.getState().mode
+
+        if (currentMode === 'team' && teams.length > 0) {
+          const firstTeam = teams[0]
+          setTeamId(firstTeam.id)
+          setSelectedModel(firstTeam.model?.provider || '')
+          if (!viewQuery || viewQuery === 'chat') setDbId(firstTeam.db_id || '')
+          setAgentId(null)
+          setTeams(teams)
+        } else if (currentMode === 'agent' && agents.length > 0) {
+          const firstAgent = agents[0]
+          setMode('agent')
+          setAgentId(firstAgent.id)
+          setSelectedModel(firstAgent.model?.model || '')
+          if (!viewQuery || viewQuery === 'chat')
+            setDbId(firstAgent.db_id || '')
+          setAgents(agents)
+        }
+      } else {
         setAgents(agents)
         setTeams(teams)
-
-        if (!agentId && !teamId) {
-          const currentMode = useStore.getState().mode
-
-          if (currentMode === 'team' && teams.length > 0) {
-            const firstTeam = teams[0]
-            setTeamId(firstTeam.id)
-            setSelectedModel(firstTeam.model?.provider || '')
-            if (!viewQuery || viewQuery === 'chat') setDbId(firstTeam.db_id || '')
-            setAgentId(null)
-            setTeams(teams)
-          } else if (currentMode === 'agent' && agents.length > 0) {
+        if (agentId) {
+          const agent = agents.find((a) => a.id === agentId)
+          if (agent) {
+            setMode('agent')
+            setSelectedModel(agent.model?.model || '')
+            if ((!viewQuery || viewQuery === 'chat') && !dbId)
+              setDbId(agent.db_id || '')
+            setTeamId(null)
+          } else if (agents.length > 0) {
             const firstAgent = agents[0]
             setMode('agent')
             setAgentId(firstAgent.id)
             setSelectedModel(firstAgent.model?.model || '')
-            if (!viewQuery || viewQuery === 'chat') setDbId(firstAgent.db_id || '')
-            setAgents(agents)
+            if (!viewQuery || viewQuery === 'chat')
+              setDbId(firstAgent.db_id || '')
+            setTeamId(null)
           }
-        } else {
-          setAgents(agents)
-          setTeams(teams)
-          if (agentId) {
-            const agent = agents.find((a) => a.id === agentId)
-            if (agent) {
-              setMode('agent')
-              setSelectedModel(agent.model?.model || '')
-              if ((!viewQuery || viewQuery === 'chat') && !dbId) setDbId(agent.db_id || '')
-              setTeamId(null)
-            } else if (agents.length > 0) {
-              const firstAgent = agents[0]
-              setMode('agent')
-              setAgentId(firstAgent.id)
-              setSelectedModel(firstAgent.model?.model || '')
-              if (!viewQuery || viewQuery === 'chat') setDbId(firstAgent.db_id || '')
-              setTeamId(null)
-            }
-          } else if (teamId) {
-            const team = teams.find((t) => t.id === teamId)
-            if (team) {
-              setMode('team')
-              setSelectedModel(team.model?.provider || '')
-              if ((!viewQuery || viewQuery === 'chat') && !dbId) setDbId(team.db_id || '')
-              setAgentId(null)
-            } else if (teams.length > 0) {
-              const firstTeam = teams[0]
-              setMode('team')
-              setTeamId(firstTeam.id)
-              setSelectedModel(firstTeam.model?.provider || '')
-              if (!viewQuery || viewQuery === 'chat') setDbId(firstTeam.db_id || '')
-              setAgentId(null)
-            }
+        } else if (teamId) {
+          const team = teams.find((t) => t.id === teamId)
+          if (team) {
+            setMode('team')
+            setSelectedModel(team.model?.provider || '')
+            if ((!viewQuery || viewQuery === 'chat') && !dbId)
+              setDbId(team.db_id || '')
+            setAgentId(null)
+          } else if (teams.length > 0) {
+            const firstTeam = teams[0]
+            setMode('team')
+            setTeamId(firstTeam.id)
+            setSelectedModel(firstTeam.model?.provider || '')
+            if (!viewQuery || viewQuery === 'chat')
+              setDbId(firstTeam.db_id || '')
+            setAgentId(null)
           }
         }
-      } else {
-        setIsEndpointActive(false)
-        setMode('agent')
-        setSelectedModel('')
-        setAgentId(null)
-        setTeamId(null)
       }
       return { agents, teams }
-    } catch (error) {
+    } catch {
       if (signal.aborted) return
-      console.error('Error initializing :', error)
-      setIsEndpointActive(false)
       setMode('agent')
       setSelectedModel('')
       setAgentId(null)
@@ -171,16 +161,16 @@ const useChatActions = () => {
       setAgents([])
       setTeams([])
     } finally {
-      if (initializeControllerRef.current === controller) {
+      if (!signal.aborted && initializeControllerRef.current === controller) {
         initializeControllerRef.current = null
         setIsEndpointLoading(false)
       }
     }
   }, [
-    getStatus,
+    scope,
+    authToken,
     getAgents,
     getTeams,
-    setIsEndpointActive,
     setIsEndpointLoading,
     setAgents,
     setTeams,

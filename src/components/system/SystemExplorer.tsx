@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, Boxes, Database, ExternalLink, RefreshCw, Server, Settings2, Sparkles } from 'lucide-react'
+import { Activity, Boxes, Database, RefreshCw, Server, Settings2, Sparkles } from 'lucide-react'
 import { useQueryState } from 'nuqs'
 import { Button } from '@/components/ui/button'
 import {
@@ -50,13 +50,6 @@ type EndpointCheck = {
   httpStatus?: number
   error?: string
   checkedAt?: string
-}
-
-type ExternalCheck = {
-  id: 'langfuse' | 'gateway' | 'backstage'
-  httpStatus?: number
-  error?: string
-  checkedAt: string
 }
 
 const managementRoutes = [
@@ -189,7 +182,6 @@ const SystemExplorer = () => {
     status: 'loading',
     data: managementRoutes.map((route) => ({ ...route, state: 'loading' }))
   })
-  const [external, setExternal] = useState<RequestState<ExternalCheck[]>>({ status: 'loading', data: [] })
   const [deploymentCheckedAt, setDeploymentCheckedAt] = useState<string | null>(null)
   const [listsRefreshKey, setListsRefreshKey] = useState(0)
   const deploymentSequence = useRef(0)
@@ -201,8 +193,6 @@ const SystemExplorer = () => {
   const managementSequence = useRef(0)
   const managementController = useRef<AbortController | null>(null)
   const managementRouteControllers = useRef<Record<string, AbortController>>({})
-  const externalSequence = useRef(0)
-  const externalController = useRef<AbortController | null>(null)
 
   const loadDeployment = useCallback(async () => {
     deploymentController.current?.abort()
@@ -380,36 +370,9 @@ const SystemExplorer = () => {
     }
   }, [selectedEndpoint, authToken])
 
-  const checkExternal = useCallback(async () => {
-    externalController.current?.abort()
-    const controller = new AbortController()
-    externalController.current = controller
-    const currentSequence = ++externalSequence.current
-    setExternal((current) => ({ status: 'loading', data: current.data }))
-
-    try {
-      const response = await fetch('/api/integrations/status', {
-        method: 'GET',
-        cache: 'no-store',
-        signal: controller.signal
-      })
-      if (!response.ok) throw new Error(`Status probe returned HTTP ${response.status}.`)
-      const checks = await response.json() as ExternalCheck[]
-      if (controller.signal.aborted || currentSequence !== externalSequence.current) return
-      const hasFailures = checks.some((item) => item.error || item.httpStatus === undefined || item.httpStatus < 200 || item.httpStatus >= 300)
-      setExternal(hasFailures
-        ? { status: 'error', error: 'One or more external service health checks did not return a successful status.', data: checks }
-        : { status: 'success', data: checks })
-    } catch (error) {
-      if (controller.signal.aborted || currentSequence !== externalSequence.current) return
-      setExternal((current) => ({ status: 'error', error: errorMessage(error), data: current.data ?? [] }))
-    }
-  }, [])
-
   useEffect(() => {
     void load()
     void checkManagement()
-    void checkExternal()
     return () => {
       deploymentController.current?.abort()
       deploymentSequence.current += 1
@@ -421,10 +384,8 @@ const SystemExplorer = () => {
       managementSequence.current += 1
       Object.values(managementRouteControllers.current).forEach((controller) => controller.abort())
       managementRouteControllers.current = {}
-      externalController.current?.abort()
-      externalSequence.current += 1
     }
-  }, [load, checkManagement, checkExternal])
+  }, [load, checkManagement])
 
   const focusSection = useCallback((id: string | null) => {
     const matched = SECTIONS.find((section) => section.id === id)
@@ -475,7 +436,7 @@ const SystemExplorer = () => {
             <p className="mt-1.5 text-sm text-muted">Inspect deployment health and read operational records.</p>
             <p className="mt-1 break-all font-mono text-xs text-muted">{selectedEndpoint}</p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => { void load(); void checkManagement(); void checkExternal(); setListsRefreshKey((value) => value + 1) }}>
+          <Button type="button" variant="outline" size="sm" onClick={() => { void load(); void checkManagement(); setListsRefreshKey((value) => value + 1) }}>
             <RefreshCw className="size-3.5" /> Refresh all
           </Button>
         </header>
@@ -563,73 +524,14 @@ const SystemExplorer = () => {
           </SystemSection>
 
           <SystemSection id="integrations">
-            <Panel title="Health probes" description="HTTP checks from the Agent UI container over the Compose network" icon={ExternalLink} state={external} onRetry={() => void checkExternal()}>
-              <div className="grid min-w-0 grid-cols-1 gap-3 text-xs lg:grid-cols-3">
-                {[
-                  {
-                    id: 'langfuse',
-                    name: 'Langfuse',
-                    probe: 'GET /api/public/health',
-                    description: 'Public health probe.',
-                    links: [
-                      { label: 'Open Langfuse', href: 'http://127.0.0.1:3001' },
-                      { label: 'Public health endpoint', href: 'http://127.0.0.1:3001/api/public/health' },
-                    ],
-                  },
-                  {
-                    id: 'gateway',
-                    name: 'Gateway',
-                    probe: 'GET /health',
-                    description: 'Factory gateway health probe.',
-                    links: [
-                      { label: 'Gateway health', href: 'http://127.0.0.1:7778/health' },
-                      { label: 'PAY-482 report', href: 'http://127.0.0.1:7778/report' },
-                    ],
-                  },
-                  {
-                    id: 'backstage',
-                    name: 'Backstage',
-                    probe: 'GET /healthcheck',
-                    description: 'Backstage backend health probe.',
-                    links: [
-                      { label: 'Open Backstage catalog', href: 'http://127.0.0.1:7007/' },
-                    ],
-                  },
-                ].map((integration) => {
-                  const check = external.data?.find((item) => item.id === integration.id)
-                  const healthy = check?.httpStatus !== undefined && check.httpStatus >= 200 && check.httpStatus < 300 && !check.error
-                  return (
-                  <div key={integration.name} className="rounded-lg border border-primary/10 bg-background p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-primary">{integration.name}</p>
-                      <span className={`rounded-full border px-2 py-1 text-[10px] font-semibold ${healthy ? 'border-positive/30 bg-positive/10 text-positive' : 'border-primary/10 text-muted'}`}>
-                        {check?.httpStatus ? `HTTP ${check.httpStatus}` : check?.error ? 'Unreachable' : external.status === 'error' ? 'Check unavailable' : 'Checking'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-muted">{integration.description}</p>
-                    <p className="mt-1 font-mono text-[10px] text-muted">{integration.probe}</p>
-                    {check?.checkedAt && <p className="mt-1 text-[10px] text-muted">Checked {new Date(check.checkedAt).toLocaleString()}</p>}
-                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                      {integration.links.map((link) => (
-                        <a key={link.href} className="inline-flex items-center gap-1 text-primary underline underline-offset-2" href={link.href} target="_blank" rel="noreferrer">
-                          {link.label}<ExternalLink className="size-3" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                  )
-                })}
-              </div>
-            </Panel>
+            <p className="text-sm text-muted">Compose integration checks are unavailable for direct connections.</p>
           </SystemSection>
 
           <SystemSection id="approvals" description="For an interactive pause, open the related Run. POC business reviews are tracked in their Workflow.">
             <ApprovalsPanel refreshKey={listsRefreshKey} />
           </SystemSection>
 
-          <SystemSection id="schedules" description={/^https?:\/\/(localhost|127\.0\.0\.1):7777\/?$/.test(selectedEndpoint)
-            ? 'The local Compose configuration leaves the scheduler background runner disabled.'
-            : 'The AgentOS list reports each schedule’s state. Runner state is unavailable.'}>
+          <SystemSection id="schedules" description="Schedule state does not confirm whether the background runner is active.">
             <SchedulesPanel refreshKey={listsRefreshKey} />
           </SystemSection>
 

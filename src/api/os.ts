@@ -1,3 +1,4 @@
+import { workspaceFetch } from '@/control/transport'
 import { toast } from 'sonner'
 
 import { APIRoutes, resolveAgentOSRequestUrl } from './routes'
@@ -59,6 +60,19 @@ const createHeaders = (authToken?: string): HeadersInit => {
 
 const AGENTOS_REQUEST_TIMEOUT_MS = 15_000
 
+// Only these locally authored messages may be displayed with Operations reads.
+export class AgentOSReadError extends Error {}
+
+export const readJson = async <T = unknown>(response: Response): Promise<T> => {
+  try {
+    return await response.json()
+  } catch (error) {
+    // SyntaxError messages can include fragments of private response bodies.
+    if (error instanceof SyntaxError) throw new AgentOSReadError('AgentOS returned invalid JSON.')
+    throw error
+  }
+}
+
 /**
  * Bound AgentOS reads so screens can leave Loading and expose their Retry state
  * when a backend request stops responding. Keep the caller signal independent:
@@ -85,7 +99,7 @@ const fetchWithTimeout = async (
   }, AGENTOS_REQUEST_TIMEOUT_MS)
 
   try {
-    const response = await fetch(input, { ...init, signal: controller.signal })
+    const response = await workspaceFetch(input, { ...init, signal: controller.signal })
     const body = await response.arrayBuffer()
     return new Response(
       [204, 205, 304].includes(response.status) ? null : body,
@@ -97,7 +111,7 @@ const fetchWithTimeout = async (
     )
   } catch (error) {
     if (didTimeout) {
-      throw new Error(
+      throw new AgentOSReadError(
         `AgentOS request timed out after ${AGENTOS_REQUEST_TIMEOUT_MS / 1000} seconds.`
       )
     }
@@ -114,7 +128,7 @@ const fetchDetails = async <T>(
   signal: AbortSignal | undefined,
   label: string
 ): Promise<T> => {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -128,7 +142,7 @@ const fetchDetails = async <T>(
     )
   }
 
-  return response.json()
+  return readJson<T>(response)
 }
 
 export const getAgentRuntimeDetailsAPI = (
@@ -190,7 +204,7 @@ export const getAgentsAPI = async (
 ): Promise<AgentDetails[]> => {
   const url = APIRoutes.GetAgents(endpoint)
   try {
-    const response = await fetch(url, {
+    const response = await workspaceFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken),
       signal
@@ -240,6 +254,40 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const stringValue = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined
 
+// Dot segments are normalized by URL even after encodeURIComponent.
+export const usableId = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() === value && value !== '' && value !== '.' && value !== '..'
+
+// AgentOS also serializes root runs with an empty parent ID.
+const validParentRunId = (value: unknown) =>
+  value == null || value === '' || usableId(value)
+
+export function readPageMeta(meta: unknown, page: number, rows: number) {
+  const invalid = () => new AgentOSReadError('AgentOS returned inconsistent pagination.')
+  if (meta == null) meta = {}
+  if (!isRecord(meta)) throw invalid()
+  const integer = (value: unknown, min = 0) => {
+    if (value == null) return
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) throw invalid()
+    return value
+  }
+  const current = integer(meta.page, 1) ?? page
+  const limit = integer(meta.limit, 1)
+  const totalPages = integer(meta.total_pages)
+  const totalCount = integer(meta.total_count)
+  const lastOffset = rows > 0 && limit !== undefined ? (page - 1) * limit + rows : rows
+  if (
+    current !== page ||
+    (limit !== undefined && rows > limit) ||
+    (totalPages !== undefined && rows > 0 && page > totalPages) ||
+    (totalCount !== undefined && totalCount < lastOffset) ||
+    (totalCount === 0 && totalPages !== undefined && totalPages > 1) ||
+    (totalCount !== undefined && totalCount > 0 && totalPages !== undefined &&
+      (totalPages === 0 || (limit !== undefined && Math.ceil(totalCount / limit) !== totalPages)))
+  ) throw invalid()
+  return { page: current, totalPages, totalCount, limit }
+}
+
 const projectModelSummaries = (value: unknown): AgentOSModelSummary[] | undefined => {
   if (!Array.isArray(value)) return undefined
   return value.flatMap((model) => {
@@ -253,16 +301,13 @@ const projectModelSummaries = (value: unknown): AgentOSModelSummary[] | undefine
   })
 }
 
-const projectComponentSummaries = (value: unknown) => {
+const projectComponentSummaries = (value: unknown, type: SessionComponentType) => {
   if (!Array.isArray(value)) return []
   return value.flatMap((entry) => {
     if (!isRecord(entry)) return []
-    const id =
-      stringValue(entry.id) ??
-      stringValue(entry.agent_id) ??
-      stringValue(entry.team_id) ??
-      stringValue(entry.workflow_id)
-    if (!id) return []
+    const typed = stringValue(entry[type + '_id'])
+    const id = stringValue(entry.id) ?? typed
+    if (!id || (typed && typed !== id) || id.trim() !== id) return []
     return [{
       id,
       name: stringValue(entry.name),
@@ -277,7 +322,7 @@ export const getAgentOSConfigSummaryAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<AgentOSConfigSummary> => {
-  const response = await fetch(APIRoutes.GetConfig(endpoint), {
+  const response = await fetchWithTimeout(APIRoutes.GetConfig(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -287,8 +332,15 @@ export const getAgentOSConfigSummaryAPI = async (
     throw new Error(`AgentOS returned ${response.status}${statusText}`)
   }
 
-  const config: unknown = await response.json()
+  const config = await readJson(response)
+  return projectConfig(config)
+}
+
+export function projectConfig(config:unknown): AgentOSConfigSummary {
   if (!isRecord(config)) throw new Error('AgentOS config has an unexpected format.')
+  const meta = isRecord(config.meta) ? config.meta : {}
+  const truncated = config.truncated === true || config.has_more === true ||
+    meta.truncated === true || meta.has_more === true
   const session = isRecord(config.session) ? config.session : {}
   const sessionDatabases = Array.isArray(session.dbs) ? session.dbs : []
   const interfaces = Array.isArray(config.interfaces) ? config.interfaces : []
@@ -304,10 +356,19 @@ export const getAgentOSConfigSummaryAPI = async (
     }] as const]
   })).values())
 
+  const components = {
+    agents: projectComponentSummaries(config.agents, 'agent'),
+    teams: projectComponentSummaries(config.teams, 'team'),
+    workflows: projectComponentSummaries(config.workflows, 'workflow')
+  }
   return {
-    agents: projectComponentSummaries(config.agents),
-    teams: projectComponentSummaries(config.teams),
-    workflows: projectComponentSummaries(config.workflows),
+    ...components,
+    incomplete: (['agents', 'teams', 'workflows'] as const).filter((key) => {
+      const items = config[key]
+      return truncated ||
+        config[key + '_truncated'] === true || config[key + '_has_more'] === true ||
+        !Array.isArray(items) || components[key].length !== items.length
+    }),
     session_db_ids: Array.from(new Set(sessionDatabases.flatMap((database) =>
       isRecord(database) && stringValue(database.db_id) ? [database.db_id as string] : []
     ))).sort((left, right) => left.localeCompare(right)),
@@ -342,25 +403,28 @@ export const getRecentSessionsAPI = async (
     headers: createHeaders(authToken),
     signal
   })
-  if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
-  }
-
-  const payload: unknown = await response.json()
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const payload = await readJson(response)
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
-    throw new Error('AgentOS returned an unexpected sessions response.')
+    throw new AgentOSReadError('AgentOS returned an unexpected sessions response.')
   }
-  return payload.data.flatMap((entry) => {
-    if (!isRecord(entry)) return []
+  const sample = payload.data.slice(0, 5)
+  readPageMeta(payload.meta, 1, sample.length)
+  const seen = new Set<string>()
+  return sample.map((entry) => {
+    if (!isRecord(entry)) throw new AgentOSReadError('Invalid session record.')
     const sessionId = stringValue(entry.session_id)
     const sessionType = stringValue(entry.session_type) || stringValue(entry.type)
-    if (!sessionId || !sessionType) return []
+    const key = JSON.stringify([entry.workflow_id ? 'workflow' : sessionType, sessionId])
+    if (!usableId(sessionId) || !usableId(sessionType) || seen.has(key))
+      throw new AgentOSReadError('Session identity is missing or ambiguous.')
+    seen.add(key)
+    if (dbId && entry.db_id != null && entry.db_id !== dbId) throw new AgentOSReadError('Session database mismatch.')
     const componentId = stringValue(entry.component_id) ||
       (sessionType === 'agent' ? stringValue(entry.agent_id) :
         sessionType === 'team' ? stringValue(entry.team_id) :
           sessionType === 'workflow' ? stringValue(entry.workflow_id) : undefined)
-    return [{
+    return {
       session_id: sessionId,
       session_name: stringValue(entry.session_name),
       session_type: sessionType,
@@ -370,7 +434,7 @@ export const getRecentSessionsAPI = async (
       workflow_id: stringValue(entry.workflow_id),
       created_at: typeof entry.created_at === 'string' || typeof entry.created_at === 'number' ? entry.created_at : undefined,
       updated_at: typeof entry.updated_at === 'string' || typeof entry.updated_at === 'number' ? entry.updated_at : undefined
-    }]
+    }
   })
 }
 
@@ -390,23 +454,31 @@ export const getSessionRunPreviewsAPI = async (
     headers: createHeaders(authToken),
     signal
   })
-  if (!response.ok) throw new Error(`AgentOS returned ${response.status} ${response.statusText}`.trim())
-  const payload: unknown = await response.json()
-  if (!Array.isArray(payload)) throw new Error('AgentOS returned an unexpected run preview response.')
-  return payload.flatMap((entry) => {
-    if (!isRecord(entry)) return []
-    const runId = stringValue(entry.run_id)
-    const returnedSession = stringValue(entry.session_id)
-    if (!runId || (returnedSession && returnedSession !== sessionId)) return []
-    return [{
-      runId,
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const payload = await readJson(response)
+  if (!Array.isArray(payload)) throw new AgentOSReadError('AgentOS returned an unexpected run preview response.')
+  const seen = new Set<string>()
+  return payload.map((entry) => {
+    // Dropping even one bad preview could promote a stale parent to "latest".
+    if (
+      !isRecord(entry) ||
+      !usableId(entry.run_id) ||
+      seen.has(entry.run_id) ||
+      (entry.session_id != null && entry.session_id !== sessionId) ||
+      (dbId && entry.db_id != null && entry.db_id !== dbId) ||
+      !validParentRunId(entry.parent_run_id) ||
+      (entry[`${type}_id`] != null && !usableId(entry[`${type}_id`]))
+    ) throw new AgentOSReadError('Run preview identity is missing or ambiguous.')
+    seen.add(entry.run_id)
+    return {
+      runId: entry.run_id,
       componentId: stringValue(entry[`${type}_id`]),
       parentRunId: stringValue(entry.parent_run_id),
       status: stringValue(entry.status),
       createdAt: typeof entry.created_at === 'number' || typeof entry.created_at === 'string'
         ? entry.created_at
         : undefined
-    }]
+    }
   })
 }
 
@@ -418,7 +490,7 @@ export const getAgentOSCapabilityStatusAPI = async (
   signal?: AbortSignal
 ): Promise<number> => {
   const route = capability === 'approvals' ? APIRoutes.GetApprovals : APIRoutes.GetQueue
-  const response = await fetch(route(endpoint), {
+  const response = await workspaceFetch(route(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -440,17 +512,14 @@ export const getQueueStatsAPI = async (
     headers: createHeaders(authToken),
     signal
   })
-  if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
-  }
-
-  const payload: unknown = await response.json()
-  if (!isRecord(payload)) throw new Error('AgentOS returned an invalid Queue stats response.')
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const payload = await readJson(response)
+  if (!isRecord(payload) || (payload.counts != null && !isRecord(payload.counts)))
+    throw new AgentOSReadError('AgentOS returned an invalid Queue stats response.')
   const rawCounts = isRecord(payload.counts) ? payload.counts : {}
   const counts = Object.fromEntries(
     Object.entries(rawCounts).flatMap(([key, value]) =>
-      typeof value === 'number' && Number.isFinite(value) ? [[key, value]] : []
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : []
     )
   )
   const oldestQueuedAge = payload.oldest_queued_age_seconds
@@ -469,7 +538,7 @@ export const getAgentOSModelsAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<AgentOSModelSummary[]> => {
-  const response = await fetch(APIRoutes.GetModels(endpoint), {
+  const response = await workspaceFetch(APIRoutes.GetModels(endpoint), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -597,11 +666,10 @@ const fetchReadOnlyRecordPage = async (
 
   if (!response.ok) {
     if (response.status === 404 && notFoundMessage) throw new Error(notFoundMessage)
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
+    throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
   }
 
-  return response.json()
+  return readJson<ReadOnlyRecordPage>(response)
 }
 
 export const getQueueJobsAPI = async (
@@ -614,8 +682,16 @@ export const getQueueJobsAPI = async (
   url.searchParams.set('page', String(page))
   url.searchParams.set('limit', '20')
   const result = await fetchReadOnlyRecordPage(url, authToken, signal)
-  const data = result.data.flatMap((record): QueueJobSummary[] => {
-    if (typeof record.id !== 'string' || record.id.length === 0) return []
+  if (!isRecord(result) || !Array.isArray(result.data))
+    throw new AgentOSReadError('AgentOS returned an unexpected queue jobs response.')
+  const meta = readPageMeta(result.meta, page, result.data.length)
+  if (meta.totalCount === undefined || meta.totalPages === undefined)
+    throw new AgentOSReadError('Queue pagination is missing.')
+  const seen = new Set<string>()
+  const data = result.data.map((record): QueueJobSummary => {
+    if (!isRecord(record) || !usableId(record.id) || seen.has(record.id))
+      throw new AgentOSReadError('Queue job identity is missing or ambiguous.')
+    seen.add(record.id)
     const stringField = (value: unknown) => typeof value === 'string' ? value : undefined
     const numberField = (value: unknown) =>
       typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -624,7 +700,7 @@ export const getQueueJobsAPI = async (
         ? value
         : undefined
 
-    return [{
+    return {
       id: record.id,
       job_type: stringField(record.job_type),
       component_type: stringField(record.component_type),
@@ -636,17 +712,16 @@ export const getQueueJobsAPI = async (
       created_at: timestampField(record.created_at),
       updated_at: timestampField(record.updated_at),
       completed_at: timestampField(record.completed_at)
-    }]
+    }
   })
 
   return {
     data,
     meta: {
-      page: result.meta.page ?? page,
-      limit: result.meta.limit ?? 20,
-      total_pages: result.meta.total_pages ?? (data.length > 0 ? page : 0),
-      total_count: result.meta.total_count ?? data.length,
-      ...(result.meta.search_time_ms === undefined ? {} : { search_time_ms: result.meta.search_time_ms })
+      page: meta.page,
+      limit: meta.limit ?? 20,
+      total_pages: meta.totalPages,
+      total_count: meta.totalCount
     }
   }
 }
@@ -715,7 +790,7 @@ const fetchFileSystemPage = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<FileSystemPage> => {
-  const response = await fetch(url.toString(), {
+  const response = await workspaceFetch(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -849,7 +924,7 @@ export const getFileSystemContentAPI = async (
   url.searchParams.set('path', path)
   url.searchParams.set('offset', String(Math.max(0, Math.floor(offset))))
   url.searchParams.set('limit', String(Math.max(1, Math.min(500, Math.floor(limit)))))
-  const response = await fetch(url.toString(), {
+  const response = await workspaceFetch(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -886,7 +961,7 @@ export const getKnowledgeConfigAPI = async (
 ): Promise<Record<string, unknown>> => {
   const url = new URL(APIRoutes.GetKnowledgeConfig(base))
   if (dbId) url.searchParams.set('db_id', dbId)
-  const response = await fetch(url.toString(), {
+  const response = await workspaceFetch(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -936,7 +1011,7 @@ export const searchKnowledgeAPI = async (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<ReadOnlyRecordPage> => {
-  const response = await fetch(APIRoutes.SearchKnowledge(base), {
+  const response = await workspaceFetch(APIRoutes.SearchKnowledge(base), {
     method: 'POST',
     headers: createHeaders(authToken),
     body: JSON.stringify({
@@ -993,7 +1068,11 @@ export const getTracesAPI = async (
     throw new Error(`AgentOS returned ${response.status}${statusText}`)
   }
 
-  return response.json()
+  const page = await readJson<TracePage>(response)
+  if (!Array.isArray(page?.data) || !page.data.every((item) =>
+    usableId(item?.trace_id) && (item.status == null || typeof item.status === 'string')
+  )) throw new AgentOSReadError('Unexpected trace list.')
+  return page
 }
 
 export const getEvaluationRunsAPI = async (
@@ -1023,7 +1102,7 @@ export const getEvaluationRunsAPI = async (
   url.searchParams.set('page', String(input.page))
   url.searchParams.set('limit', String(input.limit))
 
-  const response = await fetch(url.toString(), {
+  const response = await workspaceFetch(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1091,7 +1170,7 @@ export const getRegistryAPI = async (
   if (input.name) url.searchParams.set('name', input.name)
   url.searchParams.set('page', String(input.page))
   url.searchParams.set('limit', String(input.limit))
-  const response = await fetch(url.toString(), {
+  const response = await workspaceFetch(url.toString(), {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1136,7 +1215,10 @@ export const getTraceDetailsAPI = async (
     )
   }
 
-  return response.json()
+  const detail = await readJson<TraceDetail | TraceNode>(response)
+  if (!detail || typeof detail !== 'object' || (detail.status != null && typeof detail.status !== 'string'))
+    throw new AgentOSReadError('Unexpected trace record.')
+  return detail
 }
 
 export const getTraceSessionStatsAPI = async (
@@ -1251,12 +1333,11 @@ export const getAllSessionsAPI = async (
     signal: options.signal
   })
 
-  if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
-  }
-
-  return response.json()
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const sessions = await readJson<Sessions>(response)
+  if (!Array.isArray(sessions?.data) || !sessions.data.every((row) => usableId(row?.session_id)))
+    throw new AgentOSReadError('Unexpected session list.')
+  return sessions
 }
 
 /**
@@ -1352,15 +1433,20 @@ export const getWorkflowSessionsAPI = async (
   }
 }
 
-export const getSessionRunsAPI = async (
+const validRunRecord = (row: unknown): row is SessionRunRecord =>
+  isRecord(row) && usableId(row.run_id) &&
+  validParentRunId(row.parent_run_id) &&
+  (row.status == null || typeof row.status === 'string')
+
+export const getSessionRunsPageAPI = async (
   base: string,
   type: SessionComponentType,
   sessionId: string,
   dbId?: string,
   authToken?: string,
   signal?: AbortSignal,
-  filters: { createdAfter?: string; createdBefore?: string; status?: string } = {}
-): Promise<SessionRunRecord[]> => {
+  filters: { createdAfter?: string; createdBefore?: string; status?: string; limit?: number; beforeRunIndex?: number } = {}
+): Promise<{ data: SessionRunRecord[]; hasMore: boolean }> => {
   const toUnixSeconds = (value: string) => {
     const trimmed = value.trim()
     if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
@@ -1377,6 +1463,8 @@ export const getSessionRunsAPI = async (
   }
   const queryParams = new URLSearchParams({ type })
   if (dbId) queryParams.set('db_id', dbId)
+  if (filters.limit) queryParams.set('limit', String(filters.limit))
+  if (filters.beforeRunIndex !== undefined) queryParams.set('before_run_index', String(filters.beforeRunIndex))
   if (filters.createdAfter) queryParams.set('created_after', toUnixSeconds(filters.createdAfter))
   if (filters.createdBefore) queryParams.set('created_before', toUnixSeconds(filters.createdBefore))
   if (filters.status) queryParams.set('status', filters.status)
@@ -1385,13 +1473,18 @@ export const getSessionRunsAPI = async (
     { method: 'GET', headers: createHeaders(authToken), signal }
   )
 
-  if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
-  }
-
-  return response.json()
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const payload = await readJson(response)
+  const page = isRecord(payload) ? payload : {}
+  const data = Array.isArray(payload) ? payload : page.data
+  if (!Array.isArray(data) || !data.every(validRunRecord))
+    throw new AgentOSReadError('Unexpected run list.')
+  const meta = isRecord(page.meta) ? page.meta : {}
+  return { data, hasMore: (meta.has_more ?? page.has_more) === true }
 }
+
+export const getSessionRunsAPI = async (...args: Parameters<typeof getSessionRunsPageAPI>) =>
+  (await getSessionRunsPageAPI(...args)).data
 
 export const getSessionCompactionsAPI = async (
   base: string,
@@ -1447,12 +1540,10 @@ export const getSessionRunAPI = async (
     { method: 'GET', headers: createHeaders(authToken), signal }
   )
 
-  if (!response.ok) {
-    const statusText = response.statusText ? ` ${response.statusText}` : ''
-    throw new Error(`AgentOS returned ${response.status}${statusText}`)
-  }
-
-  return response.json()
+  if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
+  const run = await readJson(response)
+  if (!validRunRecord(run)) throw new AgentOSReadError('Unexpected run record.')
+  return run
 }
 
 export const getSessionAPI = async (
@@ -1489,7 +1580,7 @@ export const deleteSessionAPI = async (
 ) => {
   const queryParams = new URLSearchParams()
   if (dbId) queryParams.append('db_id', dbId)
-  const response = await fetch(
+  const response = await workspaceFetch(
     `${APIRoutes.DeleteSession(base, sessionId)}?${queryParams.toString()}`,
     {
       method: 'DELETE',
@@ -1506,7 +1597,7 @@ export const getTeamsAPI = async (
 ): Promise<TeamDetails[]> => {
   const url = APIRoutes.GetTeams(endpoint)
   try {
-    const response = await fetch(url, {
+    const response = await workspaceFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken),
       signal
@@ -1605,7 +1696,7 @@ export const createWorkflowRunAPI = (
   if (input.workId) headers['X-Agno-Work-Id'] = input.workId
   if (input.scenarioId) headers['X-Agno-Scenario-Id'] = input.scenarioId
 
-  return fetch(APIRoutes.CreateWorkflowRun(endpoint, workflowId), {
+  return workspaceFetch(APIRoutes.CreateWorkflowRun(endpoint, workflowId), {
     method: 'POST',
     headers,
     body,
@@ -1621,7 +1712,7 @@ export const continueWorkflowRunAPI = (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<Response> =>
-  fetch(APIRoutes.ContinueWorkflowRun(endpoint, workflowId, runId), {
+  workspaceFetch(APIRoutes.ContinueWorkflowRun(endpoint, workflowId, runId), {
     method: 'POST',
     signal,
     headers: workflowRunHeaders(authToken, input.stream),
@@ -1648,7 +1739,7 @@ export const cancelWorkflowRunAPI = (
     typeof window === 'undefined' ? 'http://localhost' : window.location.origin
   )
   if (sessionId) url.searchParams.set('session_id', sessionId)
-  return fetch(url.toString(), {
+  return workspaceFetch(url.toString(), {
     method: 'POST',
     signal,
     headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined
@@ -1665,7 +1756,7 @@ const postRunCancellation = (
     typeof window === 'undefined' ? 'http://localhost' : window.location.origin
   )
   if (sessionId) url.searchParams.set('session_id', sessionId)
-  return fetch(url.toString(), {
+  return workspaceFetch(url.toString(), {
     method: 'POST',
     headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined
   })
@@ -1705,7 +1796,7 @@ export const resumeWorkflowRunAPI = (
   authToken?: string,
   signal?: AbortSignal
 ): Promise<Response> =>
-  fetch(APIRoutes.ResumeWorkflowRun(endpoint, workflowId, runId), {
+  workspaceFetch(APIRoutes.ResumeWorkflowRun(endpoint, workflowId, runId), {
     method: 'POST',
     signal,
     headers: workflowRunHeaders(authToken, true),
@@ -1745,28 +1836,20 @@ export const getFactoryWorkItemsAPI = (
     'Factory work items'
   )
 
+// Keep the native branch structure and field presence for read-only comparisons.
+export const getWorkflowRuntimeSourceAPI = (
+  endpoint: string, workflowId: string, authToken?: string, signal?: AbortSignal
+) => fetchDetails<AgentOSWorkflowDetails>(
+  APIRoutes.GetWorkflowDetails(endpoint, workflowId), authToken, signal, 'Workflow runtime details'
+)
+
 export const getWorkflowRuntimeDetailsAPI = async (
   endpoint: string,
   workflowId: string,
   authToken?: string,
   signal?: AbortSignal
 ): Promise<WorkflowDefinition> => {
-  const response = await fetchWithTimeout(
-    APIRoutes.GetWorkflowDetails(endpoint, workflowId),
-    {
-      method: 'GET',
-      headers: createHeaders(authToken),
-      signal
-    }
-  )
-
-  if (!response.ok) {
-    throw new Error(
-      `Failed to load AgentOS workflow details (${response.status})`
-    )
-  }
-
-  const workflow = (await response.json()) as AgentOSWorkflowDetails
+  const workflow = await getWorkflowRuntimeSourceAPI(endpoint, workflowId, authToken, signal)
   const normalizeSteps = (
     steps: AgentOSWorkflowDetails['steps'] = []
   ): WorkflowDefinition['steps'] =>
@@ -1866,7 +1949,7 @@ export const getAgentOSEndpointStatusAPI = async (
   signal?: AbortSignal
 ): Promise<number> => {
   const base = resolveAgentOSRequestUrl(endpoint).replace(/\/+$/, '')
-  const response = await fetch(`${base}${path}`, {
+  const response = await workspaceFetch(`${base}${path}`, {
     method: 'GET',
     headers: createHeaders(authToken),
     signal
@@ -1892,7 +1975,7 @@ export const deleteTeamSessionAPI = async (
   sessionId: string,
   authToken?: string
 ) => {
-  const response = await fetch(
+  const response = await workspaceFetch(
     APIRoutes.DeleteTeamSession(base, teamId, sessionId),
     {
       method: 'DELETE',

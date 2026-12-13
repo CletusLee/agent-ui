@@ -1,6 +1,7 @@
 'use client'
 
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -12,9 +13,9 @@ import {
   getAgentOSConfigSummaryAPI,
   getAgentOSHealthAPI,
   getAgentOSInfoAPI,
-  getFactoryRevisionAPI,
   getQueueStatsAPI
 } from '@/api/os'
+import { readRevisionByPreference } from '@/providers/resolver'
 import { getSystemApprovals, getSystemSchedules } from '@/components/system/systemReads'
 import { Button } from '@/components/ui/button'
 import { useActivityIndex } from '@/search/useActivityIndex'
@@ -158,6 +159,7 @@ function activityHref(row: RecentActivity, databaseId?: string) {
 
 const Overview = () => {
   const caps = useCapabilities()
+  const { scope } = useActiveProviderScope()
   const { selectedEndpoint, authToken, connections, activeId } = useStore()
   const checks = connections.find((c) => c.id === activeId)?.checks
   const canReadSessions = caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
@@ -174,8 +176,14 @@ const Overview = () => {
     getAgentOSInfoAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
   const readConfig = useCallback((signal: AbortSignal) =>
     getAgentOSConfigSummaryAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
-  const readRevision = useCallback((signal: AbortSignal) =>
-    getFactoryRevisionAPI(selectedEndpoint, authToken, signal), [selectedEndpoint, authToken])
+  const readRevision = useCallback(async (signal: AbortSignal) => {
+    if (!scope) throw new Error('Connect to AgentOS to load revision.')
+    const result = await readRevisionByPreference(scope, signal)
+    if (result.status !== 'available' || !result.data) {
+      throw new Error(result.reason || 'Revision unavailable.')
+    }
+    return result.data
+  }, [scope])
   const readApprovals = useCallback((signal: AbortSignal) =>
     getSystemApprovals(selectedEndpoint, { page: 1, limit: 1, status: 'pending' }, authToken, signal),
     [selectedEndpoint, authToken])

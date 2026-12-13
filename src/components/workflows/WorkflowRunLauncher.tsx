@@ -2,6 +2,7 @@
 
 import { useExtension } from '@/hooks/useExtension'
 import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
+import { useActiveProviderScope, useSourcePreferences } from '@/hooks/useProviders'
 import { recordRunResult } from '@/control/transport'
 import { cursorPrefix, useStore } from '@/store'
 import { FormEvent, useEffect, useRef, useState } from 'react'
@@ -12,10 +13,10 @@ import {
   cancelWorkflowRunAPI,
   continueWorkflowRunAPI,
   createWorkflowRunAPI,
-  type FactoryWorkItem,
-  getFactoryWorkItemsAPI,
   resumeWorkflowRunAPI
 } from '@/api/os'
+import { readWorkItemsByPreference } from '@/providers/resolver'
+import type { WorkItemSummary } from '@/providers/types'
 
 type WorkflowRunLauncherProps = {
   workflowId: string
@@ -121,13 +122,18 @@ const WorkflowRunLauncher = ({
   onViewGraph
 }: WorkflowRunLauncherProps) => {
   const hasWorkItems = useExtension('work-items')
+  const { scope, binding } = useActiveProviderScope()
+  const prefs = useSourcePreferences()
+  const sendExecutionHeaders =
+    prefs?.workItems === 'legacy' || Boolean(binding?.sendWorkItemHeaders)
   const restriction = useRunRestriction('workflow', workflowId)
   const canSubmit = useCapabilities().allowed('workflowRun') && !restriction
-  const scope = useStore(state => state.scope)
+  const scopeSignal = useStore(state => state.scope)
   const submission = useRef<AbortSignal | null>(null)
   const stepFailed = useRef(false)
   const [message, setMessage] = useState('')
-  const [workItems, setWorkItems] = useState<FactoryWorkItem[]>([])
+  const [workItems, setWorkItems] = useState<WorkItemSummary[]>([])
+  const [workItemsSourceLabel, setWorkItemsSourceLabel] = useState('')
   const [workItemsLoading, setWorkItemsLoading] = useState(true)
   const [workItemsError, setWorkItemsError] = useState('')
   const [workItemsRequest, setWorkItemsRequest] = useState(0)
@@ -215,7 +221,7 @@ const WorkflowRunLauncher = ({
   }, [])
 
   useEffect(() => {
-    if (!hasWorkItems || initialRun?.runId) {
+    if (!hasWorkItems || initialRun?.runId || !scope) {
       setWorkItemsLoading(false)
       return
     }
@@ -225,10 +231,21 @@ const WorkflowRunLauncher = ({
     setWorkItems([])
     setSelectedWorkItemId('')
     setSelectedScenarioId('')
-    getFactoryWorkItemsAPI(endpoint, authToken, controller.signal)
-      .then((catalog) => {
-        if (!Array.isArray(catalog?.work_items) || catalog.work_items.some(item => !item?.id || !Array.isArray(item.scenarios))) throw Error('Invalid work items response.')
-        if (!controller.signal.aborted) setWorkItems(catalog.work_items)
+    readWorkItemsByPreference(scope, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return
+        if (result.status !== 'available' || !result.data) {
+          setWorkItems([])
+          setWorkItemsSourceLabel(result.providerLabel)
+          setWorkItemsError(result.reason || 'Could not load work items.')
+          return
+        }
+        const catalog = result.data
+        if (!Array.isArray(catalog?.work_items) || catalog.work_items.some(item => !item?.id || !Array.isArray(item.scenarios))) {
+          throw Error('Invalid work items response.')
+        }
+        setWorkItems(catalog.work_items)
+        setWorkItemsSourceLabel(result.providerLabel)
       })
       .catch((loadError) => {
         if (!controller.signal.aborted) {
@@ -242,7 +259,7 @@ const WorkflowRunLauncher = ({
         if (!controller.signal.aborted) setWorkItemsLoading(false)
       })
     return () => controller.abort()
-  }, [endpoint, authToken, initialRun?.runId, hasWorkItems, workItemsRequest])
+  }, [scope, initialRun?.runId, hasWorkItems, workItemsRequest])
 
   useEffect(() => {
     if (!receipt.runId || !receipt.sessionId) return
@@ -288,7 +305,7 @@ const WorkflowRunLauncher = ({
     eventName = '',
     authoritativeRunResponse = false
   ) => {
-    if (scope.signal.aborted || connectionRef.current?.signal.aborted) return
+    if (scopeSignal.signal.aborted || connectionRef.current?.signal.aborted) return
     const outer = isRecord(payload) ? payload : {}
     const data = isRecord(outer.data) ? outer.data : outer
     const run = isRecord(data.run) ? data.run : data
@@ -375,7 +392,7 @@ const WorkflowRunLauncher = ({
 
     while (true) {
       const { value, done } = await reader.read()
-      if (scope.signal.aborted || connectionRef.current?.signal.aborted) return
+      if (scopeSignal.signal.aborted || connectionRef.current?.signal.aborted) return
       buffer += decoder.decode(value, { stream: !done })
       let separator = /\r?\n\r?\n/.exec(buffer)
       while (separator) {
@@ -637,8 +654,8 @@ const WorkflowRunLauncher = ({
           message: requestMessage,
           stream,
           background,
-          workId: selectedWorkItem?.id,
-          scenarioId: selectedScenario?.id,
+          workId: sendExecutionHeaders ? selectedWorkItem?.id : undefined,
+          scenarioId: sendExecutionHeaders ? selectedScenario?.id : undefined,
           sessionId: sessionId.trim() || undefined,
           userId: userId.trim() || undefined,
           version: parsedVersion,
@@ -776,7 +793,14 @@ const WorkflowRunLauncher = ({
             </>}
             {selectedWorkItem && (
               <div className="rounded-xl border border-primary/10 bg-background p-3 text-xs leading-5">
-                <p className="font-medium text-primary">{selectedWorkItem.title}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-medium text-primary">{selectedWorkItem.title}</p>
+                  {(selectedWorkItem.sourceLabel || workItemsSourceLabel) && (
+                    <span className="font-mono text-[10px] text-muted">
+                      {selectedWorkItem.sourceLabel || workItemsSourceLabel}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-muted">{selectedWorkItem.problem}</p>
                 {selectedScenario?.reason && (
                   <p className="mt-2 text-muted">{selectedScenario.recommendation}: {selectedScenario.reason}</p>
@@ -799,6 +823,11 @@ const WorkflowRunLauncher = ({
               </label>
               <section aria-labelledby="workflow-request-preview" className="min-w-0 rounded-lg border border-primary/10 bg-primaryAccent p-3">
                 <h3 id="workflow-request-preview" className="text-xs font-semibold text-primary">Request preview</h3>
+                <p className="mt-1 text-[10px] text-muted">
+                  {sendExecutionHeaders && selectedWorkItem
+                    ? 'Native form fields + Factory headers (X-Agno-Work-Id' + (selectedScenario ? ', X-Agno-Scenario-Id' : '') + ')'
+                    : 'Native form fields only (message, stream, background)'}
+                </p>
                 <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-muted [overflow-wrap:anywhere]">
                   {requestMessage || 'Enter a message to preview the request.'}
                 </pre>

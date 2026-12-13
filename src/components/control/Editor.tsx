@@ -12,6 +12,7 @@ import {
   type Source
 } from '@/control/connections'
 import { useStore } from '@/store'
+import { syncPreferencesWithExtensions } from '@/providers/store'
 import { CheckGrid, Dialog } from './Controls'
 
 type Props = {
@@ -186,11 +187,13 @@ export default function Editor({
           )
           return
         }
+        syncPreferencesWithExtensions(draft.id, enabled)
         save({ ...draft, checks: results }, true, bookmark)
       } else {
         const current = useStore.getState().connections.find((c) => c.id === id)
         const retained = !changed && current ? current.checks : {}
         const tested = checks.config?.status === 401 ? {} : checks
+        syncPreferencesWithExtensions(draft.id, enabled)
         save(
           {
             ...draft,

@@ -2,6 +2,7 @@
 
 import { useExtension } from '@/hooks/useExtension'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
 import CapabilityInspector from './CapabilityInspector'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Boxes, Database, RefreshCw, Server, Settings2, Sparkles } from 'lucide-react'
@@ -12,9 +13,9 @@ import {
   getAgentOSEndpointStatusAPI,
   getAgentOSHealthAPI,
   getAgentOSInfoAPI,
-  getAgentOSModelsAPI,
-  getFactoryRevisionAPI
+  getAgentOSModelsAPI
 } from '@/api/os'
+import { readRevisionByPreference } from '@/providers/resolver'
 import {
   AgentOSConfigSummary,
   AgentOSHealth,
@@ -181,6 +182,7 @@ const SystemExplorer = () => {
     return true
   }
   const hasRevision = useExtension('revision')
+  const { scope } = useActiveProviderScope()
   const { selectedEndpoint, authToken } = useStore()
   const [sectionQuery, setSectionQuery] = useQueryState('system_section', {history:'push'})
   const inspecting = sectionQuery === 'capabilities'
@@ -259,7 +261,7 @@ const SystemExplorer = () => {
   }, [selectedEndpoint, authToken])
 
   const loadRevision = useCallback(async () => {
-    if (!hasRevision) return
+    if (!hasRevision || !scope) return
     revisionController.current?.abort()
     const controller = new AbortController()
     revisionController.current = controller
@@ -267,14 +269,18 @@ const SystemExplorer = () => {
     setRevision((current) => ({ status: 'loading', data: current.data }))
 
     try {
-      const result = await getFactoryRevisionAPI(selectedEndpoint, authToken, controller.signal)
+      const result = await readRevisionByPreference(scope, controller.signal)
       if (controller.signal.aborted || currentSequence !== revisionSequence.current) return
-      setRevision({ status: 'success', data: result })
+      if (result.status === 'available' && result.data) {
+        setRevision({ status: 'success', data: result.data })
+      } else {
+        setRevision((current) => ({ status: 'error', error: result.reason, data: current.data }))
+      }
     } catch (error) {
       if (controller.signal.aborted || currentSequence !== revisionSequence.current) return
       setRevision((current) => ({ status: 'error', error: errorMessage(error), data: current.data }))
     }
-  }, [selectedEndpoint, authToken, hasRevision])
+  }, [scope, hasRevision])
 
   const load = useCallback(async () => {
     await Promise.allSettled([loadDeployment(), loadConfig(), loadRevision()])

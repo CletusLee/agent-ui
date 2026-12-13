@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
 import { SourceUnavailable } from '../control/WorkspaceSource'
 import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 
 import {
-  getFactoryExperimentRunAPI,
-  getFactoryExperimentRunsAPI
-} from '@/api/os'
+  readExperimentDetailByPreference,
+  readExperimentRunsByPreference
+} from '@/providers/resolver'
 import { Button } from '@/components/ui/button'
 import { CASE_CHANGES, compareExperimentCase, summarizeExperimentScores } from '@/components/observability/experimentComparison'
 import { useStore } from '@/store'
@@ -195,8 +196,10 @@ const ChangeBadge = ({ change, reason }: { change: keyof typeof CASE_CHANGES; re
 }
 
 const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
-  const { selectedEndpoint, authToken, isEndpointActive } = useStore()
+  const { isEndpointActive } = useStore()
+  const { scope } = useActiveProviderScope()
   const canReadDetail = useCapabilities().allowed('experimentDetail')
+  const [sourceLabel, setSourceLabel] = useState('')
   const [selectedRunAQuery, setSelectedRunAQuery] = useQueryState('experiment_a', parseAsString)
   const [selectedRunBQuery, setSelectedRunBQuery] = useQueryState('experiment_b', parseAsString)
   const [scoreQuery, setScoreQuery] = useQueryState('experiment_score', parseAsString)
@@ -216,7 +219,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   const [detailRetry, setDetailRetry] = useState(0)
 
   useEffect(() => {
-    if (!isEndpointActive) {
+    if (!isEndpointActive || !scope) {
       setRunsPage([])
       setRunsMeta(null)
       setRunsError(null)
@@ -227,13 +230,18 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
     const controller = new AbortController()
     setRunsLoading(true)
     setRunsError(null)
-    getFactoryExperimentRunsAPI(selectedEndpoint, authToken, controller.signal)
-      .then((response) => {
+    readExperimentRunsByPreference(scope, controller.signal)
+      .then((result) => {
         if (controller.signal.aborted) return
-        setRunsPage(response.data)
+        setSourceLabel(result.providerLabel)
+        if (result.status !== 'available' || !result.data) {
+          setRunsError(result.reason || 'Unable to load Langfuse dataset runs.')
+          return
+        }
+        setRunsPage(result.data.data)
         setRunsMeta({
-          dataset_count: response.meta.dataset_count,
-          truncated: response.meta.truncated
+          dataset_count: result.data.meta.dataset_count,
+          truncated: result.data.meta.truncated
         })
       })
       .catch((reason: unknown) => {
@@ -246,7 +254,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, refreshKey, runsRetry])
+  }, [scope, isEndpointActive, refreshKey, runsRetry])
 
   const scopes = useMemo<ExperimentScope[]>(() => {
     const scopeMap = new Map<string, ExperimentScope>()
@@ -314,7 +322,7 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
   ])
 
   useEffect(() => {
-    if (!isEndpointActive || !canReadDetail || (!selectedRunA && !selectedRunB)) {
+    if (!isEndpointActive || !scope || !canReadDetail || (!selectedRunA && !selectedRunB)) {
       setRunA(null)
       setRunB(null)
       setRunAError(null)
@@ -330,34 +338,46 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
     setRunAError(null)
     setRunBError(null)
     Promise.allSettled([
-      selectedRunA ? getFactoryExperimentRunAPI(
-        selectedEndpoint,
-        selectedRunA.dataset_name,
-        selectedRunA.name,
-        authToken,
-        controller.signal
-      ) : Promise.resolve(null),
-      selectedRunB ? getFactoryExperimentRunAPI(
-        selectedEndpoint,
-        selectedRunB.dataset_name,
-        selectedRunB.name,
-        authToken,
-        controller.signal
-      ) : Promise.resolve(null)
+      selectedRunA
+        ? readExperimentDetailByPreference(
+            scope,
+            selectedRunA.dataset_name,
+            selectedRunA.name,
+            controller.signal
+          )
+        : Promise.resolve(null),
+      selectedRunB
+        ? readExperimentDetailByPreference(
+            scope,
+            selectedRunB.dataset_name,
+            selectedRunB.name,
+            controller.signal
+          )
+        : Promise.resolve(null)
     ])
       .then(([resultA, resultB]) => {
         if (controller.signal.aborted) return
-        if (resultA.status === 'fulfilled') setRunA(resultA.value)
-        else setRunAError(resultA.reason instanceof Error ? resultA.reason.message : 'Unable to load variant A.')
-        if (resultB.status === 'fulfilled') setRunB(resultB.value)
-        else setRunBError(resultB.reason instanceof Error ? resultB.reason.message : 'Unable to load variant B.')
+        if (resultA.status === 'fulfilled') {
+          if (resultA.value === null) setRunA(null)
+          else if (resultA.value.status === 'available' && resultA.value.data) setRunA(resultA.value.data)
+          else setRunAError(resultA.value.reason || 'Unable to load variant A.')
+        } else {
+          setRunAError(resultA.reason instanceof Error ? resultA.reason.message : 'Unable to load variant A.')
+        }
+        if (resultB.status === 'fulfilled') {
+          if (resultB.value === null) setRunB(null)
+          else if (resultB.value.status === 'available' && resultB.value.data) setRunB(resultB.value.data)
+          else setRunBError(resultB.value.reason || 'Unable to load variant B.')
+        } else {
+          setRunBError(resultB.reason instanceof Error ? resultB.reason.message : 'Unable to load variant B.')
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setDetailsLoading(false)
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, canReadDetail, selectedRunA, selectedRunB, detailRetry])
+  }, [scope, isEndpointActive, canReadDetail, selectedRunA, selectedRunB, detailRetry])
 
   const chooseScope = (nextKey: string) => {
     const nextScope = scopes.find((scope) => scope.key === nextKey)
@@ -448,6 +468,9 @@ const ExperimentComparePanel = ({ refreshKey }: { refreshKey: number }) => {
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-primary">Langfuse dataset runs</h2>
+          {sourceLabel && (
+            <p className="mt-0.5 text-[11px] text-muted">Source: {sourceLabel}</p>
+          )}
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Refresh Langfuse experiments" onClick={retryRuns}>
           <RefreshCw className="size-4" />

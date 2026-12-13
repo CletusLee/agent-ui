@@ -14,9 +14,9 @@ Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, o
 
 ## Native AgentOS compatibility
 
-On 2026-12-13 we verified [frontend revision 9c000b7](https://github.com/CletusLee/agent-ui/commit/9c000b73267256e3d37e920644821b3d0f560d22) against **Agno 3.2.1** with both Bearer authentication and explicit public access. The [standalone example](examples/native.py) runs without a backend patch. All ten workspaces opened without calling `/factory/*` in native mode. Agent, Team and Workflow streaming and session history were checked with SQLite and PostgreSQL, and live Chat was checked without session storage.
+On 2026-12-13 we updated the standalone frontend with the **Metadata Provider** architecture (`src/providers/`, `PROV-01`–`PROV-10`) and verified bidirectional independence without patching AgentOS. Native **Agno 3.2.1** and **Agno 2.9.0** servers with zero `/factory/*` routes were verified end-to-end across single-side startup/shutdown, cross-version switching (`3.2.1 ↔ 2.9.0`), frontend-derived Workflow references (`DerivedMetadataProvider`), static **Metadata Manifest v1** snapshots, **Work Item** selection (local JSON, server URL/file, GitHub/GitLab/Jira), and server-side **Langfuse v3** A/B comparison (`/api/providers/langfuse/*`). Earlier baseline verification on [revision 9c000b7](https://github.com/CletusLee/agent-ui/commit/9c000b73267256e3d37e920644821b3d0f560d22) also remains preserved.
 
-Optional extensions are enabled individually per connection. All seven Factory extension groups were checked against an isolated deployment, including synthetic Langfuse A/B results. The 51-capability interface matrix used intercepted responses. **Compare runs** requires verified run and session identity. For a Workflow without a top-level session ID, matching stored root start and completion events can supply that evidence. Missing or conflicting evidence keeps comparison disabled. See the [compatibility matrix and test instructions](docs/native-agentos.md) for details.
+Optional extensions and external providers are configured per connection in **Control Plane → Connections → Metadata & Provider Sources** and default to **Native / Derived only**. Native `403` restrictions cannot be bypassed by supplementary sources, and third-party secrets stay on the Next.js server (`src/app/api/providers/`). See the [compatibility matrix and test instructions](docs/native-agentos.md) and the [Provider migration & deployment guide](docs/providers-migration.md) for deployment modes, trust boundaries, and rollback steps.
 
 Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. The supported and verified target for this release is Agno 3.2.1. External Trace pages and links to existing production runs were not verified.
 
@@ -159,7 +159,7 @@ Run `pnpm run typecheck` and `pnpm run lint`. With Node.js 22.6+ you can also ru
 node --experimental-strip-types --test tests/*.test.mjs
 ```
 
-See the [browser testing guide](docs/testing.md) for isolated scenarios, mock separation checks and release verification. Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
+See the [browser testing guide](docs/testing.md) and [Provider migration & release guide](docs/providers-migration.md) for isolated scenarios (`tests/provider-browser.mjs`), mock separation checks, and release verification. Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
 
 ## License
 

@@ -35,6 +35,10 @@ import {
   settlePending,
   type Connection
 } from '@/control/connections'
+import {
+  hydrateProviderStore,
+  purgeConnectionProviderData
+} from '@/providers/store'
 import { Dialog, EnvironmentBadge, Status } from './Controls'
 import Editor from './Editor'
 
@@ -136,6 +140,7 @@ function useRouteGuard() {
   const blocked = useStore((s) => s.blockedView)
   useEffect(() => {
     hydrateConnections()
+    hydrateProviderStore()
     const onHistory = (event: PopStateEvent) => {
       const state = useStore.getState()
       const params = new URLSearchParams(location.search)
@@ -290,6 +295,7 @@ export default function ConnectionManager({
         const rows = connections.flatMap((c) => {
           if (action !== 'all' && c.id !== row?.id) return [c]
           discardChecks(c.id)
+          if (action === 'remove') purgeConnectionProviderData(c.id)
           return action === 'remove'
             ? []
             : [{ ...c, token: '', revision: c.revision + 1, checks: {} }]

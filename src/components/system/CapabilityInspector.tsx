@@ -6,6 +6,14 @@ import { Button } from '@/components/ui/button'
 import { resetEvidence, useStore } from '@/store'
 import { testSaved } from '@/control/checks'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
+import {
+  CATEGORY_LABELS,
+  OPERATION_LABELS,
+  resolveSourcePreferences
+} from '@/providers/scope'
+import { useProviderStore } from '@/providers/store'
+import { PROVIDER_CATEGORIES } from '@/providers/types'
 import {
   keys,
   registry,
@@ -27,9 +35,25 @@ const colors: Record<CapabilityStatus, string> = {
 
 export default function CapabilityInspector() {
   const caps = useCapabilities()
+  const { scope } = useActiveProviderScope()
+  const preferencesMap = useProviderStore((s) => s.preferencesByConnection)
+  const diagnosticsMap = useProviderStore((s) => s.diagnosticsByScope)
+  const manifestsMap = useProviderStore((s) => s.manifestsByConnection)
   const { connections, activeId, evidence, visibility, evidenceVersion } =
     useStore()
   const profile = connections.find((row) => row.id === activeId)
+  const prefs = profile
+    ? resolveSourcePreferences(
+        profile.extensions ?? [],
+        preferencesMap[profile.id]
+      )
+    : undefined
+  const scopeDiagnostics = scope ? diagnosticsMap[scope.scopeKey] ?? {} : {}
+  const storedManifest = profile ? manifestsMap[profile.id] : undefined
+  const activeManifest =
+    profile && storedManifest?.baseUrl === profile.baseUrl
+      ? storedManifest.manifest
+      : undefined
   const [filter, setFilter] = useState<CapabilityStatus | 'all'>('all')
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
@@ -100,6 +124,73 @@ export default function CapabilityInspector() {
       <p role="status" className="text-sm">
         {message}
       </p>
+      <details className="rounded-xl border border-border bg-card p-3 text-sm">
+        <summary className="cursor-pointer font-medium">
+          Provider &amp; metadata sources
+        </summary>
+        <div className="mt-3 space-y-3 text-xs">
+          <p className="text-muted">
+            Each capability reads from Native AgentOS, Frontend Derived
+            relationships, a bound Manifest v1, a configured Provider, or a
+            legacy /factory/* extension.
+          </p>
+          {prefs && (
+            <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {PROVIDER_CATEGORIES.map((category) => (
+                <div
+                  key={category}
+                  className="rounded-lg border border-border bg-background p-2.5"
+                >
+                  <dt className="text-muted">{CATEGORY_LABELS[category]}</dt>
+                  <dd className="mt-1 font-medium capitalize">
+                    {prefs[category]}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {activeManifest && (
+            <p className="font-mono text-muted">
+              Loaded manifest: {activeManifest.deployment_id} · rev{' '}
+              {activeManifest.revision} · generated {activeManifest.generated_at}
+            </p>
+          )}
+          {Object.keys(scopeDiagnostics).length > 0 && (
+            <ul className="grid gap-2 lg:grid-cols-2">
+              {Object.values(scopeDiagnostics).map((entry) =>
+                entry ? (
+                  <li
+                    key={entry.operation}
+                    className="rounded-lg border border-border bg-background p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        {OPERATION_LABELS[entry.operation]}
+                      </span>
+                      <span className={colors[entry.status]}>
+                        {statusLabels[entry.status]} · {entry.sourceKind}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-muted">
+                      {entry.providerLabel} · coverage: {entry.coverage}
+                      {entry.matchStatus ? ` · ${entry.matchStatus}` : ''}
+                    </p>
+                    <p className="mt-1">{entry.reason}</p>
+                    {visibility === 'developer' && (
+                      <code className="mt-1 block break-all text-[11px] text-muted">
+                        {entry.providerId} · {entry.reasonCode}
+                        {entry.evidence?.source
+                          ? ` · ${entry.evidence.source}`
+                          : ''}
+                      </code>
+                    )}
+                  </li>
+                ) : null
+              )}
+            </ul>
+          )}
+        </div>
+      </details>
       <details className="rounded-xl border border-border bg-card p-3 text-sm">
         <summary className="cursor-pointer font-medium">Settings</summary>
         <label className="mt-3 flex flex-wrap items-center gap-3">

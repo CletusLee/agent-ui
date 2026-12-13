@@ -2,6 +2,7 @@
 
 import { useExtension } from '@/hooks/useExtension'
 import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   AlertCircle,
@@ -25,12 +26,12 @@ import { useWorkflowExecution, WorkflowRunSelector, WorkflowRunContext, Workflow
 import WorkflowGraph from './WorkflowGraph'
 import WorkflowRunLauncher from './WorkflowRunLauncher'
 import ComponentDetails from '@/components/factory/ComponentDetails'
-import {
-  getFactoryWorkflowDefinitionAPI,
-  getFactoryRevisionAPI,
-  getWorkflowRuntimeDetailsAPI,
-  getWorkflowsAPI
-} from '@/api/os'
+import { getWorkflowsAPI } from '@/api/os'
+import { legacyFactoryProvider } from '@/providers/legacyFactoryProvider'
+import { manifestProvider } from '@/providers/manifestProvider'
+import { nativeAgnoProvider } from '@/providers/nativeAgnoProvider'
+import { readRevisionByPreference } from '@/providers/resolver'
+import { getConnectionSourcePreferences, recordProviderDiagnostic } from '@/providers/store'
 import { useStore } from '@/store'
 import {
   WorkflowDefinition,
@@ -457,6 +458,7 @@ const WorkflowExplorer = () => {
   const hasRevision = useExtension('revision')
   const hasWorkflows = useExtension('workflows')
   const caps = useCapabilities()
+  const { scope } = useActiveProviderScope()
   const hasHistory = caps.allowed('sessions') && caps.status('sessions') !== 'notConfigured'
   const canReadGraph = caps.allowed('workflowDetail')
   const { selectedEndpoint, authToken, isEndpointActive, setActiveView } = useStore()
@@ -613,9 +615,13 @@ const WorkflowExplorer = () => {
       return () => controller.abort()
     }
 
-    if (hasRevision) {
-      getFactoryRevisionAPI(selectedEndpoint, authToken, controller.signal)
-        .then(data => { if (!controller.signal.aborted) setRevision(data.revision) })
+    if (hasRevision && scope) {
+      readRevisionByPreference(scope, controller.signal)
+        .then(res => {
+          if (controller.signal.aborted) return
+          if (res.status === 'available' && res.data) setRevision(res.data.revision)
+          else if (res.reasonCode !== 'disabled_by_user') setRevisionError(res.reason)
+        })
         .catch(error => { if (!controller.signal.aborted) setRevisionError(error.message) })
     }
     getWorkflowsAPI(selectedEndpoint, authToken, controller.signal)
@@ -632,7 +638,7 @@ const WorkflowExplorer = () => {
       })
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, hasRevision, refreshKey])
+  }, [selectedEndpoint, authToken, isEndpointActive, hasRevision, scope, refreshKey])
 
   useEffect(() => {
     if (!listLoading && !listError && isEndpointActive && !requestedWorkflowId && selectedWorkflowId) {
@@ -648,7 +654,7 @@ const WorkflowExplorer = () => {
     setDetailsOpen(false)
     setDefinitionError('')
     setDefinitionNotice('')
-    if (!selectedWorkflowId || !isEndpointActive) {
+    if (!selectedWorkflowId || !isEndpointActive || !scope) {
       setDefinitionLoading(false)
       return
     }
@@ -662,6 +668,15 @@ const WorkflowExplorer = () => {
     }
 
     const { signal } = controller
+    const prefs = getConnectionSourcePreferences(scope.connectionId, scope.extensions)
+    const mode = prefs.workflowDefinitions
+    const suppProvider =
+      mode === 'legacy'
+        ? legacyFactoryProvider
+        : mode === 'manifest'
+          ? manifestProvider
+          : null
+
     let extended: WorkflowDefinition | undefined
     let native: WorkflowDefinition | undefined
     let failure = ''
@@ -670,31 +685,68 @@ const WorkflowExplorer = () => {
     const update = () => {
       if (signal.aborted) return
       if (native || extended) {
-        const data = extended ? { ...extended, db_id: native?.db_id ?? extended.db_id } : native!
+        const data = extended
+          ? { ...extended, db_id: native?.db_id ?? extended.db_id }
+          : native!
         if (shown !== (extended || native)) {
           shown = extended || native
           showDefinition(data)
         } else setDefinition(data)
         setDefinitionNotice([failure, extensionFailure].filter(Boolean).join(' '))
-      } else if (failure && (!hasWorkflows || extensionFailure)) {
-        setDefinitionError([failure, extensionFailure].join(' '))
+      } else if (failure && (!suppProvider || extensionFailure)) {
+        setDefinitionError([failure, extensionFailure].filter(Boolean).join(' '))
       } else return
       setDefinitionLoading(false)
     }
+
     if (!canReadGraph) {
       failure = 'Native graph unavailable for this deployment.'
       update()
-    } else getWorkflowRuntimeDetailsAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
-      .then(data => { native = data }, error => { failure = error.message || 'Runtime unavailable.' })
-      .then(update)
-    if (hasWorkflows) {
-      getFactoryWorkflowDefinitionAPI(selectedEndpoint, selectedWorkflowId, authToken, signal)
-        .then(data => { extended = data }, error => { extensionFailure = error.message || 'Extended definition unavailable.' })
-        .then(update)
+    } else {
+      nativeAgnoProvider
+        .read('workflowDetail', scope, { id: selectedWorkflowId }, signal)
+        .then((res) => {
+          if (signal.aborted) return
+          recordProviderDiagnostic(scope.scopeKey, 'workflowDetail', res)
+          if (res.status === 'available' && res.data) native = res.data
+          else failure = res.reason
+          update()
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted) return
+          failure = error instanceof Error ? error.message : 'Runtime unavailable.'
+          update()
+        })
+    }
+
+    if (suppProvider) {
+      suppProvider
+        .read('workflowDetail', scope, { id: selectedWorkflowId }, signal)
+        .then((res) => {
+          if (signal.aborted) return
+          recordProviderDiagnostic(scope.scopeKey, 'workflowDetail', res)
+          if (res.status === 'available' && res.data) {
+            extended = res.data
+            if (res.matchStatus && res.matchStatus !== 'matched') {
+              extensionFailure = `${res.providerLabel}: ${res.matchStatus}`
+            }
+          } else {
+            extensionFailure = res.reason
+          }
+          update()
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted) return
+          extensionFailure =
+            error instanceof Error
+              ? error.message
+              : 'Extended definition unavailable.'
+          update()
+        })
     }
 
     return () => controller.abort()
-  }, [selectedEndpoint, authToken, isEndpointActive, selectedWorkflowId, hasWorkflows, definitionRetry, canReadGraph])
+  }, [scope, isEndpointActive, selectedWorkflowId, hasWorkflows, definitionRetry, canReadGraph])
 
   const handleSelectStep = (step: WorkflowStepDefinition, path: string) => {
     const activeElement = document.activeElement

@@ -2,6 +2,7 @@
 
 import { useExtension } from '@/hooks/useExtension'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope } from '@/hooks/useProviders'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bot,
@@ -23,9 +24,10 @@ import {
   getAgentOSConfigSummaryAPI,
   getAgentOSModelsAPI,
   getAgentRuntimeDetailsAPI,
-  getFactorySkillCatalogAPI,
   getTeamRuntimeDetailsAPI
 } from '@/api/os'
+import { runWithConcurrency } from '@/providers/derivedMetadataProvider'
+import { readSkillsCatalogByPreference } from '@/providers/resolver'
 import { Button } from '@/components/ui/button'
 import { sourceStatus } from '@/search/useActivityIndex'
 import { modelCatalogId, useSearchIndex } from '@/search/useSearchIndex'
@@ -168,6 +170,7 @@ const SourceError = ({
 const ToolsExplorer = () => {
   const hasCatalog = useExtension('catalog')
   const caps = useCapabilities()
+  const { scope } = useActiveProviderScope()
   const readAgents = caps.allowed('agentDetail')
   const readTeams = caps.allowed('teamDetail')
   const readModelEndpoint = caps.status('models') !== 'unsupported'
@@ -218,30 +221,41 @@ const ToolsExplorer = () => {
     status: 'loading'
   })
 
+  const [skillSourceLabel, setSkillSourceLabel] = useState('Factory snapshot')
+
   const loadSkills = useCallback(
     async (signal?: AbortSignal) => {
+      if (!scope) {
+        setSkillState({ status: 'error', message: 'Connect to AgentOS to load skills.' })
+        return
+      }
       setSkillState({ status: 'loading' })
       try {
-        const catalog = await getFactorySkillCatalogAPI(
-          selectedEndpoint,
-          authToken,
-          signal
-        )
+        const result = await readSkillsCatalogByPreference(scope, signal)
         if (signal?.aborted) return
+        if (result.status !== 'available' || !result.data) {
+          setSkillState({
+            status: 'error',
+            message: result.reason || 'Skills directory is unavailable.'
+          })
+          return
+        }
+        const catalog = result.data
         if (!Array.isArray(catalog?.skills)) {
-          throw new Error('Factory did not return a skills list.')
+          throw new Error('Skills source did not return a skills list.')
         }
         setSkills(catalog.skills.map(readSkill))
         setSkillRevision(
           typeof catalog.revision === 'string' ? catalog.revision : ''
         )
+        setSkillSourceLabel(result.providerLabel)
         setSkillState({ status: 'success' })
       } catch (error) {
         if (signal?.aborted) return
         setSkillState({ status: 'error', message: getErrorMessage(error) })
       }
     },
-    [authToken, selectedEndpoint]
+    [scope]
   )
 
   const loadRuntimeCatalog = useCallback(
@@ -295,8 +309,10 @@ const ToolsExplorer = () => {
         ]
         setRuntimeCoverage({ checked: 0, total: components.length })
 
-        const settled = await Promise.allSettled(
-          components.map(async (component) => {
+        const settled = await runWithConcurrency(
+          components,
+          4,
+          async (component) => {
             const runtime =
               component.kind === 'agent'
                 ? await getAgentRuntimeDetailsAPI(
@@ -312,7 +328,8 @@ const ToolsExplorer = () => {
                     signal
                   )
             return { component, runtime }
-          })
+          },
+          signal
         )
         if (signal?.aborted) return
 
@@ -714,7 +731,7 @@ const ToolsExplorer = () => {
                       runtimeCoverage.total +
                       ' runtime components checked'
                     : activeTab === 'skills'
-                      ? 'Factory snapshot' +
+                      ? skillSourceLabel +
                         (skillRevision ? ' · ' + skillRevision : '')
                       : 'AgentOS model summaries'}
                 </p>

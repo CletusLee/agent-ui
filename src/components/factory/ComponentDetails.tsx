@@ -2,6 +2,7 @@
 
 import { useExtension } from '@/hooks/useExtension'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useActiveProviderScope, useSourcePreferences } from '@/hooks/useProviders'
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -17,22 +18,18 @@ import {
 } from 'lucide-react'
 
 import {
-  getAgentRuntimeDetailsAPI,
-  getFactoryAgentDefinitionAPI,
-  getFactoryTeamDefinitionAPI,
-  getFactoryWorkflowDefinitionAPI,
-  getWorkflowsAPI,
-  getTeamRuntimeDetailsAPI
-} from '@/api/os'
+  readAgentDetailsCombined,
+  readTeamDetailsCombined,
+  readWorkflowReferencesForComponent
+} from '@/providers/resolver'
+import type { ProviderResult, WorkflowReferenceResult } from '@/providers/types'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 import {
   AgentRuntimeDetails,
   FactoryAgentDefinition,
   FactoryTeamDefinition,
-  TeamRuntimeDetails,
-  WorkflowDefinition,
-  WorkflowStepDefinition
+  TeamRuntimeDetails
 } from '@/types/os'
 
 type ComponentDetailsProps = {
@@ -113,19 +110,6 @@ const settingState = (value?: boolean) => typeof value === 'boolean'
   ? (value ? 'Enabled' : 'Disabled')
   : undefined
 
-const workflowReferencesComponent = (
-  steps: WorkflowStepDefinition[] = [],
-  kind: ComponentDetailsProps['kind'],
-  id: string
-): boolean =>
-  steps.some((step) => {
-    if (step.type === kind && step.ref === id) return true
-    return (
-      workflowReferencesComponent(step.steps, kind, id) ||
-      workflowReferencesComponent(step.else_steps, kind, id)
-    )
-  })
-
 const ComponentDetails = ({
   kind,
   id,
@@ -137,193 +121,151 @@ const ComponentDetails = ({
 }: ComponentDetailsProps) => {
   const hasAgents = useExtension('agents')
   const hasTeams = useExtension('teams')
+  const hasLegacyWorkflows = useExtension('workflows')
   const caps = useCapabilities()
-  const hasWorkflows = useExtension('workflows') && caps.allowed('workflows')
+  const { scope } = useActiveProviderScope()
+  const prefs = useSourcePreferences()
+  const workflowMode = prefs?.workflowDefinitions ?? 'native'
+  const canReadNativeWorkflows = caps.allowed('workflows')
+  const canCheckWorkflows =
+    workflowMode === 'manifest' ||
+    (workflowMode === 'legacy' && hasLegacyWorkflows && canReadNativeWorkflows) ||
+    (workflowMode === 'native' && canReadNativeWorkflows)
   const detail = kind === 'agent' ? 'agentDetail' : 'teamDetail'
   const canReadDetail = caps.allowed(detail)
   const canChat = caps.allowed(kind === 'agent' ? 'agentRun' : 'teamRun')
-  const { selectedEndpoint, authToken, isEndpointActive, agents, teams } = useStore()
-  const hasDefinition = kind === "agent" ? hasAgents : hasTeams
+  const { isEndpointActive, agents, teams } = useStore()
+  const hasDefinition = kind === 'agent' ? hasAgents : hasTeams
   const [definition, setDefinition] = useState<
     FactoryAgentDefinition | FactoryTeamDefinition | null
   >(null)
   const [runtime, setRuntime] = useState<
     AgentRuntimeDetails | TeamRuntimeDetails | null
   >(null)
-  const [definitionLoading, setDefinitionLoading] = useState(true)
-  const [runtimeLoading, setRuntimeLoading] = useState(true)
+  const [designMeta, setDesignMeta] = useState<
+    ProviderResult<FactoryAgentDefinition | FactoryTeamDefinition> | undefined
+  >(undefined)
+  const [runtimeMeta, setRuntimeMeta] = useState<
+    ProviderResult<AgentRuntimeDetails | TeamRuntimeDetails> | undefined
+  >(undefined)
+  const [detailsLoading, setDetailsLoading] = useState(true)
   const [definitionError, setDefinitionError] = useState('')
   const [runtimeError, setRuntimeError] = useState('')
-  const [definitionRetryCount, setDefinitionRetryCount] = useState(0)
-  const [runtimeRetryCount, setRuntimeRetryCount] = useState(0)
-  const [workflowDefinitions, setWorkflowDefinitions] = useState<
-    WorkflowDefinition[]
-  >([])
-  const [workflowTotal, setWorkflowTotal] = useState(0)
-  const [workflowFailureCount, setWorkflowFailureCount] = useState(0)
+  const [detailsRetryCount, setDetailsRetryCount] = useState(0)
+  const [workflowRefResult, setWorkflowRefResult] =
+    useState<ProviderResult<WorkflowReferenceResult> | null>(null)
   const [workflowLoading, setWorkflowLoading] = useState(true)
-  const [workflowError, setWorkflowError] = useState('')
   const [workflowRetryCount, setWorkflowRetryCount] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
     setDefinition(null)
-    setDefinitionError('')
-    if (!hasDefinition) { setDefinitionLoading(false); return }
-    setDefinitionLoading(true)
-
-    if (!isEndpointActive) {
-      setDefinitionError('Connect to AgentOS to load component details.')
-      setDefinitionLoading(false)
-      return () => controller.abort()
-    }
-
-    const request =
-      kind === 'agent'
-        ? getFactoryAgentDefinitionAPI(
-            selectedEndpoint,
-            id,
-            authToken,
-            controller.signal
-          )
-        : getFactoryTeamDefinitionAPI(
-            selectedEndpoint,
-            id,
-            authToken,
-            controller.signal
-          )
-    request
-      .then((result) => {
-        if (!controller.signal.aborted) setDefinition(result)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setDefinitionError(
-          error instanceof Error
-            ? error.message
-            : 'Factory definition could not be loaded.'
-        )
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setDefinitionLoading(false)
-      })
-
-    return () => controller.abort()
-  }, [
-    authToken,
-    hasDefinition, definitionRetryCount,
-    id,
-    isEndpointActive,
-    kind,
-    selectedEndpoint
-  ])
-
-  useEffect(() => {
-    const controller = new AbortController()
     setRuntime(null)
+    setDesignMeta(undefined)
+    setRuntimeMeta(undefined)
+    setDefinitionError('')
     setRuntimeError('')
-    if (!canReadDetail) {
-      setRuntimeLoading(false)
-      return
-    }
-    setRuntimeLoading(true)
 
-    if (!isEndpointActive) {
-      setRuntimeError('Connect to AgentOS to load runtime details.')
-      setRuntimeLoading(false)
+    if (!isEndpointActive || !scope) {
+      setDetailsLoading(false)
+      if (!canReadDetail) setRuntimeError('')
       return () => controller.abort()
     }
 
-    const request =
+    setDetailsLoading(true)
+    const load =
       kind === 'agent'
-        ? getAgentRuntimeDetailsAPI(
-            selectedEndpoint,
+        ? readAgentDetailsCombined(
+            scope,
             id,
-            authToken,
+            { canReadNativeRuntime: canReadDetail },
             controller.signal
           )
-        : getTeamRuntimeDetailsAPI(
-            selectedEndpoint,
+        : readTeamDetailsCombined(
+            scope,
             id,
-            authToken,
+            { canReadNativeRuntime: canReadDetail },
             controller.signal
           )
 
-    request
-      .then((result) => {
-        if (!controller.signal.aborted) setRuntime(result)
+    load
+      .then((combined) => {
+        if (controller.signal.aborted) return
+        setRuntime(combined.runtime ?? null)
+        setDefinition(combined.design ?? null)
+        setRuntimeMeta(combined.runtimeResult)
+        setDesignMeta(combined.designResult)
+        if (
+          canReadDetail &&
+          combined.runtimeResult &&
+          combined.runtimeResult.status !== 'available'
+        ) {
+          setRuntimeError(combined.runtimeResult.reason)
+        }
+        if (
+          hasDefinition &&
+          combined.designResult &&
+          combined.designResult.status !== 'available' &&
+          combined.designResult.reasonCode !== 'disabled_by_user'
+        ) {
+          setDefinitionError(combined.designResult.reason)
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuntimeError(
           error instanceof Error
             ? error.message
-            : 'AgentOS runtime details could not be loaded.'
+            : 'Component details could not be loaded.'
         )
       })
       .finally(() => {
-        if (!controller.signal.aborted) setRuntimeLoading(false)
+        if (!controller.signal.aborted) setDetailsLoading(false)
       })
 
     return () => controller.abort()
-  }, [authToken, id, isEndpointActive, kind, runtimeRetryCount, selectedEndpoint, canReadDetail])
+  }, [scope, id, isEndpointActive, kind, canReadDetail, hasDefinition, detailsRetryCount])
 
   useEffect(() => {
     const controller = new AbortController()
-    setWorkflowDefinitions([])
-    setWorkflowTotal(0)
-    setWorkflowFailureCount(0)
-    setWorkflowError('')
-    if (!hasWorkflows) { setWorkflowLoading(false); return }
-    setWorkflowLoading(true)
-
-    if (!isEndpointActive) {
-      setWorkflowError('Connect to AgentOS to load Workflow references.')
+    setWorkflowRefResult(null)
+    if (!canCheckWorkflows) {
       setWorkflowLoading(false)
       return () => controller.abort()
     }
-
-    getWorkflowsAPI(selectedEndpoint, authToken, controller.signal)
-      .then(async (summaries) => {
-        if (controller.signal.aborted) return
-        setWorkflowTotal(summaries.length)
-
-        const results = await Promise.allSettled(
-          summaries.map((workflow) =>
-            getFactoryWorkflowDefinitionAPI(
-              selectedEndpoint,
-              workflow.id,
-              authToken,
-              controller.signal
-            )
-          )
-        )
-        if (controller.signal.aborted) return
-
-        const definitions = results.flatMap((result) =>
-          result.status === 'fulfilled' ? [result.value] : []
-        )
-        setWorkflowDefinitions(definitions)
-        setWorkflowFailureCount(
-          results.filter((result) => result.status === 'rejected').length
-        )
+    if (!isEndpointActive || !scope) {
+      setWorkflowLoading(false)
+      return () => controller.abort()
+    }
+    setWorkflowLoading(true)
+    readWorkflowReferencesForComponent(
+      scope,
+      kind,
+      id,
+      { canReadNativeWorkflows },
+      controller.signal
+    )
+      .then((result) => {
+        if (!controller.signal.aborted) setWorkflowRefResult(result)
       })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setWorkflowError(
-          error instanceof Error
-            ? error.message
-            : 'Workflow references could not be loaded.'
-        )
+      .catch(() => {
+        if (!controller.signal.aborted) setWorkflowRefResult(null)
       })
       .finally(() => {
         if (!controller.signal.aborted) setWorkflowLoading(false)
       })
 
     return () => controller.abort()
-  }, [authToken, id, isEndpointActive, kind, selectedEndpoint, hasWorkflows, workflowRetryCount])
+  }, [scope, id, kind, isEndpointActive, canCheckWorkflows, canReadNativeWorkflows, workflowRetryCount])
 
-  const loading = runtimeLoading || (hasDefinition && definitionLoading && !runtime)
+  const loading = detailsLoading
+  const workflowsUsingComponent = workflowRefResult?.data?.items ?? []
+  const workflowTotal = workflowRefResult?.data?.totalCount ?? 0
+  const workflowFailureCount = workflowRefResult?.data?.failureCount ?? 0
+  const workflowError =
+    workflowRefResult && workflowRefResult.status !== 'available'
+      ? workflowRefResult.reason
+      : ''
 
   const tools = runtime?.tools
     ? Array.isArray(runtime.tools)
@@ -353,9 +295,6 @@ const ComponentDetails = ({
     runsQuery.set('db_id', dbId)
   }
   const chatHref = '/?' + chatQuery.toString()
-  const workflowsUsingComponent = workflowDefinitions.filter((workflow) =>
-    workflowReferencesComponent(workflow.steps, kind, id)
-  )
 
   return (
     <div className="space-y-5">
@@ -447,10 +386,10 @@ const ComponentDetails = ({
 
       {definitionError && (
         <ErrorMessage
-          message={'Factory definition · ' + definitionError}
+          message={(designMeta?.providerLabel || 'Supplementary definition') + ' · ' + definitionError}
           onRetry={
             isEndpointActive
-              ? () => setDefinitionRetryCount((count) => count + 1)
+              ? () => setDetailsRetryCount((count) => count + 1)
               : undefined
           }
         />
@@ -461,10 +400,25 @@ const ComponentDetails = ({
           message={'AgentOS runtime · ' + runtimeError}
           onRetry={
             isEndpointActive
-              ? () => setRuntimeRetryCount((count) => count + 1)
+              ? () => setDetailsRetryCount((count) => count + 1)
               : undefined
           }
         />
+      )}
+      {(runtimeMeta || (designMeta && designMeta.reasonCode !== 'disabled_by_user')) && (
+        <p className="text-[11px] text-muted">
+          Sources:{' '}
+          {[
+            runtimeMeta
+              ? `${runtimeMeta.providerLabel} (${runtimeMeta.coverage})`
+              : null,
+            designMeta && designMeta.reasonCode !== 'disabled_by_user'
+              ? `${designMeta.providerLabel}${designMeta.matchStatus ? ` · ${designMeta.matchStatus}` : ''}`
+              : null
+          ]
+            .filter(Boolean)
+            .join(' + ')}
+        </p>
       )}
 
       {!isAgent && (teamDefinition || teamRuntime?.members) && (
@@ -498,10 +452,12 @@ const ComponentDetails = ({
       )}
 
       {!isAgent && runtime && !teamRuntime?.members && !teamDefinition?.members && <p className="text-xs text-muted">AgentOS did not provide team membership.</p>}
-      {!hasWorkflows ? <p className="text-xs text-muted">Workflow references require extended workflow definitions.</p> :
-      <Section title={workflowLoading || workflowError || workflowFailureCount ? 'Workflow references' : `Workflow references · ${workflowsUsingComponent.length}`}>
+      {!canCheckWorkflows ? <p className="text-xs text-muted">Workflow references are unavailable on this connection.</p> :
+      <Section title={workflowLoading || workflowError || workflowFailureCount || workflowRefResult?.coverage !== 'complete' ? 'Workflow references' : `Workflow references · ${workflowsUsingComponent.length}`}>
         <p className="text-[10px] leading-4 text-muted">
-          Source: AgentOS GET /workflows and Factory GET /factory/workflows/{'{workflow_id}'}.
+          Source: {workflowRefResult?.providerLabel || 'Workflow reference resolver'}
+          {workflowRefResult ? ` · coverage: ${workflowRefResult.coverage}` : ''}
+          {workflowRefResult?.matchStatus ? ` · ${workflowRefResult.matchStatus}` : ''}.
         </p>
         {workflowLoading ? (
           <div className="flex items-center gap-2 text-xs text-muted">
@@ -519,9 +475,9 @@ const ComponentDetails = ({
           />
         ) : (
           <>
-            {workflowFailureCount > 0 && (
+            {(workflowFailureCount > 0 || (workflowRefResult?.data?.unresolvedStepCount ?? 0) > 0) && (
               <ErrorMessage
-                message={`${workflowFailureCount} of ${workflowTotal} Workflow definitions could not be loaded. Results may be incomplete.`}
+                message={`Checked ${workflowRefResult?.data?.checkedCount ?? 0}/${workflowTotal} workflows (${workflowFailureCount} failed, ${workflowRefResult?.data?.unresolvedStepCount ?? 0} unresolved steps). Results may be incomplete.`}
                 onRetry={() => setWorkflowRetryCount((count) => count + 1)}
               />
             )}
@@ -546,9 +502,9 @@ const ComponentDetails = ({
                   )
                 })}
               </div>
-            ) : workflowFailureCount > 0 ? (
+            ) : workflowFailureCount > 0 || workflowRefResult?.coverage !== 'complete' ? (
               <p className="text-xs leading-5 text-muted">
-                No matching reference was found in the Workflow definitions that loaded.
+                No matching reference was confirmed in the workflows inspected ({workflowRefResult?.reason || 'partial coverage'}).
               </p>
             ) : workflowTotal === 0 ? (
               <p className="text-xs leading-5 text-muted">
@@ -556,7 +512,7 @@ const ComponentDetails = ({
               </p>
             ) : (
               <p className="text-xs leading-5 text-muted">
-                No Factory Workflow definition references this component.
+                No references found within visible scope ({workflowTotal} workflows checked).
               </p>
             )}
           </>
@@ -718,7 +674,7 @@ const ComponentDetails = ({
           </>
         ) : (
           <p className="text-xs leading-5 text-muted">
-            {runtimeLoading ? 'Loading runtime details…' : 'Runtime details are unavailable.'}
+            {loading ? 'Loading runtime details…' : 'Runtime details are unavailable.'}
           </p>
         )}
       </Section>

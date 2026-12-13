@@ -32,6 +32,7 @@ import {
 } from './Controls'
 import { useConnections } from './ConnectionManager'
 import ConnectionFiles from './ConnectionFiles'
+import MetadataSourcesPanel from './MetadataSourcesPanel'
 
 function More({ row }: { row: Connection }) {
   const { edit, dispose } = useConnections()
@@ -275,6 +276,7 @@ export default function Connections() {
           />
         </section>
       )}
+      {selected && <MetadataSourcesPanel key={selected.id} connection={selected} />}
     </>
   )
 }

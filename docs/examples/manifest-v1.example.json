@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0",
+  "deployment_id": "example-os",
+  "revision": "defs-42",
+  "generated_at": "2026-12-13T00:00:00Z",
+  "target": {
+    "os_id": "example-os",
+    "agno_version": "3.2.1"
+  },
+  "agents": [
+    {
+      "id": "writer",
+      "name": "Writer",
+      "group": "Editorial",
+      "summary": "Drafts concise summaries from source notes.",
+      "inputs": "Topic and outline",
+      "outputs": "Structured draft",
+      "instructions": "Write clearly and cite provided facts only.",
+      "skills": ["summary"]
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "group": "Quality",
+      "summary": "Checks draft completeness against criteria.",
+      "inputs": "Draft text",
+      "outputs": "Review checklist",
+      "instructions": "Flag missing evidence without inventing details.",
+      "skills": []
+    }
+  ],
+  "teams": [
+    {
+      "id": "editors",
+      "name": "Editors",
+      "instructions": "Coordinate drafting and review.",
+      "members": ["writer", "reviewer"]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "draft",
+      "name": "Draft Workflow",
+      "description": "Drafts and reviews an article.",
+      "steps": [
+        {
+          "name": "Compose",
+          "type": "agent",
+          "ref": "writer"
+        },
+        {
+          "name": "Editorial Team Review",
+          "type": "team",
+          "ref": "editors"
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "id": "summary",
+      "description": "Summarize an article",
+      "instructions": "Extract key points in bullet form.",
+      "agents": ["writer"]
+    }
+  ]
+}

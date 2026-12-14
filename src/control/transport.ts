@@ -8,6 +8,9 @@ import {
   type Capability,
   type Evidence,
   describeAccess,
+  databaseScopedReads,
+  databaseEvidenceKey,
+  evidenceForDatabase,
   evidenceFor,
   operation
 } from './capabilities'
@@ -91,7 +94,7 @@ export async function workspaceFetch(
   if (method === 'POST' && state.blockedRuns.has(path))
     throw new Error(state.blockedRuns.get(path))
   const access = describeAccess(
-    state.evidence,
+    evidenceForDatabase(state.evidence, url.searchParams.get('db_id') ?? '', state.databaseEvidence),
     profile.extensions ?? [],
     'automatic'
   )
@@ -135,7 +138,8 @@ export async function workspaceFetch(
       key,
       response.status,
       body,
-      response.headers.get('Allow')
+      response.headers.get('Allow'),
+      useStore.getState().evidenceVersion
     )
     if (
       !state.evidenceScope.signal.aborted &&
@@ -159,11 +163,39 @@ export async function workspaceFetch(
   return response
 }
 
-function publish(scope: AbortSignal, key: Capability, result?: Evidence) {
+function publish(scope: AbortSignal, key: Capability, result?: Evidence, dbScope?: string) {
   if (scope.aborted) return
-  useStore.setState((state) => ({
-    evidence: { ...state.evidence, [key]: result }
-  }))
+  useStore.setState((state) => {
+    const targetDb = result?.dbScope ?? dbScope
+    if (targetDb === undefined) return { evidence: { ...state.evidence, [key]: result } }
+    const databaseEvidence = new Map(state.databaseEvidence)
+    if (result) databaseEvidence.set(databaseEvidenceKey(key, targetDb), result)
+    else databaseEvidence.delete(databaseEvidenceKey(key, targetDb))
+    return { evidence: { ...state.evidence, [key]: result }, databaseEvidence }
+  })
+}
+
+// An explicit retry clears only Queue evidence; it never resets other sources.
+export function recheckQueue() {
+  useStore.setState((state) => {
+    const evidence = { ...state.evidence }
+    if (evidence.queue?.status === 'notConfigured') delete evidence.queue
+    if (evidence.jobs?.status === 'notConfigured' && evidence.jobs.reason === 'Enable a durable queue in AgentOS.') delete evidence.jobs
+    return { evidence }
+  })
+}
+
+export function recheckCapability(key: Capability) {
+  useStore.setState((state) => {
+    const evidence = { ...state.evidence }
+    const databaseEvidence = new Map(state.databaseEvidence)
+    const db = typeof window === 'undefined' ? '' : new URL(window.location.href).searchParams.get('db_id') ?? ''
+    if (databaseScopedReads.includes(key)) {
+      databaseEvidence.delete(databaseEvidenceKey(key, db))
+      if (evidence[key]?.dbScope === db && evidence[key]?.status === 'notConfigured') delete evidence[key]
+    } else if (evidence[key]?.status === 'notConfigured') delete evidence[key]
+    return { evidence, databaseEvidence }
+  })
 }
 
 export function recordRunResult(
@@ -200,6 +232,40 @@ type Flight = {
 // Nothing is cached after settlement. Scope changes discard both credentials
 // and in-flight results. Distinct DBs, filters and resource IDs never coalesce.
 const flights = new WeakMap<AbortSignal, Map<string, Flight>>()
+const connectivityFlights = new WeakMap<AbortSignal, Promise<boolean>>()
+const reachabilityGeneration = new WeakMap<AbortSignal, number>()
+
+function markReachable(scope: AbortSignal) {
+  if (scope.aborted || useStore.getState().evidenceScope.signal !== scope) return
+  reachabilityGeneration.set(scope, (reachabilityGeneration.get(scope) ?? 0) + 1)
+  if (useStore.getState().agentOSOffline) useStore.setState({ agentOSOffline: false })
+}
+
+// A failed optional source alone is not evidence that the whole server is down.
+// Share a public health check and disregard it if a newer request reached AgentOS.
+function checkConnectivity(scope: AbortSignal, profile: Connection): Promise<boolean> {
+  const pending = connectivityFlights.get(scope)
+  if (pending) return pending
+  const generation = reachabilityGeneration.get(scope) ?? 0
+  const signal = AbortSignal.any([scope, AbortSignal.timeout(5000)])
+  const promise = fetch(profile.baseUrl + '/health', { ...directOptions, signal })
+    .then(() => true, () => false)
+    .then((reachable) => {
+      if (!scope.aborted && useStore.getState().evidenceScope.signal === scope &&
+          (reachabilityGeneration.get(scope) ?? 0) === generation) {
+        useStore.setState({ agentOSOffline: !reachable })
+      }
+      return reachable
+    }).finally(() => connectivityFlights.delete(scope))
+  connectivityFlights.set(scope, promise)
+  return promise
+}
+
+export function recheckAgentOSConnectivity() {
+  const state = useStore.getState()
+  const profile = state.connections.find((row) => row.id === state.activeId)
+  if (profile && state.isEndpointActive) void checkConnectivity(state.evidenceScope.signal, profile)
+}
 
 async function sharedRead(
   scope: AbortSignal,
@@ -219,21 +285,29 @@ async function sharedRead(
       controller.signal,
       AbortSignal.timeout(15000)
     ])
-    const promise = read(scope, profile, url, options, signal, key).finally(
+    const next: Flight = { controller, subscribers: 0, promise: undefined as unknown as Promise<Response> }
+    next.promise = read(scope, profile, url, options, signal, key, () => next.subscribers > 0).finally(
       () => {
         if (pool.get(url.href)?.controller === controller) pool.delete(url.href)
       }
     )
-    flight = { controller, promise, subscribers: 0 }
+    flight = next
     pool.set(url.href, flight)
   }
   const current = flight
   current.subscribers++
   return new Promise<Response>((resolve, reject) => {
     const cancel = () => {
-      if (--current.subscribers === 0) current.controller.abort(caller.reason)
+      if (--current.subscribers === 0) {
+        // A React remount can subscribe again in the same turn. Keep the
+        // shared request alive until then instead of sending a duplicate GET.
+        setTimeout(() => {
+          if (current.subscribers === 0) current.controller.abort(caller.reason)
+        }, 0)
+      }
       reject(caller.reason)
     }
+    if (caller.aborted) return cancel()
     caller.addEventListener('abort', cancel, { once: true })
     current.promise
       .then((response) => {
@@ -249,13 +323,17 @@ async function read(
   url: URL,
   options: RequestInit,
   signal: AbortSignal,
-  key: Capability
+  key: Capability,
+  hasSubscribers: () => boolean
 ) {
-  const previous = useStore.getState().evidence[key]
+  const dbScope = databaseScopedReads.includes(key) ? url.searchParams.get('db_id') ?? '' : undefined
+  const previousState = useStore.getState()
+  const previous = evidenceForDatabase(previousState.evidence, dbScope ?? '', previousState.databaseEvidence)[key]
   const checking: Evidence = {
     status: 'checking',
     source: 'Workspace read',
     reason: 'Reading from AgentOS.',
+    dbScope,
     time: Date.now()
   }
   publish(scope, key, checking)
@@ -263,17 +341,20 @@ async function read(
     // The inspector reports the last selected scope. A slower resource read
     // must not override a newer result for the same operation.
     if (useStore.getState().evidence[key] === checking)
-      publish(scope, key, result)
+      publish(scope, key, result && { ...result, dbScope }, dbScope)
   }
   try {
     const response = await fetch(url, { ...options, signal })
     signal.throwIfAborted()
+    if (!hasSubscribers()) throw new DOMException('No active readers', 'AbortError')
+    markReachable(scope)
     if (response.status === 401 && key !== 'health' && key !== 'info') {
       invalidateToken(profile, key === 'config' ? 'config' : 'resource')
       signal.throwIfAborted()
     }
     const bytes = await response.arrayBuffer()
     signal.throwIfAborted()
+    if (!hasSubscribers()) throw new DOMException('No active readers', 'AbortError')
     let body: unknown
     try {
       body = JSON.parse(new TextDecoder().decode(bytes))
@@ -284,7 +365,8 @@ async function read(
       key,
       response.status,
       body,
-      response.headers.get('Allow')
+      response.headers.get('Allow'),
+      useStore.getState().evidenceVersion
     )
     if (key === 'config' && evidence?.status === 'available' &&
         !scope.aborted && useStore.getState().evidence[key] === checking &&
@@ -312,9 +394,12 @@ async function read(
       headers: response.headers
     })
   } catch (error) {
-    if (signal.aborted && signal.reason?.name !== 'TimeoutError') {
+    if ((!hasSubscribers() || signal.aborted) && signal.reason?.name !== 'TimeoutError') {
       finish(previous?.status === 'checking' ? undefined : previous)
-    } else finish(evidenceFor(key))
+    } else {
+      finish(evidenceFor(key))
+      if (!scope.aborted) void checkConnectivity(scope, profile)
+    }
     throw error
   }
 }

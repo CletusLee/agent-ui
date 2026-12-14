@@ -1,0 +1,16 @@
+.git
+.next*
+.serena
+.tmp*
+node_modules
+.yarn/cache
+.yarn/unplugged
+.yarn/install-state.gz
+coverage
+docs
+tests
+.github
+README.md
+CONTRIBUTING.md
+.env*
+*.tsbuildinfo

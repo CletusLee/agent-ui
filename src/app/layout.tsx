@@ -1,21 +1,10 @@
 import type { Metadata } from 'next'
-import { DM_Mono, Geist } from 'next/font/google'
+import '@fontsource/geist/400.css'
+import '@fontsource/dm-mono/400.css'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
 import { Toaster } from '@/components/ui/sonner'
 import AppBody from './AppBody'
 import './globals.css'
-const geistSans = Geist({
-  variable: '--font-geist-sans',
-  weight: '400',
-  subsets: ['latin']
-})
-
-const dmMono = DM_Mono({
-  subsets: ['latin'],
-  variable: '--font-dm-mono',
-  weight: '400'
-})
-
 export const metadata: Metadata = {
   title: 'Agent UI',
   description:
@@ -29,9 +18,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <AppBody
-        className={`${geistSans.variable} ${dmMono.variable} antialiased`}
-      >
+      <AppBody className="antialiased">
         <NuqsAdapter>{children}</NuqsAdapter>
         <Toaster />
       </AppBody>

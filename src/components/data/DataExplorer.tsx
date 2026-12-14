@@ -523,15 +523,15 @@ const KnowledgePanel = ({
           aria-label="Knowledge views"
           className="flex max-w-full flex-wrap gap-1 rounded-lg bg-primaryAccent p-1"
         >
-          {knowledgeViews.filter((item) => caps.visible(knowledgeAccess[item]) &&
-            (item !== 'search' || caps.visible('knowledge'))).map((item) => (
+          {knowledgeViews.filter((item) => item === view || (caps.visible(knowledgeAccess[item]) &&
+            (item !== 'search' || caps.visible('knowledge')))).map((item) => (
             <Button
               key={item}
               type="button"
               variant="ghost"
               size="sm"
               aria-pressed={view === item}
-              disabled={!caps.allowed(knowledgeAccess[item]) || (item === 'search' && !caps.allowed('knowledge'))}
+              disabled={item !== view && (!caps.allowed(knowledgeAccess[item]) || (item === 'search' && !caps.allowed('knowledge')))}
               title={!caps.allowed(knowledgeAccess[item]) ? caps.reason(knowledgeAccess[item]) : undefined}
               onClick={() => onViewChange(item)}
               className={

@@ -120,6 +120,9 @@ const ObservabilityExplorer = () => {
   const source = evaluationSource || (experimentA || experimentB ? 'experiments' : evaluationRunQuery ? 'native' : defaultSource)
   const view = viewQuery || (traceQuery || runQuery || sessionQuery || statusQuery ? 'traces'
     : evaluationSource || experimentA || experimentB || evaluationRunQuery ? 'evals' : defaultView)
+  // Keep an already selected unavailable view identifiable and keyboard-accessible.
+  const displayedTabs = OBSERVABILITY_TABS.filter((tab) => tab.id === view || tabs.some((item) => item.id === tab.id))
+    .map((tab) => tab.id === view ? tab : tabs.find((item) => item.id === tab.id) ?? tab)
   const activePanel = view === 'evals' ? source : view
   const selected = view === 'evals' ? sourceKey[source] : view
   const enabled = isEndpointActive && caps.allowed(selected)
@@ -181,7 +184,7 @@ const ObservabilityExplorer = () => {
   const appliedEndDate = metricsEndQuery || defaultRange.end
   const currentMetricsScope = JSON.stringify([selectedEndpoint, authVersion, isEndpointActive, view, dbId, appliedStartDate, appliedEndDate, metricsTableQuery, metricsRetryKey, refreshKey])
 
-  const showDatabase = enabled && selected !== 'experiments'
+  const showDatabase = isEndpointActive && selected !== 'experiments'
   const databases = useDatabaseOptions(showDatabase, refreshKey)
 
   useEffect(() => {
@@ -442,7 +445,7 @@ const ObservabilityExplorer = () => {
               <p className="mt-1.5 text-sm text-muted">Inspect traces, review metrics, and compare evaluation results.</p>
             </div>
             {enabled && (view === 'traces' || view === 'metrics') && <SaveViewButton />}
-            {enabled && <div className={`${showDatabase ? styles.scope : ''} flex min-w-0 items-end gap-2`}>
+            {isEndpointActive && <div className={`${showDatabase ? styles.scope : ''} flex min-w-0 items-end gap-2`}>
               {showDatabase && <label className="block min-w-0 flex-1 text-xs font-medium text-muted">
                 <span className="flex items-center gap-1.5"><Database className="size-3.5" aria-hidden="true" />AgentOS Database</span>
                 <select
@@ -455,15 +458,15 @@ const ObservabilityExplorer = () => {
                   {availableDatabaseIds.map((id) => <option key={id} value={id}>{id}</option>)}
                 </select>
               </label>}
-              <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
+              {enabled && <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>
                 <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
-              </Button>
+              </Button>}
             </div>}
           </header>
           <ObserveTabs
             id="observe"
             label="Observability views"
-            tabs={tabs}
+            tabs={displayedTabs}
             selected={view}
             onSelect={(next) => { if (next !== view) void setView(next) }}
           />
@@ -480,10 +483,13 @@ const ObservabilityExplorer = () => {
           )}
           {isEndpointActive && !enabled && <SourceUnavailable source={selected} />}
           {enabled && caps.status(selected) === 'notConfigured' && (
-            <p role="status" className="text-sm text-muted">{caps.reason(selected)}</p>
+            <div role="status" className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm text-muted">
+              <p>{caps.reason(selected)}</p>
+              <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>重新檢查</Button>
+            </div>
           )}
           <ObserveTabPanel id="observe" value="traces" active={enabled && view === 'traces'}>
-            {enabled && (
+            {enabled && caps.status('traces') !== 'notConfigured' && (
               <TraceWorkbench
                 page={tracesScope === listScope ? traces : null}
                 loading={tracesScope !== listScope || tracesLoading}
@@ -524,7 +530,7 @@ const ObservabilityExplorer = () => {
             )}
           </ObserveTabPanel>
           <ObserveTabPanel id="observe" value="metrics" active={enabled && view === 'metrics'}>
-            {enabled && (
+            {enabled && caps.status('metrics') !== 'notConfigured' && (
               <MetricsDashboard
                 result={metricsScope === currentMetricsScope ? metrics : null}
                 dbId={dbId}

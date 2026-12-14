@@ -1,0 +1,22 @@
+diff --git a/lib/parse.js b/lib/parse.js
+index caa2b86aa5a567df33cef4bda3c7a97794f439f8..beeeb2c771ee910eab0a6a3f2c67ef237cbc1ef4 100644
+--- a/lib/parse.js
++++ b/lib/parse.js
+@@ -364,7 +364,7 @@ const parse = (input, options) => {
+   } = PLATFORM_CHARS;
+ 
+   const globstar = opts => {
+-    return `(${capture}(?:(?!${START_ANCHOR}${opts.dot ? DOTS_SLASH : DOT_LITERAL}).)*?)`;
++    return `(${capture}(?:(?!${START_ANCHOR}${opts.dot ? DOTS_SLASH : DOT_LITERAL})[\\s\\S])*?)`;
+   };
+ 
+   const nodot = opts.dot ? '' : NO_DOT;
+@@ -1338,7 +1338,7 @@ parse.fastpaths = (input, options) => {
+ 
+   const globstar = opts => {
+     if (opts.noglobstar === true) return star;
+-    return `(${capture}(?:(?!${START_ANCHOR}${opts.dot ? DOTS_SLASH : DOT_LITERAL}).)*?)`;
++    return `(${capture}(?:(?!${START_ANCHOR}${opts.dot ? DOTS_SLASH : DOT_LITERAL})[\\s\\S])*?)`;
+   };
+ 
+   const create = str => {

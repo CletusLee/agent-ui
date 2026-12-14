@@ -35,6 +35,8 @@ type ChatHistoryState = {
 }
 
 interface Store {
+  agentOSOffline: boolean
+  databaseEvidence: ReadonlyMap<string, import('./control/capabilities').Evidence>
   evidence: EvidenceMap
   evidenceScope: AbortController
   configuredModels: boolean
@@ -143,6 +145,8 @@ interface Store {
 }
 
 export const useStore = create<Store>()((set) => ({
+  agentOSOffline: false,
+  databaseEvidence: new Map(),
   evidence: {},
   evidenceScope: new AbortController(),
   configuredModels: false,
@@ -283,6 +287,8 @@ export function commitConnections(
     next.evidenceScope = new AbortController()
     next.blockedRuns = new Map()
     next.evidence = readable ? seedEvidence(active!.checks) : {}
+    next.databaseEvidence = new Map()
+    next.agentOSOffline = false
     next.configuredModels = Boolean(readable && active?.checks.config?.config?.available_models !== undefined)
     next.evidenceVersion = version
   } else if (readable && active && active.checks !== old?.checks) {
@@ -353,6 +359,7 @@ export function resetEvidence(version?: string) {
     configuredModels: false,
     blockedRuns: new Map(),
     evidenceVersion: version ?? state.evidenceVersion,
+    databaseEvidence: new Map(),
     evidence: {}
   })
 }

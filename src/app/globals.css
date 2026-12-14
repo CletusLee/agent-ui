@@ -5,6 +5,8 @@
 @layer base {
   :root {
     color-scheme: light;
+    --font-geist-sans: 'Geist', 'Microsoft JhengHei UI', 'PingFang TC', sans-serif;
+    --font-dm-mono: 'DM Mono', 'Microsoft JhengHei UI', 'PingFang TC', monospace;
     --color-border-default: 217, 225, 231, 1;
     --scrollbar-width: 0.35rem;
   }

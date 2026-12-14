@@ -9,6 +9,7 @@ import ControlPlane from '@/components/control/ControlPlane'
 import './control.css'
 import { NavigationProvider, useNavigate, useWorkspaceRevision } from '@/control/useNavigate'
 import { runsIssue, workspaceAccess, workspaceName } from '@/control/workspaceRoutes'
+import { recheckAgentOSConnectivity } from '@/control/transport'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { ViewsProvider, MyViews, SharedView } from '@/views/SavedViews'
 import GlobalSearch from '@/search/GlobalSearch'
@@ -82,6 +83,7 @@ function Workspace() {
   const authVersion = useStore((state) => state.authVersion)
   const isEndpointActive = useStore((state) => state.isEndpointActive)
   const storageError = useStore((state) => state.storageError)
+  const agentOSOffline = useStore((state) => state.agentOSOffline)
   const routeFence = useStore((state) => state.routeFence)
   const scope = useStore((state) => state.cursorScope)
   const ready =
@@ -128,6 +130,10 @@ function Workspace() {
           <Switcher />
           <ConnectionSource ready={ready} />
         </header>
+        {agentOSOffline && <p role="status" className="cp-warning">
+          AgentOS 無法連線。請檢查連線後重新檢查。{' '}
+          <button type="button" className="underline" onClick={recheckAgentOSConnectivity}>重新檢查連線</button>
+        </p>}
         {storageError && (
           <p role="alert" className="cp-warning">
             Browser storage is unavailable or damaged. Changes may not survive

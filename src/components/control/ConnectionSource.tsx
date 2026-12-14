@@ -10,6 +10,7 @@ export default function ConnectionSource({ ready }: { ready: boolean }) {
   const { active } = useConnections()
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
+  const offline = useStore((state) => state.agentOSOffline)
   const verified = useStore(
     (s) =>
       !!active &&
@@ -21,6 +22,8 @@ export default function ConnectionSource({ ready }: { ready: boolean }) {
   const result = active ? connectionStatus(active, true) : 'No selection'
   const status = !ready
     ? 'Loading'
+    : offline && verified
+      ? 'Unreachable'
     : result === 'Connected' && !verified
       ? 'Disconnected'
       : result

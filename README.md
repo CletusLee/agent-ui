@@ -20,26 +20,77 @@ Optional extensions and external providers are configured per connection in **Co
 
 Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. The supported and verified target for this release is Agno 3.2.1. External Trace pages and links to existing production runs were not verified.
 
+## Optional services and restricted networks
+
+The examples below use synthetic AgentOS responses. When the current AgentOS
+reports that Durable Queue is not configured, **Overview** omits its count
+while the other available sections remain usable. A blank or failed response is
+not presented as zero; an explicitly returned empty queue can show zero.
+
+![Overview without a Queue count while other deployment sections remain available](docs/screenshots/net/overview-without-queue.png)
+
+**Control Plane → Operations** and an existing **System → Durable Queue** link
+explain that the service is not enabled. Select **重新檢查** (Re-check) after
+the operator enables it. Queue jobs are requested only when expanded; a jobs
+permission error does not remove readable Queue statistics. The same notice is
+available on [a narrow screen](docs/screenshots/net/queue-unavailable-375.png).
+
+![Operations explains that Durable Queue is not enabled and offers Re-check](docs/screenshots/net/queue-unavailable.png)
+
+![System Durable Queue deep link explains the unavailable service](docs/screenshots/net/system-queue-unavailable.png)
+
+Knowledge, Metrics and Traces keep configuration evidence for each selected
+database. If one database is not configured, switch to another database or
+use **重新檢查** after its configuration changes.
+
+![Knowledge unavailable for one selected database with a re-check action](docs/screenshots/net/knowledge-database-unavailable.png)
+
+![Metrics unavailable for one selected database while the database selector remains available](docs/screenshots/net/metrics-database-unavailable.png)
+
+An isolated source failure has its own retry. If the connection itself cannot
+be reached, the header shows **Unreachable** and one connection notice offers
+**重新檢查連線** (Re-check connection). Feature availability and diagnostics
+are specific to the selected connection.
+
+![Overview showing the connection unavailable notice and re-check action](docs/screenshots/net/connection-offline.png)
+
+Geist and DM Mono are bundled with the frontend. If a local font cannot load or
+does not contain a character, the browser uses the configured system font
+fallbacks, including Traditional Chinese fonts where installed.
+
 ## Quick start
 
 **Already running AgentOS?** Start this frontend, open Connections and enter your server URL. By default the client uses native APIs only. For a runnable server with one agent, team and workflow, see the [native example and compatibility matrix](docs/native-agentos.md).
 
-Use Node.js 20+ and pnpm 9.15.5. The frontend uses Next.js, TypeScript and Tailwind CSS. Clone this fork to get the Control Plane and the other workspaces shown here.
+Use Node.js 20+ and Yarn 4.13.0. The frontend uses Next.js, TypeScript and Tailwind CSS. Clone this fork to get the Control Plane and the other workspaces shown here.
+
+For a restricted network, prepare Yarn 4.13.0 with Corepack in advance and set
+`YARN_NPM_REGISTRY_SERVER` to an approved npm mirror. For a fully prepared
+offline Yarn cache, a non-routable placeholder URL may be used together with
+`YARN_ENABLE_NETWORK=0`. Set `COREPACK_ENABLE_NETWORK=0` to prevent Corepack downloads. CI uses a
+self-hosted runner with those prerequisites and an approved registry variable.
+The runner also needs Node 22.6 or newer for the TypeScript unit tests.
+The POC image build also requires `AGENT_UI_NODE_IMAGE` to name an approved
+Node image containing the prepared Corepack Yarn cache, and
+`AGENT_UI_RUNTIME_IMAGE` to name an approved clean Node runtime image. Its
+source comes from this checkout; it does not fetch Git or install system
+packages during the build, and the prepared global cache is excluded from the
+runtime stage.
 
 ```sh
 git clone https://github.com/CletusLee/agent-ui.git
 cd agent-ui
-pnpm install --frozen-lockfile
-pnpm dev
+yarn install --immutable
+yarn dev
 ```
 
 Open [Control Plane](http://localhost:3000/?view=control). For live requests, the browser must be able to reach AgentOS, and AgentOS must allow the UI origin through CORS. The client has been tested with Agno 3.2.1. Available features depend on the endpoints and permissions your server provides.
 
 | Goal | Command | What to expect |
 | --- | --- | --- |
-| Connect to your own AgentOS | `pnpm dev` | **Direct** on port 3000 sends requests to the selected base URL. |
-| Explore without a backend | `pnpm dev:mock` | Open [the isolated demo](http://127.0.0.1:3198/?view=control). Look for **MOCK DEVELOPMENT MODE** and **Simulated**. |
-| Run the production build | `pnpm build` then `pnpm start` | Stop the dev server on port 3000 first. Production uses Direct connections. |
+| Connect to your own AgentOS | `yarn dev` | **Direct** on port 3000 sends requests to the selected base URL. |
+| Explore without a backend | `yarn dev:mock` | Open [the isolated demo](http://127.0.0.1:3198/?view=control). Look for **MOCK DEVELOPMENT MODE** and **Simulated**. |
+| Run the production build | `yarn build` then `yarn start` | Stop the dev server on port 3000 first. Production uses Direct connections. |
 
 In the demo, try **Test scenarios** to simulate a missing credential, a denied request or an offline deployment. Chat replies are simulated. Use sample data only. The demo runs without a model, database or real token.
 
@@ -153,7 +204,7 @@ At 375 px, use the connection list to check the active profile and the full-widt
 
 ## Development
 
-Run `pnpm run typecheck` and `pnpm run lint`. With Node.js 22.6+ you can also run the TypeScript tests directly.
+Run `yarn run typecheck` and `yarn run lint`. With Node.js 22.6+ you can also run the TypeScript tests directly.
 
 ```sh
 node --experimental-strip-types --test tests/*.test.mjs

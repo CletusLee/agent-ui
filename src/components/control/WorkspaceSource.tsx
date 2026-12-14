@@ -4,6 +4,7 @@ import { getSessionDatabaseOptionsAPI } from '@/api/os'
 import { registry, type Capability } from '@/control/capabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useStore } from '@/store'
+import { recheckCapability } from '@/control/transport'
 
 /** Leave unavailable bookmarks intact. If the active tab disappeared while it
  * held focus, keep a keyboard user next to the remaining choices. */
@@ -16,6 +17,7 @@ export function SourceUnavailable({ source }: { source: Capability }) {
   return (
     <p ref={notice} tabIndex={-1} role="status" className="rounded-xl border border-border bg-card p-4 text-sm text-muted">
       {registry[source].title} · {caps.reason(source)}{' '}
+      {caps.status(source) === 'notConfigured' && <button type="button" className="mr-3 font-semibold text-brand underline" onClick={() => recheckCapability(source)}>重新檢查</button>}
       <Link className="font-semibold text-brand underline" href="/?view=system&system_section=capabilities">
         Check capabilities
       </Link>

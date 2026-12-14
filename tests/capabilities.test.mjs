@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   describeAccess,
+  evidenceForDatabase,
+  databaseEvidenceKey,
   operation,
   evidenceFor,
   registry,
@@ -92,4 +94,60 @@ test('config hints never authorize execution or invent absent storage', () => {
   assert.equal(evidence.agentRun, undefined)
   assert.equal(evidence.agents.status, 'unknown')
   assert.equal(evidence.agents.time, 123)
+})
+
+test('durable queue evidence blocks dependent jobs only for the confirmed version', () => {
+  const body = { detail: 'Queue not available: pass a `queue=QueueConfig(durable=True)` to AgentOS' }
+  assert.equal(evidenceFor('queue', 503, body, null, '2.9.0').status, 'error')
+  assert.equal(evidenceFor('queue', 503, body).status, 'error')
+  const queue = evidenceFor('queue', 503, body, null, '3.2.1')
+  const access = describeAccess({ queue }, [], 'automatic')
+  assert.equal(access.allowed('queue'), false)
+  assert.equal(access.allowed('jobs'), false)
+  assert.equal(access.allowed('approvals'), true)
+  const jobs = evidenceFor('jobs', 503, body, null, '3.2.1')
+  assert.equal(describeAccess({ jobs }, [], 'automatic').allowed('queue'), false)
+  const scoped = evidenceFor('queue', 503, { detail: { code: 'not_configured' } })
+  assert.equal(describeAccess({ queue: scoped }, [], 'automatic').allowed('jobs'), true)
+  assert.equal(evidenceFor('queue', 200, {}).status, 'error')
+  assert.equal(evidenceFor('queue', 200, { counts: {} }).status, 'available')
+  assert.equal(evidenceFor('queue', 200, { counts: { queued: '0' } }).status, 'error')
+})
+
+test('optional operations stop only on their own explicit configuration evidence', () => {
+  for (const key of ['approvals', 'schedules', 'scheduleHistory', 'queue', 'jobs']) {
+    const result = evidenceFor(key, 503, { detail: { code: 'not_configured' } })
+    const caps = describeAccess({ [key]: result }, [], 'automatic')
+    assert.equal(caps.allowed(key), false, key)
+    assert.equal(caps.allowed(key === 'approvals' ? 'schedules' : 'approvals'), true, key)
+    assert.equal(describeAccess({ [key]: evidenceFor(key, 503) }, [], 'automatic').allowed(key), true, key)
+    assert.equal(describeAccess({ [key]: evidenceFor(key, 403) }, [], 'automatic').allowed(key), true, key)
+  }
+  // DB-specific evidence blocks its own scope, but never a different DB.
+  const knowledge = { ...evidenceFor('knowledge', 503, { detail: { code: 'not_configured' } }), dbScope: 'one' }
+  assert.equal(describeAccess(evidenceForDatabase({ knowledge }, 'one'), [], 'automatic').allowed('knowledge'), false)
+  assert.equal(describeAccess(evidenceForDatabase({ knowledge }, 'two'), [], 'automatic').allowed('knowledge'), true)
+  const observations = new Map([[databaseEvidenceKey('knowledge', 'one'), knowledge]])
+  const newest = { status: 'available', reason: 'Read succeeded.', source: 'Workspace read', dbScope: 'two' }
+  assert.equal(describeAccess(evidenceForDatabase({ knowledge: newest }, 'one', observations), [], 'automatic').allowed('knowledge'), false)
+  assert.equal(describeAccess(evidenceForDatabase({ knowledge: newest }, 'two', observations), [], 'automatic').allowed('knowledge'), true)
+})
+
+test('optional sources distinguish empty reads, configuration, authorization and failures', () => {
+  const empty = {
+    approvals: { data: [], meta: {} }, schedules: { data: [], meta: {} },
+    knowledge: {}, metrics: { metrics: [] }, traces: { data: [], meta: {} }
+  }
+  for (const [key, body] of Object.entries(empty)) {
+    assert.equal(evidenceFor(key, 200, body).status, 'available', key)
+    assert.equal(evidenceFor(key, 401), undefined, key)
+    assert.equal(evidenceFor(key, 403).status, 'restricted', key)
+    assert.equal(evidenceFor(key, 404).status, 'unknown', key)
+    assert.equal(evidenceFor(key, 503).status, 'error', key)
+    assert.equal(evidenceFor(key).status, 'error', key)
+    assert.equal(evidenceFor(key, 503, { detail: { code: 'not_configured' } }).status, 'notConfigured', key)
+  }
+  const body = { detail: 'No knowledge base is available on this AgentOS.' }
+  assert.equal(evidenceFor('knowledge', 503, body, null, '3.2.1').status, 'notConfigured')
+  assert.equal(evidenceFor('knowledge', 503, body, null, '2.9.0').status, 'error')
 })

@@ -8,18 +8,13 @@ See [native AgentOS checks](native-agentos.md#repeat-the-browser-checks) for rea
 
 The direct commands check application inputs before development and production builds. The production build and start scripts also scan the server and client bundles, manifests and public assets. A failed check stops the command. Keep `scripts/check-direct-build.mjs` with the checkout. Never publish `coverage/` or `tests/`.
 
-1. Run the [Node tests](#operations-comparison-search-and-saved-view-checks). With Chrome installed, set up the optional browser runner in PowerShell from this checkout. The optional tools stay under the ignored coverage directory.
+1. Run the [Node tests](#operations-comparison-search-and-saved-view-checks). Install Chrome; Playwright Core is included in the locked Yarn development dependencies.
+
+2. In separate terminals start `yarn dev` and `yarn dev:mock`. Run `node tests/control-browser-check.mjs --manual` in the prepared terminal. It checks 1440 and 375 px, blocks the interceptor, exercises all scenarios and checks Chat success and failure. Both browser passes use an isolated profile, local test credentials and browser-supplied responses for two paths under `/qa/`. They never require a live AgentOS.
+3. Stop both servers. From the same checkout run `yarn build` and then `yarn start`. Leave the test copies in place. In the prepared terminal run both commands below. The first verifies the served build ID and 404s. The second checks stale bookmarks, persisted data, failed connections and a single failed Chat POST. Inspect screenshots under `coverage/control-check/`.
 
    ```powershell
-   npm install --prefix coverage/qa --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-   $env:NODE_PATH = (Resolve-Path coverage/qa/node_modules).Path
-   ```
-
-2. In separate terminals start `pnpm dev` and `pnpm dev:mock`. Run `node tests/control-browser-check.mjs --manual` in the prepared terminal. It checks 1440 and 375 px, blocks the interceptor, exercises all scenarios and checks Chat success and failure. Both browser passes use an isolated profile, local test credentials and browser-supplied responses for two paths under `/qa/`. They never require a live AgentOS.
-3. Stop both servers. From the same checkout run `pnpm build` and then `pnpm start`. Leave the test copies in place. In the prepared terminal run both commands below. The first verifies the served build ID and 404s. The second checks stale bookmarks, persisted data, failed connections and a single failed Chat POST. Inspect screenshots under `coverage/control-check/`.
-
-   ```powershell
-   pnpm check:direct --url http://127.0.0.1:3000
+   yarn check:direct --url http://127.0.0.1:3000
    node tests/control-browser-check.mjs
    ```
 
@@ -28,8 +23,8 @@ The direct commands check application inputs before development and production b
 Run from this checkout after installing the locked dependencies.
 
 ```sh
-pnpm run typecheck
-pnpm run lint
+yarn run typecheck
+yarn run lint
 node tests/control-browser.mjs
 ```
 
@@ -65,3 +60,26 @@ Open the [Operations demo](http://127.0.0.1:3199/?view=control&suite=demo) or [S
 ## Browser extensions and hydration
 
 Agent UI recognizes an existing `data-feedly-mini="yes"` on `<body>` during hydration. Other mismatches still surface in the Next.js development overlay. Reload older tabs to pick up the fix. If a different warning persists, inspect its attribute diff in a clean browser profile. The fixture scripts in the port 3198 stack trace are limited to the isolated test copy.
+
+## Optional-service and offline checks
+
+Start the production UI on `127.0.0.1:3215` and install Chrome. The following
+tests intercept synthetic AgentOS responses; they do not use real credentials
+or invoke model runs. The matrix covers empty results, explicit missing
+configuration, 401, 403, 404, 503 and a real timeout for each of Approvals,
+Schedules, Knowledge, Traces and Metrics.
+
+```sh
+node tests/net-queue-browser.mjs
+node tests/net-optionals-browser.mjs
+NET_UI_URL=http://127.0.0.1:3215 node tests/net-matrix-browser.mjs
+NET_UI_URL=http://127.0.0.1:3215 node tests/net-database-scope-browser.mjs
+NET_UI_URL=http://127.0.0.1:3215 node tests/net-offline-browser.mjs
+NET_UI_URL=http://127.0.0.1:3215 node tests/net-switch-browser.mjs
+node tests/net-fonts-browser.mjs
+node tests/net-screenshots.mjs
+NET_UI_URL=http://127.0.0.1:3215 NET_SCREENSHOTS=1 node tests/net-database-scope-browser.mjs
+```
+
+The screenshot commands write only synthetic fixture images. The font test
+also blocks local font files and records Traditional Chinese fallback samples.

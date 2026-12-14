@@ -287,8 +287,27 @@ export type Evidence = {
   source: string
   time?: number
   http?: number
+  dbScope?: string
 }
 export type EvidenceMap = Partial<Record<Capability, Evidence>>
+
+export const databaseScopedReads: readonly Capability[] = [
+  'knowledge', 'knowledgeContent', 'metrics', 'traces', 'traceStats'
+]
+
+// DB-scoped observations must never deny a different database's operation.
+export const databaseEvidenceKey = (key: Capability, db: string) => JSON.stringify([key, db])
+
+export function evidenceForDatabase(evidence: EvidenceMap, db: string, observations?: ReadonlyMap<string, Evidence>): EvidenceMap {
+  const scoped = { ...evidence }
+  for (const key of databaseScopedReads) {
+    const observed = observations?.get(databaseEvidenceKey(key, db))
+    if (observed) { scoped[key] = observed; continue }
+    const value = scoped[key]
+    if (value?.dbScope !== undefined && value.dbScope !== db) delete scoped[key]
+  }
+  return scoped
+}
 
 export function seedEvidence(checks: Checks): EvidenceMap {
   const result: EvidenceMap = {}
@@ -346,20 +365,27 @@ export function describeAccess(
   enabled: readonly Extension[],
   mode: Visibility
 ) {
-  const status = (key: Capability) => evidence[key]?.status ?? 'unknown'
+  // These deployment-wide optional endpoints can be suppressed after a
+  // definitive configuration response. DB-scoped sources stay independent.
+  const optionalReads: readonly Capability[] = ['queue', 'jobs', 'approvals', 'schedules', 'scheduleHistory', ...databaseScopedReads]
+  const queueMissing = [evidence.queue, evidence.jobs].find((item) =>
+    item?.status === 'notConfigured' && item.reason === 'Enable a durable queue in AgentOS.')
+  const status = (key: Capability) =>
+    (key === 'queue' || key === 'jobs') && queueMissing ? 'notConfigured' : evidence[key]?.status ?? 'unknown'
   const selected = (key: Capability) => {
     const ext = registry[key].extension
     return !ext || enabled.includes(ext)
   }
   const allowed = (key: Capability) =>
-    selected(key) && status(key) !== 'unsupported'
+    selected(key) && status(key) !== 'unsupported' &&
+    !(optionalReads.includes(key) && status(key) === 'notConfigured')
   const visible = (key: Capability) =>
     mode === 'automatic' ? allowed(key) : selected(key)
   const reason = (key: Capability) => {
     const item = registry[key]
     if (!selected(key))
       return 'Optional extension is off for this connection. ' + item.fallback
-    const state = evidence[key]
+    const state = (key === 'queue' || key === 'jobs') && queueMissing ? queueMissing : evidence[key]
     if (!state)
       return item.method === 'POST'
         ? 'Only checked on explicit submission.'
@@ -433,7 +459,9 @@ function validRead(key: Capability, body: unknown) {
     case 'experiments':
       return Array.isArray(value.data)
     case 'queue':
-      return record(body) && (value.counts == null || record(value.counts))
+      return record(value.counts) && Object.values(value.counts).every(
+        (count) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+      )
     case 'revision':
       return typeof value.revision === 'string'
     case 'catalog':
@@ -465,7 +493,8 @@ export function evidenceFor(
   key: Capability,
   http?: number,
   body?: unknown,
-  allow?: string | null
+  allow?: string | null,
+  version?: string
 ): Evidence | undefined {
   const item = registry[key]
   const result = (status: CapabilityStatus, reason: string) => ({
@@ -492,6 +521,7 @@ export function evidenceFor(
   if (http === 503 && record(body) && typeof body.detail === 'string') {
     if (
       (key === 'queue' || key === 'jobs') &&
+      version === '3.2.1' &&
       body.detail.startsWith(
         'Queue not available: pass a `queue=QueueConfig(durable=True)` to AgentOS'
       )
@@ -499,6 +529,7 @@ export function evidenceFor(
       return result('notConfigured', 'Enable a durable queue in AgentOS.')
     if (
       (key === 'knowledge' || key === 'knowledgeContent') &&
+      version === '3.2.1' &&
       body.detail.startsWith('No knowledge base is available on this AgentOS.')
     )
       return result(

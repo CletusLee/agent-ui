@@ -25,7 +25,7 @@ const {
   }
 })
 if (manual && (frontend || sync))
-  throw Error('Use pnpm dev:mock without extra flags.')
+  throw Error('Use yarn dev:mock without extra flags.')
 if (process.env.NODE_ENV === 'production')
   throw Error('Isolated previews cannot run in production.')
 const host = '127.0.0.1'

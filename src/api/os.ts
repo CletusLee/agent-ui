@@ -526,14 +526,15 @@ export const getQueueStatsAPI = async (
   })
   if (!response.ok) throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
   const payload = await readJson(response)
-  if (!isRecord(payload) || (payload.counts != null && !isRecord(payload.counts)))
+  if (!isRecord(payload) || !isRecord(payload.counts) ||
+      !Object.values(payload.counts).every((value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0))
     throw new AgentOSReadError('AgentOS returned an invalid Queue stats response.')
-  const rawCounts = isRecord(payload.counts) ? payload.counts : {}
-  const counts = Object.fromEntries(
+  const rawCounts = payload.counts
+  const counts = { queued: 0, ...Object.fromEntries(
     Object.entries(rawCounts).flatMap(([key, value]) =>
       typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : []
     )
-  )
+  ) }
   const oldestQueuedAge = payload.oldest_queued_age_seconds
 
   return {
@@ -680,6 +681,7 @@ const fetchReadOnlyRecordPage = async (
 
   if (!response.ok) {
     if (response.status === 404 && notFoundMessage) throw new Error(notFoundMessage)
+    if (response.status === 403) throw new AgentOSReadError('Permission denied for this operation (HTTP 403).')
     throw new AgentOSReadError(`AgentOS returned HTTP ${response.status}.`)
   }
 

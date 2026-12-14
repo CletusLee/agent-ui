@@ -1,10 +1,10 @@
 # Connect a native AgentOS
 
-Use your own server or run the small [Python example](../examples/native.py). Only the frontend needs Node.js and pnpm. No model key, database, backend patch or proxy belongs in the frontend.
+Use your own server or run the small [Python example](../examples/native.py). Only the frontend needs Node.js and yarn. No model key, database, backend patch or proxy belongs in the frontend.
 
 ## Run the example
 
-From this checkout, start the UI with `pnpm install --frozen-lockfile` and `pnpm dev`. In another terminal use Python 3.12 and an activated virtual environment.
+From this checkout, start the UI with `yarn install --immutable` and `yarn dev`. In another terminal use Python 3.12 and an activated virtual environment.
 
 ```sh
 cd examples
@@ -76,8 +76,8 @@ Use the example in a fresh directory, installed Chrome and a resolvable `playwri
 
 | Mode | Frontend command | Example port and settings | Test command |
 | --- | --- | --- | --- |
-| Development | `pnpm exec next dev -H 127.0.0.1 -p 3214` | 7814, UI_ORIGIN=http://127.0.0.1:3214, OS_SECURITY_KEY=native-example-local (disposable loopback test only) | `node tests/native-browser.mjs --faults` |
-| Production | `pnpm build` then `pnpm exec next start -H 127.0.0.1 -p 3215` | 7815, UI_ORIGIN=http://127.0.0.1:3215, OS_SECURITY_KEY unset | `node tests/native-browser.mjs --production --runs` |
+| Development | `yarn exec next dev -H 127.0.0.1 -p 3214` | 7814, UI_ORIGIN=http://127.0.0.1:3214, OS_SECURITY_KEY=native-example-local (disposable loopback test only) | `node tests/native-browser.mjs --faults` |
+| Production | `yarn build` then `yarn exec next start -H 127.0.0.1 -p 3215` | 7815, UI_ORIGIN=http://127.0.0.1:3215, OS_SECURITY_KEY unset | `node tests/native-browser.mjs --production --runs` |
 
 The default test browses the native server and captures screenshots under coverage. Only **--runs** submits real model requests. **--workspaces** checks search, Operations, configuration snapshots and saving a Runs view. **--faults** adds intercepted directory responses and simulated partial and full profiles, including delayed workflow metadata, rejected credentials and retryable errors. These tests require no external extension service.
 

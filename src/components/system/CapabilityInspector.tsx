@@ -34,7 +34,7 @@ const colors: Record<CapabilityStatus, string> = {
 }
 
 export default function CapabilityInspector() {
-  const caps = useCapabilities()
+  const caps = useCapabilities({ unscoped: true })
   const { scope } = useActiveProviderScope()
   const preferencesMap = useProviderStore((s) => s.preferencesByConnection)
   const diagnosticsMap = useProviderStore((s) => s.diagnosticsByScope)
@@ -252,7 +252,11 @@ export default function CapabilityInspector() {
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {matches.map((key) => {
           const item = registry[key]
-          const result = evidence[key]
+          const queueEvidenceKey = (['queue', 'jobs'] as const).find((candidate) =>
+            evidence[candidate]?.status === 'notConfigured' &&
+            evidence[candidate]?.reason === 'Enable a durable queue in AgentOS.')
+          const inheritedQueue = (key === 'queue' || key === 'jobs') && queueEvidenceKey && queueEvidenceKey !== key
+          const result = inheritedQueue ? evidence[queueEvidenceKey] : evidence[key]
           const status = caps.status(key)
           return (
             <li
@@ -269,6 +273,8 @@ export default function CapabilityInspector() {
               <p>{caps.reason(key)}</p>
               <p className="text-muted">
                 {result?.source || 'No evidence'}
+                {inheritedQueue ? ` · via ${registry[queueEvidenceKey].path}` : ''}
+                {result?.dbScope !== undefined ? ' · Database scoped' : ''}
                 {result?.http ? ' · HTTP ' + result.http : ''} ·{' '}
                 {result?.time
                   ? new Date(result.time).toLocaleString()

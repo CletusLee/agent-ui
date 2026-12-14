@@ -26,6 +26,7 @@ import {
 import { useStore } from '@/store'
 import RegistryPanel from '@/components/system/RegistryPanel'
 import QueuePanel from '@/components/system/QueuePanel'
+import { SourceUnavailable } from '@/components/control/WorkspaceSource'
 import { ApprovalsPanel, SchedulesPanel } from '@/components/system/SystemOperations'
 import { systemReadStatus, systemRequestSignal } from '@/components/system/systemReads'
 
@@ -183,7 +184,7 @@ const SystemExplorer = () => {
   }
   const hasRevision = useExtension('revision')
   const { scope } = useActiveProviderScope()
-  const { selectedEndpoint, authToken } = useStore()
+  const { selectedEndpoint, authToken, authVersion } = useStore()
   const [sectionQuery, setSectionQuery] = useQueryState('system_section', {history:'push'})
   const inspecting = sectionQuery === 'capabilities'
   const [sectionSelection, setSectionSelection] = useState<SectionId | null>(null)
@@ -527,13 +528,12 @@ const SystemExplorer = () => {
             if (!visible(id) && sectionSelection !== id) return null
             const List = id === 'approvals' ? ApprovalsPanel : id === 'schedules' ? SchedulesPanel : RegistryPanel
             return <SystemSection key={id} id={id} description={id === 'schedules' ? 'Schedule state does not confirm whether the background runner is active.' : undefined}>
-              {caps.status(id) === 'notConfigured' && <p className="text-sm">{caps.reason(id)}</p>}
-              {caps.allowed(id) ? <List refreshKey={listsRefreshKey} /> : <p className="text-sm">{caps.reason(id)}</p>}
+              {caps.allowed(id) ? <List refreshKey={listsRefreshKey} /> : <SourceUnavailable source={id} />}
             </SystemSection>
           })}
 
           {(visible('queue') || sectionSelection === 'queue') && <SystemSection id="queue">
-            <QueuePanel refreshKey={listsRefreshKey} />
+            <QueuePanel key={authVersion} refreshKey={listsRefreshKey} />
           </SystemSection>}
 
           {(visible('management') || sectionSelection === 'management') && <SystemSection id="management">

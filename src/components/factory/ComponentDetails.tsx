@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
+  Info,
   LoaderCircle,
   MessageSquare,
   Users,
@@ -262,6 +263,7 @@ const ComponentDetails = ({
   const workflowsUsingComponent = workflowRefResult?.data?.items ?? []
   const workflowTotal = workflowRefResult?.data?.totalCount ?? 0
   const workflowFailureCount = workflowRefResult?.data?.failureCount ?? 0
+  const workflowUnresolvedCount = workflowRefResult?.data?.unresolvedStepCount ?? 0
   const workflowError =
     workflowRefResult && workflowRefResult.status !== 'available'
       ? workflowRefResult.reason
@@ -475,12 +477,22 @@ const ComponentDetails = ({
           />
         ) : (
           <>
-            {(workflowFailureCount > 0 || (workflowRefResult?.data?.unresolvedStepCount ?? 0) > 0) && (
+            {workflowFailureCount > 0 ? (
               <ErrorMessage
-                message={`Checked ${workflowRefResult?.data?.checkedCount ?? 0}/${workflowTotal} workflows (${workflowFailureCount} failed, ${workflowRefResult?.data?.unresolvedStepCount ?? 0} unresolved steps). Results may be incomplete.`}
+                message={`Checked ${workflowRefResult?.data?.checkedCount ?? 0}/${workflowTotal} workflows (${workflowFailureCount} failed${workflowUnresolvedCount > 0 ? `, ${workflowUnresolvedCount} unresolved steps` : ''}). Results may be incomplete.`}
                 onRetry={() => setWorkflowRetryCount((count) => count + 1)}
               />
-            )}
+            ) : workflowUnresolvedCount > 0 ? (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-amber-600/25 bg-amber-50/75 p-3 text-xs leading-5 text-amber-950"
+              >
+                <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700" />
+                <span className="min-w-0 flex-1">
+                  Checked {workflowRefResult?.data?.checkedCount ?? 0}/{workflowTotal} workflows ({workflowUnresolvedCount} runtime {workflowUnresolvedCount === 1 ? 'step' : 'steps'} without an explicit agent/team ID). Results may be incomplete.
+                </span>
+              </div>
+            ) : null}
             {workflowsUsingComponent.length > 0 ? (
               <div className="space-y-2">
                 {workflowsUsingComponent.map((workflow) => {

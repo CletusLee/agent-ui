@@ -122,7 +122,9 @@ export const SourceResult = ({
   label: string
   onRetry: () => void
 }) => {
+  const offline = useStore((state) => state.agentOSOffline)
   if (result.status === 'ready') return null
+  if (offline && result.status === 'error' && result.httpStatus === undefined) return null
   if (result.status === 'loading') {
     return (
       <p

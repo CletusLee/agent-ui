@@ -18,6 +18,7 @@ import {
   Server
 } from 'lucide-react'
 import { getQueueJobsAPI, getQueueStatsAPI } from '@/api/os'
+import { recheckCapability, recheckQueue } from '@/control/transport'
 import { checkedAt, formatTime, type Connection } from '@/control/connections'
 import {
   getSystemApprovals,
@@ -166,7 +167,9 @@ export default function Operations({ row }: { row: Connection }) {
   const [page, setPage] = useState(saved?.page || 1)
   const [schedulePage, setSchedulePage] = useState(saved?.schedulePage || 1)
   const [historyPage, setHistoryPage] = useState(saved?.historyPage || 1)
-  const [jobsPage, setJobsPage] = useState(saved?.jobsPage)
+  // A restored view does not implicitly open a potentially unavailable jobs
+  // source. Only an explicit expansion starts the jobs request.
+  const [jobsPage, setJobsPage] = useState<number | undefined>()
   const [expanded, setExpanded] = useState(saved?.expanded || '')
   const recent = useSystemRead(
     useCallback(
@@ -424,6 +427,14 @@ export default function Operations({ row }: { row: Connection }) {
           </p>
         )
       )}
+      {(['approvals', 'schedules'] as const).map((key) => caps.status(key) === 'notConfigured' && (
+        <section key={key} className="cp-panel" role="status">
+          <div className="cp-item">
+            <p>{key === 'approvals' ? 'Approvals' : 'Schedules'} · {caps.reason(key)}</p>
+            <button className="cp-btn" onClick={() => recheckCapability(key)}>重新檢查</button>
+          </div>
+        </section>
+      ))}
       {caps.allowed('approvals') && <section className="cp-panel">
         <div className="cp-head">
           <h2>
@@ -478,6 +489,12 @@ export default function Operations({ row }: { row: Connection }) {
           totalPages={pending?.totalPages}
           onChange={setPage}
         />
+      </section>}
+      {caps.status('queue') === 'notConfigured' && <section className="cp-panel" role="status">
+        <div className="cp-item">
+          <p>{caps.reason('queue').startsWith('Enable a durable queue') ? '此連線尚未啟用 Durable Queue' : 'Queue 統計尚未設定'}</p>
+          <button className="cp-btn" onClick={recheckQueue}>重新檢查</button>
+        </div>
       </section>}
       {(caps.allowed('queue') || caps.allowed('jobs')) && <section className="cp-panel">
         <div className="cp-head">

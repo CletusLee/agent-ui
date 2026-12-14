@@ -96,8 +96,10 @@ function sourceError(message: string) {
 }
 
 function SourceNotice({ source, label }: { source: Source<unknown>; label: string }) {
+  const offline = useStore((state) => state.agentOSOffline)
   if (source.loading) return <p role="status" className="text-sm text-muted">Loading {label}…</p>
   if (!source.error) return null
+  if (offline && !/\b(?:401|403|404|5\d{2})\b/.test(source.error)) return null
   return (
     <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3">
       <p className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">{sourceError(source.error)}</p>
@@ -215,7 +217,7 @@ const Overview = () => {
     { title: 'Pending approvals', section: 'approvals', source: approvals, count: approvals.data?.totalCount },
     { title: 'Queued jobs', section: 'queue', source: queue, count: queue.data?.counts.queued },
     { title: 'Schedules', section: 'schedules', source: schedules, count: schedules.data?.totalCount }
-  ] as const).filter(({ section }) => caps.visible(section))
+  ] as const).filter(({ section }) => caps.visible(section) && caps.status(section) !== 'notConfigured')
   const components = ([
     { key: 'agents', label: 'Agents', icon: Users, href: '/?view=agents&factory_kind=agent' },
     { key: 'teams', label: 'Teams', icon: Boxes, href: '/?view=agents&factory_kind=team' },

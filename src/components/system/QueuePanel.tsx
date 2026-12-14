@@ -8,6 +8,7 @@ import { QueueJobsPage, QueueStats } from '@/types/os'
 import { useStore } from '@/store'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { systemRequestSignal } from './systemReads'
+import { recheckCapability, recheckQueue } from '@/control/transport'
 
 type LoadState<T> =
   | { status: 'loading'; data?: T; checkedAt?: string }
@@ -31,6 +32,7 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
   const [stats, setStats] = useState<LoadState<QueueStats>>({ status: 'loading' })
   const [jobs, setJobs] = useState<LoadState<QueueJobsPage>>({ status: 'loading' })
   const [page, setPage] = useState(1)
+  const [showJobs, setShowJobs] = useState(false)
   const [statsRetryKey, setStatsRetryKey] = useState(0)
   const [jobsRetryKey, setJobsRetryKey] = useState(0)
 
@@ -66,9 +68,9 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
 
   useEffect(() => {
     const controller = new AbortController()
-    if (jobsEnabled) loadJobs(controller.signal)
+    if (jobsEnabled && showJobs) loadJobs(controller.signal)
     return () => controller.abort()
-  }, [loadJobs, refreshKey, jobsRetryKey, jobsEnabled])
+  }, [loadJobs, refreshKey, jobsRetryKey, jobsEnabled, showJobs])
 
   const refreshStats = () => setStatsRetryKey((current) => current + 1)
   const refreshJobs = () => setJobsRetryKey((current) => current + 1)
@@ -79,7 +81,11 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
 
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-card p-4">
-      {!statsEnabled && (caps.visible('queue') || !jobsEnabled) && <p>{caps.reason('queue')}</p>}
+      {caps.status('queue') === 'notConfigured' && <div role="status" className="space-y-2 text-sm">
+        <p>{caps.reason('queue').startsWith('Enable a durable queue') ? '此連線尚未啟用 Durable Queue' : 'Queue 統計尚未設定'}</p>
+        <Button type="button" variant="outline" size="sm" onClick={recheckQueue}>重新檢查</Button>
+      </div>}
+      {!statsEnabled && caps.status('queue') !== 'notConfigured' && (caps.visible('queue') || !jobsEnabled) && <p>{caps.reason('queue')}</p>}
       {statsEnabled && <>
       {caps.status('queue') === 'notConfigured' && <p className="text-sm">{caps.reason('queue')}</p>}
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -124,7 +130,10 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
       </>}
 
       {!jobsEnabled && caps.visible('jobs') && <p>{caps.reason('jobs')}</p>}
+      {!jobsEnabled && caps.status('jobs') === 'notConfigured' && caps.status('queue') !== 'notConfigured' && <div role="status" className="space-y-2 text-sm"><p>Queue jobs · {caps.reason('jobs')}</p><Button type="button" variant="outline" size="sm" onClick={() => recheckCapability('jobs')}>重新檢查</Button></div>}
       {jobsEnabled && <div className="space-y-3 border-t border-primary/10 pt-4">
+        <Button type="button" variant="outline" size="sm" aria-expanded={showJobs} onClick={() => setShowJobs((current) => !current)}>{showJobs ? 'Hide jobs' : 'View jobs'}</Button>
+        {showJobs && <>
         {caps.status('jobs') === 'notConfigured' && <p className="text-sm">{caps.reason('jobs')}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -182,6 +191,7 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
             ))}
           </ul>
         )}
+        </>}
       </div>}
     </section>
   )

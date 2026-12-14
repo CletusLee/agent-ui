@@ -29,8 +29,8 @@ Agent UI separates **core AgentOS runtime operations** from **supplementary meta
 
 - **Cost**: Single Next.js frontend process (no Python Lab, no database, no Factory routes, no third-party keys).
 - **Steps**:
-  1. `pnpm install --frozen-lockfile`
-  2. `pnpm build && pnpm start` (or `pnpm dev` for local development)
+  1. `yarn install --immutable`
+  2. `yarn build && yarn start` (or `yarn dev` for local development)
   3. Open `/?view=control`, add your AgentOS URL and token (or opt into public access), and keep all sources set to **Native / Derived only**.
 
 ### Mode B: Native + Metadata Manifest v1
@@ -84,16 +84,16 @@ Run from the `agent-ui-delivery` root:
 
 ```sh
 node scripts/check-direct-build.mjs --source
-pnpm run typecheck
-pnpm run lint
+yarn run typecheck
+yarn run lint
 node --experimental-strip-types --test tests/*.test.mjs
-pnpm build
+yarn build
 node scripts/check-direct-build.mjs
 ```
 
 For end-to-end Chrome verification against the production build and an isolated native AgentOS server:
 
 ```sh
-# Start `pnpm start -- -H 127.0.0.1 -p 3219` in another terminal, then:
+# Start `yarn start -- -H 127.0.0.1 -p 3219` in another terminal, then:
 node tests/provider-browser.mjs
 ```

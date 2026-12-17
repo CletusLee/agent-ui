@@ -23,6 +23,28 @@ export const directOptions: RequestInit = {
   referrerPolicy: 'no-referrer'
 }
 
+export function requestOptionsFor(profile: Connection): RequestInit {
+  if (profile.managed) {
+    return {
+      ...directOptions,
+      credentials: 'same-origin'
+    }
+  }
+  return directOptions
+}
+
+function readManagedCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null
+  for (const part of document.cookie.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx < 0) continue
+    if (part.slice(0, idx).trim() === 'cp_csrf') {
+      return decodeURIComponent(part.slice(idx + 1).trim())
+    }
+  }
+  return null
+}
+
 export function invalidateToken(
   snapshot: Connection,
   source: 'config' | 'resource'
@@ -76,8 +98,16 @@ export async function workspaceFetch(
   }
   const path = url.href.slice(profile.baseUrl.length).split('?')[0]
   const isPublic = path === '/health' || path === '/info'
-  if (isPublic) headers.delete('Authorization')
-  else if (
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (profile.managed) {
+    headers.delete('Authorization')
+    if (method !== 'GET' && method !== 'HEAD') {
+      const csrf = readManagedCsrfCookie()
+      if (csrf && !headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrf)
+    }
+  } else if (isPublic) {
+    headers.delete('Authorization')
+  } else if (
     profile.anonymous && !profile.token
       ? headers.has('Authorization')
       : !profile.token ||
@@ -89,7 +119,6 @@ export async function workspaceFetch(
     ? AbortSignal.any([state.scope.signal, init.signal])
     : state.scope.signal
   signal.throwIfAborted()
-  const method = (init.method ?? 'GET').toUpperCase()
   const key = operation(method, path)
   if (method === 'POST' && state.blockedRuns.has(path))
     throw new Error(state.blockedRuns.get(path))
@@ -101,7 +130,10 @@ export async function workspaceFetch(
   if ((key && !access.allowed(key)) || (!key && path.startsWith('/factory/'))) {
     throw new Error(key ? access.reason(key) : 'Unknown optional operation.')
   }
-  const options = { ...init, ...directOptions, headers }
+  if (profile.managed && key && state.evidence[key]?.status === 'restricted' && state.evidence[key]?.source === 'Managed RBAC') {
+    throw new Error(state.evidence[key]!.reason)
+  }
+  const options = { ...init, ...requestOptionsFor(profile), headers }
   if (method === 'GET' && key) {
     return sharedRead(
       state.evidenceScope.signal,
@@ -248,7 +280,7 @@ function checkConnectivity(scope: AbortSignal, profile: Connection): Promise<boo
   if (pending) return pending
   const generation = reachabilityGeneration.get(scope) ?? 0
   const signal = AbortSignal.any([scope, AbortSignal.timeout(5000)])
-  const promise = fetch(profile.baseUrl + '/health', { ...directOptions, signal })
+  const promise = fetch(profile.baseUrl + '/health', { ...requestOptionsFor(profile), signal })
     .then(() => true, () => false)
     .then((reachable) => {
       if (!scope.aborted && useStore.getState().evidenceScope.signal === scope &&

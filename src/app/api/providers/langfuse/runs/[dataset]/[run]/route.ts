@@ -1,3 +1,4 @@
+import { enforceManagedLegacyRoute } from '@/lib/server/controlPlane/http'
 import {
   assertAllowedTarget,
   checkProviderServerAuth,
@@ -28,6 +29,8 @@ function validSegment(value: string): boolean {
 }
 
 export async function GET(request: Request, context: RouteContext) {
+  const blocked = await enforceManagedLegacyRoute(request, 'provider.read')
+  if (blocked) return blocked
   try {
     checkProviderServerAuth(request)
 

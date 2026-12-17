@@ -399,7 +399,8 @@ export default function Operations({ row }: { row: Connection }) {
           ))}
         </div>
         <p className="cp-footnote">
-          Read only · Deployment totals across visible records · {baseUrl}
+          Read only · Deployment totals across visible records ·{' '}
+          {row.managed ? 'Managed proxy · Vault credentials' : baseUrl}
         </p>
       </section>
       {(sources.length > 0 || canReadRuns) && <Attention

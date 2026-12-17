@@ -1,0 +1,486 @@
+'use client'
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode
+} from 'react'
+import { KeyRound, LogOut, X } from 'lucide-react'
+import { CheckRunner, withChecks } from '@/control/checks'
+import type { Capability, EvidenceMap } from '@/control/capabilities'
+import type { Connection } from '@/control/connections'
+import { commitConnections, useStore } from '@/store'
+import {
+  broadcastAuthTermination,
+  cpFetch,
+  ManagedApiError,
+  setCsrfToken,
+  subscribeAuthTermination,
+  type LoginConfig,
+  type ManagedRuntime,
+  type ManagedRuntimeListResponse,
+  type ManagedSession
+} from './api'
+import ManagedLogin from './ManagedLogin'
+
+type ManagedContextValue = {
+  mode: 'direct' | 'managed'
+  session: ManagedSession | null
+  runtimes: ManagedRuntime[]
+  activeRuntimeId: string | null
+  selectRuntime: (rt: ManagedRuntime | null) => void
+  refreshRuntimes: () => Promise<void>
+  logout: () => Promise<void>
+  onSessionExpired: () => void
+  openChangePassword: () => void
+}
+
+const ManagedContext = createContext<ManagedContextValue>({
+  mode: 'direct',
+  session: null,
+  runtimes: [],
+  activeRuntimeId: null,
+  selectRuntime: () => {},
+  refreshRuntimes: async () => {},
+  logout: async () => {},
+  onSessionExpired: () => {},
+  openChangePassword: () => {}
+})
+
+export const useManaged = () => useContext(ManagedContext)
+
+function buildManagedRbacEvidence(rt: ManagedRuntime): EvidenceMap {
+  const allowed = new Set(rt.allowedActions)
+  const now = Date.now()
+  const out: EvidenceMap = {}
+  const restrict = (keys: Capability[], reason: string) => {
+    for (const key of keys) {
+      out[key] = {
+        status: 'restricted',
+        source: 'Managed RBAC',
+        reason,
+        time: now
+      }
+    }
+  }
+  const hasSessionRead =
+    allowed.has('session.read.own') ||
+    allowed.has('session.read.team') ||
+    allowed.has('session.read.all')
+  if (!hasSessionRead) {
+    restrict(
+      ['sessions', 'history', 'previews', 'runDetail', 'compactions'],
+      '目前帳號角色未獲授權讀取此連線的 Session（需 session.read 敏感權限，請於 Control Plane → 帳號與權限 授權）。'
+    )
+  }
+  if (!allowed.has('trace.read')) {
+    restrict(
+      ['traces', 'traceStats', 'traceDetail'],
+      '目前帳號角色未獲授權讀取此連線的 Traces（需 trace.read 敏感權限）。'
+    )
+  }
+  if (!allowed.has('knowledge.read')) {
+    restrict(
+      ['knowledge', 'knowledgeContent', 'knowledgeSearch'],
+      '目前帳號角色未獲授權讀取此連線的 Knowledge（需 knowledge.read 敏感權限）。'
+    )
+  }
+  if (!allowed.has('memory.read')) {
+    restrict(
+      ['memories', 'learnings'],
+      '目前帳號角色未獲授權讀取此連線的 Memory（需 memory.read 敏感權限）。'
+    )
+  }
+  if (!allowed.has('runtime.run')) {
+    restrict(
+      ['agentRun', 'teamRun', 'workflowRun'],
+      '此角色（如 Platform Admin 或 Viewer）預設不含執行權限；如需執行請另授 Developer／Operator 角色。'
+    )
+  }
+  return out
+}
+
+function projectManagedConnections(runtimes: ManagedRuntime[]): Connection[] {
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const existing = useStore.getState().connections
+  return runtimes
+    .filter((rt) => rt.enabled)
+    .map((rt) => {
+      const baseUrl = `${origin}/api/control-plane/v1/runtimes/${rt.id}/agentos`
+      const prev = existing.find((c) => c.id === rt.id && c.baseUrl === baseUrl)
+      return {
+        id: rt.id,
+        name: rt.name,
+        environment: rt.environment,
+        baseUrl,
+        anonymous: true,
+        managed: true,
+        token: '',
+        revision: rt.revision,
+        checks: prev && prev.revision === rt.revision ? prev.checks : {}
+      }
+    })
+}
+
+export function ManagedProvider({
+  mode,
+  children
+}: {
+  mode: 'direct' | 'managed'
+  children: ReactNode
+}) {
+  const [status, setStatus] = useState<'loading' | 'unauthenticated' | 'unavailable' | 'authenticated'>(
+    mode === 'direct' ? 'authenticated' : 'loading'
+  )
+  const [loginConfig, setLoginConfig] = useState<LoginConfig | null>(null)
+  const [session, setSession] = useState<ManagedSession | null>(null)
+  const [runtimes, setRuntimes] = useState<ManagedRuntime[]>([])
+  const [activeRuntimeId, setActiveRuntimeId] = useState<string | null>(null)
+  const [pwdOpen, setPwdOpen] = useState(false)
+  const runnerRef = useRef<CheckRunner | null>(null)
+
+  const clearProtectedState = useCallback(() => {
+    runnerRef.current?.dispose()
+    setSession(null)
+    setRuntimes([])
+    setActiveRuntimeId(null)
+    setPwdOpen(false)
+    commitConnections([], null, null, true)
+    useStore.setState({ hydrated: true })
+    setStatus('unauthenticated')
+  }, [])
+
+  const activateRuntimeInStore = useCallback(async (rt: ManagedRuntime | null, all: ManagedRuntime[]) => {
+    runnerRef.current?.dispose()
+    const projected = projectManagedConnections(all)
+    if (!rt || !rt.enabled) {
+      setActiveRuntimeId(rt?.id ?? null)
+      commitConnections(projected, null, rt?.id ?? projected[0]?.id ?? null, true)
+      useStore.setState({ hydrated: true })
+      return
+    }
+    setActiveRuntimeId(rt.id)
+    const target = projected.find((c) => c.id === rt.id)
+    if (!target) {
+      commitConnections(projected, null, null, true)
+      useStore.setState({ hydrated: true })
+      return
+    }
+
+    // If already checked and readable for this revision, activate immediately.
+    if (target.checks.config?.ok) {
+      commitConnections(projected, target.id, target.id, true)
+      useStore.setState((s) => ({
+        hydrated: true,
+        evidence: { ...s.evidence, ...buildManagedRbacEvidence(rt) }
+      }))
+      return
+    }
+
+    commitConnections(projected, target.id, target.id, true)
+    useStore.setState({ hydrated: true })
+
+    // Run live /health, /info, /config through the Managed RBAC proxy so all 9 Factory workspaces work immediately!
+    const runner = new CheckRunner()
+    runnerRef.current = runner
+    const checks = await runner.run(target, () => {})
+    if (runnerRef.current !== runner) return
+    const tested = withChecks(target, checks)
+    const currentRows = useStore.getState().connections
+    const updatedRows = currentRows.map((c) => (c.id === target.id ? tested : c))
+    commitConnections(updatedRows, target.id, target.id, true)
+    useStore.setState((s) => ({
+      evidence: { ...s.evidence, ...buildManagedRbacEvidence(rt) }
+    }))
+  }, [])
+
+  const refreshRuntimes = useCallback(async () => {
+    if (mode !== 'managed') return
+    try {
+      const res = await cpFetch<ManagedRuntimeListResponse>('/runtimes')
+      setRuntimes(res.items)
+      const currentId = useStore.getState().activeId
+      const pick =
+        res.items.find((r) => r.id === currentId && r.enabled) ??
+        res.items.find((r) => r.enabled && r.health === 'available') ??
+        res.items.find((r) => r.enabled) ??
+        res.items[0] ??
+        null
+      await activateRuntimeInStore(pick, res.items)
+    } catch (err) {
+      if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
+        broadcastAuthTermination()
+        clearProtectedState()
+      }
+    }
+  }, [mode, activateRuntimeInStore, clearProtectedState])
+
+  const loadSession = useCallback(async () => {
+    if (mode !== 'managed') return
+    try {
+      const me = await cpFetch<ManagedSession>('/auth/me')
+      setSession(me)
+      setStatus('authenticated')
+      await refreshRuntimes()
+    } catch (err) {
+      if (err instanceof ManagedApiError) {
+        if (err.status === 401) {
+          setLoginConfig(err.loginConfig ?? null)
+          clearProtectedState()
+          return
+        }
+        if (err.status === 503) {
+          setSession(null)
+          setStatus('unavailable')
+          return
+        }
+      }
+      setStatus('unavailable')
+    }
+  }, [mode, refreshRuntimes, clearProtectedState])
+
+  useEffect(() => {
+    if (mode !== 'managed') return
+    void loadSession()
+  }, [mode, loadSession])
+
+  useEffect(() => {
+    if (mode !== 'managed') return
+    return subscribeAuthTermination(() => {
+      clearProtectedState()
+    })
+  }, [mode, clearProtectedState])
+
+  const onSessionExpired = useCallback(() => {
+    broadcastAuthTermination()
+    clearProtectedState()
+  }, [clearProtectedState])
+
+  const logout = useCallback(async () => {
+    try {
+      await cpFetch('/auth/logout', { method: 'POST' })
+    } catch {
+      // ignore
+    }
+    broadcastAuthTermination()
+    clearProtectedState()
+  }, [clearProtectedState])
+
+  const selectRuntime = useCallback(
+    (rt: ManagedRuntime | null) => {
+      void activateRuntimeInStore(rt, runtimes)
+    },
+    [activateRuntimeInStore, runtimes]
+  )
+
+  if (mode === 'direct') {
+    return (
+      <ManagedContext.Provider
+        value={{
+          mode: 'direct',
+          session: null,
+          runtimes: [],
+          activeRuntimeId: null,
+          selectRuntime: () => {},
+          refreshRuntimes: async () => {},
+          logout: async () => {},
+          onSessionExpired: () => {},
+          openChangePassword: () => {}
+        }}
+      >
+        {children}
+      </ManagedContext.Provider>
+    )
+  }
+
+  if (status === 'loading') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] p-6 text-sm text-[#5a6d82]">
+        <p role="status">正在驗證受控工作區身分…</p>
+      </main>
+    )
+  }
+
+  if (status === 'unauthenticated' || status === 'unavailable' || !session) {
+    return (
+      <ManagedLogin
+        loginConfig={loginConfig}
+        serviceUnavailable={status === 'unavailable'}
+        onRetryCheck={() => void loadSession()}
+        onLoggedIn={() => void loadSession()}
+      />
+    )
+  }
+
+  return (
+    <ManagedContext.Provider
+      value={{
+        mode: 'managed',
+        session,
+        runtimes,
+        activeRuntimeId,
+        selectRuntime,
+        refreshRuntimes,
+        logout,
+        onSessionExpired,
+        openChangePassword: () => setPwdOpen(true)
+      }}
+    >
+      {children}
+      {pwdOpen && (
+        <ChangePasswordDialog
+          onClose={() => setPwdOpen(false)}
+          onSessionExpired={onSessionExpired}
+        />
+      )}
+    </ManagedContext.Provider>
+  )
+}
+
+export function ManagedHeaderControls() {
+  const { mode, session, logout, openChangePassword } = useManaged()
+  if (mode !== 'managed' || !session) return null
+  return (
+    <div className="flex items-center gap-1.5">
+      {session.localAuthManaged && (
+        <button
+          type="button"
+          onClick={openChangePassword}
+          className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]"
+          title="變更密碼"
+        >
+          <KeyRound size={13} />
+          <span className="hidden xl:inline">變更密碼</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => void logout()}
+        className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]"
+      >
+        <LogOut size={13} />
+        <span className="max-w-[120px] truncate">{session.user.displayName} · 登出</span>
+      </button>
+    </div>
+  )
+}
+
+function ChangePasswordDialog({
+  onClose,
+  onSessionExpired
+}: {
+  onClose: () => void
+  onSessionExpired: () => void
+}) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setSubmitting(true)
+    try {
+      const res = await cpFetch<{ csrfToken?: string }>('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword })
+      })
+      if (res.csrfToken) setCsrfToken(res.csrfToken)
+      setDone(true)
+      setCurrentPassword('')
+      setNewPassword('')
+    } catch (err) {
+      if (err instanceof ManagedApiError) {
+        if (err.status === 401 && err.source === 'platform') {
+          onSessionExpired()
+          return
+        }
+        setError(err.code === 'invalid_current_password' ? '目前密碼不正確。' : `變更失敗（${err.code}）`)
+      } else {
+        setError('變更密碼失敗。')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="變更密碼"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#142332]/45 p-4 text-[#172536]"
+    >
+      <div className="w-full max-w-md rounded-xl border border-[#dbe3ea] bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#eaf0f5] px-5 py-3.5">
+          <h2 className="text-base font-bold">變更本機密碼</h2>
+          <button type="button" onClick={onClose} aria-label="關閉視窗" className="p-1 text-[#5a6d82]">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="p-5">
+          {done ? (
+            <div className="space-y-4 text-sm">
+              <p className="text-[#166547]">密碼已更新，其他裝置的舊工作階段均已撤銷。</p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white"
+              >
+                完成
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="space-y-4">
+              <label className="block space-y-1 text-sm font-semibold">
+                <span>目前密碼</span>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
+                />
+              </label>
+              <label className="block space-y-1 text-sm font-semibold">
+                <span>新密碼（至少 8 碼）</span>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
+                />
+              </label>
+              {error && <div role="alert" className="text-xs text-[#b22e35]">{error}</div>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-md border border-[#c7d3dd] px-3.5 py-2 text-sm font-medium"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white"
+                >
+                  {submitting ? '更新中…' : '更新密碼'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,3 +1,5 @@
+import { enforceManagedLegacyRoute } from '@/lib/server/controlPlane/http'
+
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
@@ -6,6 +8,9 @@ type RouteContext = {
 }
 
 const forward = async (request: Request, context: RouteContext) => {
+  const blocked = await enforceManagedLegacyRoute(request, 'block')
+  if (blocked) return blocked
+
   const configuredEndpoint = process.env.AGENTOS_URL
   if (!configuredEndpoint) {
     return Response.json(

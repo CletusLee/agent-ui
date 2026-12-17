@@ -1,4 +1,7 @@
+import { enforceManagedLegacyRoute } from '@/lib/server/controlPlane/http'
+
 export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
 
 const probes = [
   { id: 'langfuse', url: 'http://langfuse-web:3000/api/public/health' },
@@ -6,7 +9,10 @@ const probes = [
   { id: 'backstage', url: 'http://backstage:7007/healthcheck' }
 ] as const
 
-export async function GET() {
+export async function GET(request: Request) {
+  const blocked = await enforceManagedLegacyRoute(request, 'services.read')
+  if (blocked) return blocked
+
   const checks = await Promise.all(probes.map(async ({ id, url }) => {
     try {
       const response = await fetch(url, {

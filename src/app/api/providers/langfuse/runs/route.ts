@@ -1,3 +1,4 @@
+import { enforceManagedLegacyRoute } from '@/lib/server/controlPlane/http'
 import {
   assertAllowedTarget,
   checkProviderServerAuth,
@@ -41,6 +42,8 @@ function filterMetadata(value: unknown): Record<string, unknown> {
 }
 
 export async function GET(request: Request) {
+  const blocked = await enforceManagedLegacyRoute(request, 'provider.read')
+  if (blocked) return blocked
   try {
     checkProviderServerAuth(request)
 

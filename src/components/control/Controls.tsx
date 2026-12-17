@@ -225,7 +225,7 @@ export function SourceChecks({
       <div className="cp-meta">
         <span className="cp-flex">
           <Server />
-          <code>{row.baseUrl}</code>
+          <code>{row.managed ? 'Managed proxy (Vault credentials)' : row.baseUrl}</code>
         </span>
         <span className="cp-flex">
           <Clock />

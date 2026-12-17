@@ -31,7 +31,12 @@ const markers = [
   'cp-example-scenario',
   'Factory Reviewer',
   'Factory Local',
-  'Unexpected fixture request'
+  'Unexpected fixture request',
+  '原型情境',
+  '登入示範帳號',
+  '載入範例連線',
+  '執行模擬檢查',
+  '模擬服務恢復'
 ]
 const interceptor =
   /\bwindow\s*(?:\.\s*fixture\b|(?:\.\s*fetch|\[['"]fetch['"]\])\s*=(?!=))/

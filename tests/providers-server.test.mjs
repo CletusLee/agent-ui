@@ -22,6 +22,9 @@ function loadServerModules() {
     cache[relPath] = exportsObj
     Function('require', 'exports', js)((key) => {
       if (key === 'node:fs/promises') return { readFile: async () => '{}' }
+      if (key === '@/lib/server/controlPlane/http') {
+        return { enforceManagedLegacyRoute: async () => null }
+      }
       if (key in resolveMap) return load(resolveMap[key])
       throw new Error('Unexpected server dependency: ' + key)
     }, exportsObj)

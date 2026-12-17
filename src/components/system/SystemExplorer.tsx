@@ -425,7 +425,13 @@ const SystemExplorer = () => {
           <div className="min-w-0">
             <h1 className="text-primary">System &amp; integrations</h1>
             <p className="mt-1.5 text-sm text-muted">Inspect deployment health and read operational records.</p>
-            {!inspecting && <p className="mt-1 break-all font-mono text-xs text-muted">{selectedEndpoint}</p>}
+            {!inspecting && (
+              <p className="mt-1 break-all font-mono text-xs text-muted">
+                {selectedEndpoint.includes('/api/control-plane/v1/runtimes/')
+                  ? 'Managed proxy · Vault credentials'
+                  : selectedEndpoint}
+              </p>
+            )}
           </div>
           {!inspecting && <Button type="button" variant="outline" size="sm" onClick={() => { void load(); void checkManagement(); setListsRefreshKey((value) => value + 1) }}>
             <RefreshCw className="size-3.5" /> Refresh all

@@ -8,7 +8,7 @@ import {
   type Checks,
   settlePending
 } from './connections'
-import { directOptions, invalidateToken } from './transport'
+import { invalidateToken, requestOptionsFor } from './transport'
 
 const errors: Record<number, string> = {
   401: 'Token rejected',
@@ -96,11 +96,11 @@ async function probe(
   let status: number | undefined
   const request = async () => {
     const response = await fetch(row.baseUrl + '/' + source, {
-      ...directOptions,
+      ...requestOptionsFor(row),
       method: 'GET',
       signal,
       headers:
-        source === 'config' && row.token
+        !row.managed && source === 'config' && row.token
           ? { Authorization: 'Bearer ' + row.token }
           : {}
     })

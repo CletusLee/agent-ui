@@ -17,6 +17,7 @@ import { getProviderIcon } from '@/lib/modelProvider'
 import Sessions from './Sessions'
 import AuthToken from './AuthToken'
 import { Switcher } from '@/components/control/ConnectionManager'
+import { useManaged } from '@/components/managed/ManagedContext'
 import { parseAsString, useQueryStates } from 'nuqs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Network, Activity, Bot, Database, History, LayoutDashboard, Settings2, Users, Workflow, Wrench, type LucideIcon } from 'lucide-react'
@@ -96,6 +97,7 @@ const ModelDisplay = ({ model }: { model: string }) => (
 )
 
 const Sidebar = () => {
+  const { mode: cpMode } = useManaged()
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [isCompact, setIsCompact] = useState(false)
   const sidebarToggleRef = useRef<HTMLButtonElement>(null)
@@ -355,7 +357,7 @@ const Sidebar = () => {
         {isMounted && (
           <>
             <Switcher sidebar onManage={isCompact ? closeCompactSidebar : undefined} />
-            <AuthToken />
+            {cpMode !== 'managed' && <AuthToken />}
             {!shared && chat.allowed && isEndpointActive && activeView === 'chat' && blockedView!=='chat' && (
               <>
                 <motion.div

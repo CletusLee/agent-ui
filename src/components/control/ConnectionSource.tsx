@@ -5,9 +5,13 @@ import { connectionStatus } from '@/control/connections'
 import { useStore } from '@/store'
 import { useConnections } from './ConnectionManager'
 import { Dialog, SourceChecks } from './Controls'
+import { useManaged } from '@/components/managed/ManagedContext'
 
 export default function ConnectionSource({ ready }: { ready: boolean }) {
+  const { mode } = useManaged()
   const { active } = useConnections()
+  const isManaged = mode === 'managed' || Boolean(active?.managed)
+  const modeLabel = isManaged ? 'Managed' : 'Direct'
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   const offline = useStore((state) => state.agentOSOffline)
@@ -40,11 +44,11 @@ export default function ConnectionSource({ ready }: { ready: boolean }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         title="View connection details"
-        aria-label={`Direct · ${status} · View connection details`}
+        aria-label={`${modeLabel} · ${status} · View connection details`}
         onClick={() => setOpen(true)}
       >
         <span>
-          Direct
+          {modeLabel}
           <span className="cp-source-state">
             <span aria-hidden="true"> · </span>
             {status}
@@ -53,14 +57,17 @@ export default function ConnectionSource({ ready }: { ready: boolean }) {
         <Info size={14} />
       </button>
       {open && (
-        <Dialog title="Direct · Connection details" close={close}>
+        <Dialog title={`${modeLabel} · Connection details`} close={close}>
           <div className="cp-body">
             {active ? (
               <>
                 <div className="cp-note">
                   <Info />
                   <span>
-                    <strong>{status}.</strong> Requests go directly to this URL.
+                    <strong>{status}.</strong>{' '}
+                    {isManaged
+                      ? 'Requests are routed through the Managed Control Plane proxy with server-managed Vault credentials.'
+                      : 'Requests go directly to this URL.'}{' '}
                     These checks do not test model replies.
                   </span>
                 </div>

@@ -86,10 +86,14 @@ function formatTime(value?: number | string | null) {
   return Number.isNaN(date.getTime()) ? 'Not returned' : date.toLocaleString()
 }
 
-function sourceError(message: string) {
+function sourceError(message: string, isManaged = false) {
   const status = message.match(/\b(401|403|404|5\d{2})\b/)?.[1]
   if (status === '401') return 'Authentication required (HTTP 401).'
-  if (status === '403') return 'The current token cannot read this source (HTTP 403).'
+  if (status === '403') {
+    return isManaged
+      ? '目前帳號角色未獲授權存取此來源（需於 Control Plane → 帳號與權限 另授敏感權限）。'
+      : 'The current token cannot read this source (HTTP 403).'
+  }
   if (status === '404') return 'Source unavailable on this AgentOS (HTTP 404).'
   if (status === '503') return 'Source temporarily unavailable or unconfigured (HTTP 503).'
   return message
@@ -97,15 +101,29 @@ function sourceError(message: string) {
 
 function SourceNotice({ source, label }: { source: Source<unknown>; label: string }) {
   const offline = useStore((state) => state.agentOSOffline)
+  const selectedEndpoint = useStore((state) => state.selectedEndpoint)
+  const isManaged = selectedEndpoint.includes('/api/control-plane/v1/runtimes/')
   if (source.loading) return <p role="status" className="text-sm text-muted">Loading {label}…</p>
   if (!source.error) return null
   if (offline && !/\b(?:401|403|404|5\d{2})\b/.test(source.error)) return null
+  const isRbacRestricted = isManaged && /\b403\b|未獲授權|敏感權限/.test(source.error)
   return (
-    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3">
-      <p className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">{sourceError(source.error)}</p>
-      <Button type="button" variant="outline" size="sm" onClick={source.refresh} aria-label={`Retry ${label}`}>
-        <RefreshCw aria-hidden="true" className="size-3.5" /> Retry
-      </Button>
+    <div
+      role="status"
+      className={
+        isRbacRestricted
+          ? 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50/70 p-3'
+          : 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3'
+      }
+    >
+      <p className={`min-w-0 text-xs [overflow-wrap:anywhere] ${isRbacRestricted ? 'text-amber-900' : 'text-destructive'}`}>
+        {sourceError(source.error, isManaged)}
+      </p>
+      {!isRbacRestricted && (
+        <Button type="button" variant="outline" size="sm" onClick={source.refresh} aria-label={`Retry ${label}`}>
+          <RefreshCw aria-hidden="true" className="size-3.5" /> Retry
+        </Button>
+      )}
     </div>
   )
 }
@@ -262,7 +280,11 @@ const Overview = () => {
               <Activity aria-hidden="true" className="size-4 shrink-0 text-brand" />
               <h2 id="overview-deployment" className="font-semibold text-primary">Deployment</h2>
             </div>
-            <span className="break-all font-mono text-xs text-muted">{selectedEndpoint}</span>
+            <span className="break-all font-mono text-xs text-muted">
+              {selectedEndpoint.includes('/api/control-plane/v1/runtimes/')
+                ? 'Managed proxy · Vault credentials'
+                : selectedEndpoint}
+            </span>
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] divide-primary/10 lg:divide-x">
             <DeploymentValue title="AgentOS health" source={health}>

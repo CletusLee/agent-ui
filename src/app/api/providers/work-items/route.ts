@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { enforceManagedLegacyRoute } from '@/lib/server/controlPlane/http'
 import {
   checkProviderServerAuth,
   errorJsonResponse,
@@ -64,6 +65,8 @@ function normalizeWorkItems(raw: unknown, sourceLabel: string): WorkItemSummary[
 }
 
 export async function GET(request: Request) {
+  const blocked = await enforceManagedLegacyRoute(request, 'provider.read')
+  if (blocked) return blocked
   try {
     checkProviderServerAuth(request)
     const incomingUrl = new URL(request.url)

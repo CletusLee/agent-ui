@@ -4,7 +4,7 @@ This project is a modified version of [Agno’s original Agent UI](https://githu
 
 Use one browser tab to switch between AgentOS deployments, chat with agents and teams, inspect workflows, and trace a failed run. This fork adds a **Control Plane** for managing connections, checking operations and comparing configurations across deployments.
 
-[Quick start](#quick-start) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
+[Quick start](#quick-start) · [Managed Control Plane](#managed-control-plane-enterprise-mode) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
 
 Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, or try the built-in demo without a backend. The screenshots use example data.
 
@@ -57,6 +57,39 @@ are specific to the selected connection.
 Geist and DM Mono are bundled with the frontend. If a local font cannot load or
 does not contain a character, the browser uses the configured system font
 fallbacks, including Traditional Chinese fonts where installed.
+
+## Managed Control Plane (Enterprise Mode)
+
+Agent UI ships as one Next.js application supporting two deployment-controlled modes via `CONTROL_PLANE_MODE`:
+
+| Mode | Required Services | Behavior |
+| --- | --- | --- |
+| **`direct` (default)** | Agent UI frontend only (zero DB, zero Vault, zero AgentOS required) | No login wall, zero `/api/control-plane/v1/*` requests (routes return `404`), browser connects directly to user-managed AgentOS URLs. |
+| **`managed`** | Agent UI + PostgreSQL (`agent_control_plane`) + HashiCorp Vault (AppRole dynamic DB leases + on-demand KV tokens) | Retains all 9 existing workspaces (`Overview`, `Chat`, `Workflows`, `Runs`, `Agents`, `Tools`, `Data`, `Observe`, `System`) routed through the RBAC-enforced Managed proxy, and adds enterprise tabs in **Control Plane**. |
+
+### Key Capabilities
+- **Authentication & Sessions**: One-time restricted CLI (`scripts/cp-bootstrap-admin.mjs`) creates the first Platform Admin with salted **Argon2id** hashes (no hardcoded default password, no public signup; normal restarts require zero admin or static DB passwords). Includes login rate limiting (`429`), `HttpOnly`/`SameSite=Lax` session cookies, CSRF protection, cross-tab logout sync, and pluggable `AuthProvider` / `AuthzProvider` interfaces for enterprise SSO & policy engines.
+- **PostgreSQL & Vault Isolation**: Versioned migrations (`scripts/cp-migrate.mjs`, `db/migrations/`) with separated `cp_migrator` / `cp_app` / `agno_app` roles (no superuser). Vault issues short-lived dynamic PostgreSQL leases and reads upstream AgentOS tokens on-demand only after authorization. Unused optional integrations (Grafana/Tempo, ELK/Loki, Langfuse, Git/Jira, SMTP/Webhook) are never probed on page load.
+- **5 Fixed Roles & 12 Default-Deny Sensitive Actions**: `Platform Admin`, `Team Admin`, `Developer`, `Operator`, `Viewer` scoped by team, environment (`DEV`/`UAT`/`PROD`), and per-runtime overrides. Sensitive operations (`agent.instructions.read`, `session.read.*`, `trace.read`, `trace.payload.read`, `knowledge.*`, `memory.*`, `data.export`, `approval.decide`) are default-deny and granted explicitly per scope.
+- **Multi-AgentOS Registry & Managed Proxy**: Approved server-side endpoint & credential references (`service_account` or `per_team`), optimistic concurrency (`409` on stale revision), 3-step checks (`/health` → `/info` → `/config`), prompt/trace redaction, and upstream `401` isolation.
+
+### Control Plane Screenshots (Managed Mode)
+
+#### Managed Login
+![Managed Control Plane login screen](docs/screenshots/managed/managed-login.png)
+
+#### Multi-AgentOS Management (3.2.1 & 2.9.0)
+![Control Plane AgentOS Management showing Factory DEV 3.2.1 and Native UAT 2.9.0](docs/screenshots/managed/managed-fleet.png)
+
+*Selecting a runtime in **AgentOS 管理** or the header/sidebar switcher routes all 9 workspaces through the Managed RBAC proxy with Vault credentials.*
+
+#### Accounts, Teams & Role Bindings
+![Control Plane Accounts and Permissions management](docs/screenshots/managed/managed-access.png)
+
+#### Sanitized Audit Log & Service Configuration
+| Audit Events (`操作紀錄`) | Service Status (`服務設定`) |
+| --- | --- |
+| ![Control Plane Audit Events](docs/screenshots/managed/managed-audit.png) | ![Control Plane Services Status](docs/screenshots/managed/managed-services.png) |
 
 ## Quick start
 

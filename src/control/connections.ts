@@ -36,6 +36,7 @@ export type Extension = (typeof extensions)[number]
 export type Connection = Profile & {
   extensions?: Extension[]
   anonymous?: boolean
+  managed?: boolean
   token: string
   revision: number
   checks: Checks

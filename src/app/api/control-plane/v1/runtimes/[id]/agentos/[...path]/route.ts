@@ -1,0 +1,280 @@
+import { emitAuditEvent } from '@/lib/server/controlPlane/audit'
+import { cpDb } from '@/lib/server/controlPlane/db'
+import {
+  cpError,
+  handleControlPlaneError,
+  newRequestId,
+  requireAuthenticated
+} from '@/lib/server/controlPlane/http'
+import {
+  findApprovedEndpoint,
+  mapAgentOSProxyRoute,
+  redactAgentInstructions,
+  redactTracePayloads,
+  resolveRuntimeCredential,
+  type RuntimeRow
+} from '@/lib/server/controlPlane/runtimes'
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
+
+type RouteContext = { params: Promise<{ id: string; path: string[] }> }
+
+async function handleProxy(request: Request, context: RouteContext): Promise<Response> {
+  const requestId = newRequestId()
+  const method = request.method.toUpperCase()
+  const isWrite = method !== 'GET' && method !== 'HEAD'
+  const authResult = await requireAuthenticated(request, requestId, { requireCsrf: isWrite })
+  if (!authResult.ok) return authResult.response
+
+  try {
+    const { principal, authz } = authResult
+    const { id, path } = await context.params
+
+    if (!path?.length || path.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) {
+      return cpError(400, 'invalid_path', requestId)
+    }
+
+    const row = (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1`, [id])).rows[0]
+    if (!row) return cpError(404, 'not_found', requestId)
+
+    const perms = await authz.getRuntimePermissions(principal, {
+      id: row.id,
+      teamId: row.team_id,
+      environment: row.environment
+    })
+    if (!perms.effectiveRoles.length && !perms.conflict) {
+      return cpError(404, 'not_found', requestId)
+    }
+
+    if (!row.enabled) {
+      return cpError(409, 'runtime_disabled', requestId)
+    }
+
+    // Optional revision guard header for run submissions (MGD-07b)
+    const expectedRevHeader = request.headers.get('x-runtime-revision')
+    if (expectedRevHeader !== null && Number(expectedRevHeader) !== row.revision) {
+      return cpError(409, 'revision_conflict', requestId, { currentRevision: row.revision })
+    }
+
+    const routePolicy = mapAgentOSProxyRoute(method, path)
+    if (!routePolicy) {
+      await emitAuditEvent({
+        actorId: principal.id,
+        actorName: principal.displayName,
+        teamId: row.team_id,
+        action: 'proxy.unmapped_route',
+        resourceType: 'runtime',
+        resourceId: row.id,
+        result: 'deny',
+        requestId,
+        metadata: { method, segment0: path[0] }
+      })
+      return cpError(403, 'route_not_allowed', requestId)
+    }
+
+    const resource = {
+      type: 'runtime' as const,
+      id: row.id,
+      runtimeId: row.id,
+      teamId: row.team_id,
+      environment: row.environment
+    }
+
+    const baseDecision = await authz.authorize(principal, routePolicy.action, resource)
+    if (!baseDecision.allow) {
+      await emitAuditEvent({
+        actorId: principal.id,
+        actorName: principal.displayName,
+        teamId: row.team_id,
+        action: routePolicy.action,
+        resourceType: 'runtime',
+        resourceId: row.id,
+        result: 'deny',
+        requestId,
+        metadata: { reason: baseDecision.reasonCode }
+      })
+      return cpError(403, baseDecision.reasonCode, requestId)
+    }
+
+    let sessionScopeMode: 'all' | 'team' | 'own' | null = null
+    if (routePolicy.sensitiveAny?.length) {
+      for (const sAct of ['session.read.all', 'session.read.team', 'session.read.own'] as const) {
+        if (!routePolicy.sensitiveAny.includes(sAct)) continue
+        const sDec = await authz.authorize(principal, sAct, resource)
+        if (sDec.allow) {
+          sessionScopeMode = sAct === 'session.read.all' ? 'all' : sAct === 'session.read.team' ? 'team' : 'own'
+          break
+        }
+      }
+      if (!sessionScopeMode) {
+        await emitAuditEvent({
+          actorId: principal.id,
+          actorName: principal.displayName,
+          teamId: row.team_id,
+          action: 'session.read',
+          resourceType: 'runtime',
+          resourceId: row.id,
+          result: 'deny',
+          requestId
+        })
+        return cpError(403, 'sensitive_action_denied', requestId)
+      }
+    }
+
+    const ep = findApprovedEndpoint(row.endpoint_id, row.environment, row.team_id)
+    if (!ep) return cpError(503, 'endpoint_not_configured', requestId)
+
+    const summary = await authz.getUserSummary(principal)
+    const cred = await resolveRuntimeCredential(row, principal, summary.isPlatformAdmin)
+    if (!cred.ok) {
+      return cpError(503, cred.code, requestId)
+    }
+
+    const incomingUrl = new URL(request.url)
+    const upstreamUrl = new URL(ep.baseUrl)
+    const basePath = upstreamUrl.pathname.replace(/\/+$/, '')
+    const encodedPath = path.map((seg) => encodeURIComponent(seg)).join('/')
+    upstreamUrl.pathname = `${basePath}/${encodedPath}`
+
+    // Copy query params safely; enforce user_id scoping for own-session reads (MGD-07 / MGD-07a).
+    const searchParams = new URLSearchParams(incomingUrl.search)
+    if (routePolicy.sessionScopeCheck && sessionScopeMode === 'own') {
+      // Never trust client-supplied user_id; always bind to authenticated principal.
+      searchParams.set('user_id', principal.id)
+    } else if (routePolicy.sessionScopeCheck && sessionScopeMode === 'team') {
+      // Upstream AgentOS does not natively isolate by enterprise team_id unless user_id is scoped.
+      // Only allow team-wide session read if upstream isolation is explicitly declared or fallback to own.
+      if (process.env.CONTROL_PLANE_UPSTREAM_TEAM_SCOPE !== 'true') {
+        searchParams.set('user_id', principal.id)
+      }
+    }
+    upstreamUrl.search = searchParams.toString()
+
+    // MGD-07: Never forward browser Authorization or Cookie headers.
+    const headers = new Headers()
+    for (const hName of ['accept', 'content-type']) {
+      const val = request.headers.get(hName)
+      if (val) headers.set(hName, val)
+    }
+    if (cred.token) {
+      headers.set('Authorization', `Bearer ${cred.token}`)
+    }
+
+    let body: BodyInit | undefined
+    if (method === 'POST' || method === 'PATCH') {
+      const contentType = request.headers.get('content-type') || ''
+      if (routePolicy.action === 'runtime.run' && contentType.includes('multipart/form-data')) {
+        // Inject authenticated user_id into multipart run payload so upstream isolates private sessions!
+        const form = await request.formData()
+        form.set('user_id', principal.id)
+        headers.delete('content-type') // Let fetch generate multipart boundary
+        body = form
+      } else if (
+        routePolicy.action === 'runtime.run' &&
+        contentType.includes('application/x-www-form-urlencoded')
+      ) {
+        const text = await request.text()
+        const formParams = new URLSearchParams(text)
+        formParams.set('user_id', principal.id)
+        body = formParams.toString()
+      } else {
+        body = await request.arrayBuffer()
+      }
+    }
+
+    let upstream: Response
+    try {
+      upstream = await fetch(upstreamUrl, {
+        method,
+        headers,
+        body,
+        cache: 'no-store',
+        redirect: 'manual', // MGD-07: Never follow redirects!
+        signal: request.signal
+      })
+    } catch {
+      return cpError(502, 'upstream_unreachable', requestId)
+    }
+
+    // MGD-07: Block upstream redirects from leaking or escaping allowlist.
+    if (upstream.status >= 300 && upstream.status < 400) {
+      await upstream.body?.cancel()
+      return cpError(502, 'upstream_redirect_blocked', requestId)
+    }
+
+    // MGD-07: Distinguish upstream 401 from platform 401 so platform login is NOT cleared!
+    if (upstream.status === 401) {
+      await upstream.body?.cancel()
+      return cpError(502, 'upstream_unauthorized', requestId, {
+        source: 'upstream',
+        upstreamStatus: 401
+      })
+    }
+
+    if (routePolicy.action === 'runtime.run' || isWrite) {
+      await emitAuditEvent({
+        actorId: principal.id,
+        actorName: principal.displayName,
+        teamId: row.team_id,
+        action: routePolicy.action,
+        resourceType: 'runtime',
+        resourceId: row.id,
+        result: upstream.ok ? 'allow' : 'error',
+        requestId,
+        metadata: { method, upstreamStatus: upstream.status }
+      })
+    }
+
+    const respContentType = upstream.headers.get('content-type') || ''
+    const outHeaders = new Headers()
+    outHeaders.set('Cache-Control', 'no-store')
+    if (respContentType) outHeaders.set('Content-Type', respContentType)
+    const retryAfter = upstream.headers.get('retry-after')
+    if (retryAfter) outHeaders.set('Retry-After', retryAfter)
+
+    // Preserve SSE streams directly without buffering.
+    if (respContentType.includes('text/event-stream')) {
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: outHeaders
+      })
+    }
+
+    // Redact sensitive fields in JSON responses when user lacks sensitive grants.
+    if (upstream.ok && respContentType.includes('application/json')) {
+      const needsInstructionRedact =
+        routePolicy.redactInstructions &&
+        !(await authz.authorize(principal, 'agent.instructions.read', resource)).allow
+      const needsTracePayloadRedact =
+        routePolicy.redactTracePayloads &&
+        !(await authz.authorize(principal, 'trace.payload.read', resource)).allow
+
+      if (needsInstructionRedact || needsTracePayloadRedact) {
+        const json = await upstream.json().catch(() => null)
+        if (json !== null) {
+          let sanitized = json
+          if (needsInstructionRedact) sanitized = redactAgentInstructions(sanitized)
+          if (needsTracePayloadRedact) sanitized = redactTracePayloads(sanitized)
+          return new Response(JSON.stringify(sanitized), {
+            status: upstream.status,
+            headers: outHeaders
+          })
+        }
+      }
+    }
+
+    // Preserve optional service 503 semantics (e.g., Queue not configured), while stripping raw 5xx internal details on unknown errors.
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: outHeaders
+    })
+  } catch (err) {
+    return handleControlPlaneError(err, requestId)
+  }
+}
+
+export const GET = handleProxy
+export const POST = handleProxy
+export const PATCH = handleProxy
+export const DELETE = handleProxy

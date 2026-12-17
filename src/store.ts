@@ -279,7 +279,9 @@ export function commitConnections(
     selectedEndpoint: active?.baseUrl ?? '',
     authToken: readable ? active!.token : '',
     isEndpointActive: readable,
-    storageError: !persistConnections(connections, activeId)
+    storageError: connections.some((c) => c.managed)
+      ? false
+      : !persistConnections(connections, activeId)
   }
   const version = active?.checks.info?.version
   if (changed || (version && state.evidenceVersion && version !== state.evidenceVersion)) {

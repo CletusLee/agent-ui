@@ -41,6 +41,7 @@ import {
 } from '@/providers/store'
 import { Dialog, EnvironmentBadge, Status } from './Controls'
 import Editor from './Editor'
+import { useManaged } from '@/components/managed/ManagedContext'
 
 type Action = 'switch' | 'remove' | 'clear' | 'all'
 type Decision = {
@@ -134,12 +135,13 @@ function Confirmation({
 }
 
 function useRouteGuard() {
+  const { mode } = useManaged()
   const params = useSearchParams()
   const scope = useStore((s) => s.cursorScope)
   const fence = useStore((s) => s.routeFence)
   const blocked = useStore((s) => s.blockedView)
   useEffect(() => {
-    hydrateConnections()
+    if (mode !== 'managed') hydrateConnections()
     hydrateProviderStore()
     const onHistory = (event: PopStateEvent) => {
       const state = useStore.getState()
@@ -164,7 +166,7 @@ function useRouteGuard() {
     }
     window.addEventListener('popstate', onHistory, true)
     return () => window.removeEventListener('popstate', onHistory, true)
-  }, [])
+  }, [mode])
   useEffect(() => {
     if (params.toString() !== new URLSearchParams(location.search).toString())
       return
@@ -374,6 +376,7 @@ export function Switcher({
   sidebar?: boolean
   onManage?: () => void
 }) {
+  const { mode } = useManaged()
   const { active, edit, choose } = useConnections()
   const connections = useStore((s) => s.connections)
   const [anchor, setAnchor] = useState<HTMLButtonElement>()
@@ -407,7 +410,9 @@ export function Switcher({
         <span className="min-w-0 flex-1 truncate text-left">
           {active?.name || 'Select AgentOS'}
           {sidebar && active && (
-            <code className="block truncate text-[10px]">{active.baseUrl}</code>
+            <code className="block truncate text-[10px]">
+              {active.managed ? `Managed · ${active.environment}` : active.baseUrl}
+            </code>
           )}
         </span>
         {!sidebar && active && <EnvironmentBadge env={active.environment} />}
@@ -428,20 +433,24 @@ export function Switcher({
                 <span className="min-w-0 flex-1">
                   <strong>{row.name}</strong>{' '}
                   <EnvironmentBadge env={row.environment} />
-                  <code className="block">{row.baseUrl}</code>
+                  <code className="block">
+                    {row.managed ? 'Managed proxy (Vault)' : row.baseUrl}
+                  </code>
                 </span>
                 <Status row={row} active={row.id === active?.id} />
               </button>
             ))}
-            <button
-              onClick={() => {
-                close()
-                edit()
-              }}
-            >
-              <Plus />
-              Add AgentOS
-            </button>
+            {mode !== 'managed' && (
+              <button
+                onClick={() => {
+                  close()
+                  edit()
+                }}
+              >
+                <Plus />
+                Add AgentOS
+              </button>
+            )}
             <Link
               href="/?view=control"
               onClick={() => {
@@ -450,7 +459,7 @@ export function Switcher({
               }}
             >
               <Network />
-              Manage connections
+              {mode === 'managed' ? 'AgentOS 管理' : 'Manage connections'}
             </Link>
           </div>
         </Dialog>

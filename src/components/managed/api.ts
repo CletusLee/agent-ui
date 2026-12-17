@@ -95,7 +95,61 @@ export type ManagedRuntimeListResponse = {
     needsCheck: number
     disabled: number
   }
+  pagination?: {
+    page: number
+    pageSize: number
+    totalItems: number
+    totalPages: number
+  }
   items: ManagedRuntime[]
+}
+
+export type FleetOpsApprovals = {
+  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'error' | 'skipped'
+  pendingCount: number | null
+}
+
+export type FleetOpsQueue = {
+  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'error' | 'skipped'
+  queuedCount: number | null
+  oldestAgeSeconds: number | null
+}
+
+export type FleetSummaryItem = {
+  runtimeId: string
+  name: string
+  environment: 'DEV' | 'UAT' | 'PROD'
+  teamId: string
+  teamName: string
+  health: 'available' | 'offline' | 'unauthorized' | 'missing_credential' | 'error' | 'unchecked'
+  version: string | null
+  checkedAt: string | null
+  stale: boolean
+  ops: {
+    approvals: FleetOpsApprovals
+    queue: FleetOpsQueue
+  }
+  reasonCode: string | null
+}
+
+export type FleetSummaryResponse = {
+  generatedAt: string
+  totals: {
+    authorizedEnabled: number
+    reported: number
+    healthy: number
+    attention: number
+    pendingApprovals: {
+      count: number | null
+      reportedRuntimes: number
+    }
+    queuedJobs: {
+      count: number | null
+      reportedRuntimes: number
+      notConfiguredRuntimes: number
+    }
+  }
+  items: FleetSummaryItem[]
 }
 
 export type RuntimeOptionsResponse = {

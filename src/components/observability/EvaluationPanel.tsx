@@ -46,14 +46,24 @@ const formatValue = (value: unknown) => {
   return JSON.stringify(value, null, 2) ?? 'Not returned'
 }
 
-const ErrorPanel = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
-  <div className="min-w-0 rounded-xl border border-destructive/20 bg-destructive/5 p-4">
-    <p className="break-words text-sm text-destructive">{message}</p>
-    <Button type="button" variant="outline" size="sm" onClick={onRetry} className="mt-3">
-      <RefreshCw className="size-3.5" /> Retry
-    </Button>
-  </div>
-)
+const isRbac403Message = (msg: string) =>
+  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
+
+const ErrorPanel = ({ message, onRetry }: { message: string; onRetry: () => void }) =>
+  isRbac403Message(message) ? (
+    <div className="min-w-0 rounded-xl border border-amber-300 bg-amber-50 p-4">
+      <p className="break-words text-sm text-amber-900">
+        目前帳號角色未獲授權讀取此連線的評測紀錄（HTTP 403 權限受限）。
+      </p>
+    </div>
+  ) : (
+    <div className="min-w-0 rounded-xl border border-destructive/20 bg-destructive/5 p-4">
+      <p className="break-words text-sm text-destructive">{message}</p>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry} className="mt-3">
+        <RefreshCw className="size-3.5" /> Retry
+      </Button>
+    </div>
+  )
 
 const JsonDetails = ({ label, value }: { label: string; value: unknown }) => (
   <details className="min-w-0 rounded-lg border border-primary/10 bg-background">

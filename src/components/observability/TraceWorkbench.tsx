@@ -878,16 +878,22 @@ export default function TraceWorkbench(p: Props) {
         </span>}
         {!canReadStats && caps.visible('traceStats') && <span>{caps.reason('traceStats')}</span>}
         {canReadStats && p.statsError && (
-          <span role="status" className="min-w-0 break-words text-destructive">
-            Session 統計失敗 · {p.statsError}{' '}
-            <button
-              type="button"
-              className="underline"
-              onClick={p.onRetryStats}
-            >
-              Retry session stats
-            </button>
-          </span>
+          /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(p.statsError) ? (
+            <span role="status" className="min-w-0 break-words text-amber-800">
+              Session 統計權限受限（需 trace.read 敏感權限）
+            </span>
+          ) : (
+            <span role="status" className="min-w-0 break-words text-destructive">
+              Session 統計失敗 · {p.statsError}{' '}
+              <button
+                type="button"
+                className="underline"
+                onClick={p.onRetryStats}
+              >
+                Retry session stats
+              </button>
+            </span>
+          )
         )}
         {filters.map(([key, value]) => (
           <button
@@ -935,15 +941,24 @@ export default function TraceWorkbench(p: Props) {
                 載入中…
               </p>
             ) : p.error ? (
-              <div
-                role="alert"
-                className="break-words p-3 text-xs text-destructive"
-              >
-                {p.error}{' '}
-                <button type="button" className={button} onClick={p.onRetry}>
-                  Retry
-                </button>
-              </div>
+              /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(p.error) ? (
+                <div
+                  role="status"
+                  className="m-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+                >
+                  目前帳號角色未獲授權讀取此連線的 Traces（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 trace.read 權限）。
+                </div>
+              ) : (
+                <div
+                  role="alert"
+                  className="break-words p-3 text-xs text-destructive"
+                >
+                  {p.error}{' '}
+                  <button type="button" className={button} onClick={p.onRetry}>
+                    Retry
+                  </button>
+                </div>
+              )
             ) : traces.length ? (
               <ul className="min-w-0 divide-y divide-border">
                 {traces.map((trace, index) => {

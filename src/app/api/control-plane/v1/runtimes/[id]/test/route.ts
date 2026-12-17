@@ -1,5 +1,6 @@
 import { emitAuditEvent } from '@/lib/server/controlPlane/audit'
 import { cpDb } from '@/lib/server/controlPlane/db'
+import { invalidateFleetCache } from '@/lib/server/controlPlane/fleet'
 import {
   cpError,
   cpJson,
@@ -80,6 +81,8 @@ export async function POST(request: Request, context: RouteContext) {
         row.revision
       ]
     )
+
+    invalidateFleetCache(row.id)
 
     await emitAuditEvent({
       actorId: principal.id,

@@ -148,8 +148,9 @@
 
   .agent-ui-topbar {
     min-height: 44px;
-    gap: 8px;
-    padding-inline: 10px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 6px 10px;
   }
 
   .agent-ui-topbar .agent-ui-context {

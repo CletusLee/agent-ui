@@ -1,5 +1,6 @@
 import { emitAuditEvent } from '@/lib/server/controlPlane/audit'
 import { cpDb } from '@/lib/server/controlPlane/db'
+import { invalidateFleetCache } from '@/lib/server/controlPlane/fleet'
 import {
   cpError,
   cpJson,
@@ -220,6 +221,8 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     if (!upd.rows[0]) return cpError(409, 'revision_conflict', requestId)
 
+    invalidateFleetCache(id)
+
     await emitAuditEvent({
       actorId: principal.id,
       actorName: principal.displayName,
@@ -306,6 +309,8 @@ export async function DELETE(request: Request, context: RouteContext) {
       expectedRevision
     ])
     if (del.rowCount === 0) return cpError(409, 'revision_conflict', requestId)
+
+    invalidateFleetCache(id)
 
     await emitAuditEvent({
       actorId: principal.id,

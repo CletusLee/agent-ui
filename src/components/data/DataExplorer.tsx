@@ -113,26 +113,40 @@ const JsonDetails = ({ label, value }: { label: string; value: unknown }) => (
   </details>
 )
 
+const isRbac403Message = (msg: string) =>
+  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
+
 const ErrorPanel = ({
   message,
   onRetry
 }: {
   message: string
   onRetry: () => void
-}) => (
-  <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-5">
-    <p className="break-words text-sm text-destructive">{message}</p>
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={onRetry}
-      className="mt-3"
-    >
-      Retry
-    </Button>
-  </div>
-)
+}) => {
+  if (isRbac403Message(message)) {
+    return (
+      <div className="rounded-xl border border-amber-300 bg-amber-50 p-5">
+        <p className="break-words text-sm text-amber-900">
+          目前帳號角色未獲授權存取此連線的資料集（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 knowledge.read / memory.read 權限）。
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-5">
+      <p className="break-words text-sm text-destructive">{message}</p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={onRetry}
+        className="mt-3"
+      >
+        Retry
+      </Button>
+    </div>
+  )
+}
 
 const RecordCollection = ({
   title,

@@ -121,24 +121,42 @@ const StatusBadge = ({ status }: { status?: string }) => (
   </span>
 )
 
+const isRbac403Message = (msg: string) =>
+  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
+
 const ErrorState = ({
   message,
   onRetry
 }: {
   message: string
   onRetry: () => void
-}) => (
-  <div className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4">
-    <div className="flex min-w-0 items-start gap-2 text-sm text-destructive">
-      <AlertCircle className="mt-0.5 size-4 shrink-0" />
-      <span className="break-words">{message}</span>
+}) => {
+  const rbacRestricted = isRbac403Message(message)
+  if (rbacRestricted) {
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-4">
+        <div className="flex min-w-0 items-start gap-2 text-sm text-amber-900">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+          <span className="break-words">
+            目前帳號角色未獲授權讀取此連線的 Session／Run（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 session.read 權限）。
+          </span>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4">
+      <div className="flex min-w-0 items-start gap-2 text-sm text-destructive">
+        <AlertCircle className="mt-0.5 size-4 shrink-0" />
+        <span className="break-words">{message}</span>
+      </div>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        <RefreshCw className="size-3.5" />
+        Retry
+      </Button>
     </div>
-    <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-      <RefreshCw className="size-3.5" />
-      Retry
-    </Button>
-  </div>
-)
+  )
+}
 
 const JsonDisclosure = ({
   label,

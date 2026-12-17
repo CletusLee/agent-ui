@@ -114,6 +114,13 @@ export interface AuthProvider {
   authenticate(request: Request): Promise<Principal | null>
 }
 
+export type RuntimePermissionsResult = {
+  effectiveRoles: FixedRole[]
+  allowedActions: string[]
+  conflict: boolean
+  restrictionReasons: Record<string, string>
+}
+
 export interface AuthzProvider {
   readonly kind: 'postgres' | 'enterprise_stub'
   isLocalManaged(): boolean
@@ -126,10 +133,9 @@ export interface AuthzProvider {
   getRuntimePermissions(
     principal: Principal,
     runtime: { id: string; teamId: string; environment: RuntimeEnvironment }
-  ): Promise<{
-    effectiveRoles: FixedRole[]
-    allowedActions: string[]
-    conflict: boolean
-    restrictionReasons: Record<string, string>
-  }>
+  ): Promise<RuntimePermissionsResult>
+  getRuntimePermissionsBatch?(
+    principal: Principal,
+    runtimes: { id: string; teamId: string; environment: RuntimeEnvironment }[]
+  ): Promise<Map<string, RuntimePermissionsResult>>
 }

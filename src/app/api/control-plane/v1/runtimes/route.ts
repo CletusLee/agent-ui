@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { emitAuditEvent } from '@/lib/server/controlPlane/audit'
 import { cpDb } from '@/lib/server/controlPlane/db'
+import { invalidateFleetCache } from '@/lib/server/controlPlane/fleet'
 import {
   cpError,
   cpJson,
@@ -8,6 +9,7 @@ import {
   newRequestId,
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
+import { resolveRuntimePermissionsBatch } from '@/lib/server/controlPlane/providers'
 import {
   findApprovedCredential,
   findApprovedEndpoint,
@@ -18,6 +20,48 @@ import type { RuntimeEnvironment } from '@/lib/server/controlPlane/types'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+type RuntimeSortMode = 'fault_first' | 'environment' | 'name' | 'checked_at'
+
+const ENV_RANK: Record<RuntimeEnvironment, number> = {
+  PROD: 0,
+  UAT: 1,
+  DEV: 2
+}
+
+const VALID_SORT_MODES = new Set<string>(['fault_first', 'environment', 'name', 'checked_at'])
+const VALID_HEALTH_FILTERS = new Set<string>([
+  'available',
+  'needs_check',
+  'offline',
+  'error',
+  'unauthorized',
+  'missing_credential',
+  'unchecked',
+  'disabled'
+])
+
+function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
+  if (!raw || raw.trim() === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(n)))
+}
+
+function getFaultFirstTier(item: { enabled: boolean; health: string }): number {
+  if (!item.enabled || item.health === 'disabled') return 3
+  if (
+    item.health === 'offline' ||
+    item.health === 'error' ||
+    item.health === 'unauthorized' ||
+    item.health === 'missing_credential'
+  ) {
+    return 0
+  }
+  if (item.health === 'available') return 2
+  // unchecked (or any other non-available enabled status)
+  return 1
+}
+
 export async function GET(request: Request) {
   const requestId = newRequestId()
   const authResult = await requireAuthenticated(request, requestId)
@@ -26,8 +70,26 @@ export async function GET(request: Request) {
   try {
     const { principal, authz } = authResult
     const url = new URL(request.url)
-    const envFilter = url.searchParams.get('environment')?.toUpperCase() || null
+
+    const envRaw = url.searchParams.get('environment')?.trim().toUpperCase() || null
+    const envFilter = envRaw && ['DEV', 'UAT', 'PROD'].includes(envRaw) ? (envRaw as RuntimeEnvironment) : null
+    const teamIdFilter = url.searchParams.get('teamId')?.trim() || null
+    const healthRaw = url.searchParams.get('health')?.trim().toLowerCase() || null
+    const healthFilter = healthRaw && VALID_HEALTH_FILTERS.has(healthRaw) ? healthRaw : null
     const search = (url.searchParams.get('q') || '').trim().toLowerCase()
+
+    const sortRaw = url.searchParams.get('sort')?.trim().toLowerCase() || 'fault_first'
+    const sort: RuntimeSortMode = VALID_SORT_MODES.has(sortRaw)
+      ? (sortRaw as RuntimeSortMode)
+      : 'fault_first'
+
+    const hasPage = url.searchParams.has('page')
+    const hasPageSize = url.searchParams.has('pageSize')
+    const page = parsePositiveInt(url.searchParams.get('page'), 1, 1, 100000)
+    // Preserve backward compatibility for non-paginated callers (e.g. switcher projection) when neither param is passed,
+    // while defaulting to 25 when paginating explicitly.
+    const defaultPageSize = !hasPage && !hasPageSize ? 100 : 25
+    const pageSize = parsePositiveInt(url.searchParams.get('pageSize'), defaultPageSize, 1, 100)
 
     const rowsRes = await cpDb.query<RuntimeRow & { team_name: string }>(
       `SELECT r.*, t.name AS team_name
@@ -36,16 +98,38 @@ export async function GET(request: Request) {
        ORDER BY r.environment ASC, r.name ASC`
     )
 
-    // MGD-06 / MGD-08a: Authorize FIRST, then filter and compute summary counts.
-    const authorizedItems = []
-    for (const row of rowsRes.rows) {
-      const perms = await authz.getRuntimePermissions(principal, {
+    // FLT-01: Batch-resolve permissions in a single query / controlled batch (zero N+1).
+    const permsMap = await resolveRuntimePermissionsBatch(
+      authz,
+      principal,
+      rowsRes.rows.map((row) => ({
         id: row.id,
         teamId: row.team_id,
         environment: row.environment
-      })
-      if (!perms.effectiveRoles.length && !perms.conflict) continue
+      }))
+    )
+
+    // MGD-06 / MGD-08a / FLT-01: Authorize FIRST, then filter, then compute summary, then sort & slice page.
+    const authorizedItems = []
+    for (const row of rowsRes.rows) {
+      const perms = permsMap.get(row.id)
+      if (!perms || (!perms.effectiveRoles.length && !perms.conflict)) continue
+
+      const effectiveHealth = row.enabled ? row.health_status : 'disabled'
+
       if (envFilter && row.environment !== envFilter) continue
+      if (teamIdFilter && row.team_id !== teamIdFilter) continue
+      if (healthFilter) {
+        if (healthFilter === 'disabled') {
+          if (row.enabled) continue
+        } else if (healthFilter === 'needs_check') {
+          if (!row.enabled || effectiveHealth === 'available') continue
+        } else if (healthFilter === 'available') {
+          if (!row.enabled || effectiveHealth !== 'available') continue
+        } else {
+          if (!row.enabled || effectiveHealth !== healthFilter) continue
+        }
+      }
       if (search && !row.name.toLowerCase().includes(search) && !row.team_name.toLowerCase().includes(search)) {
         continue
       }
@@ -61,7 +145,7 @@ export async function GET(request: Request) {
         credentialId: row.credential_id,
         teamCredentials: row.team_credentials ?? {},
         enabled: row.enabled,
-        health: row.enabled ? row.health_status : 'disabled',
+        health: effectiveHealth,
         version: row.version,
         capabilities: row.capabilities ?? {},
         checkedAt:
@@ -77,15 +161,47 @@ export async function GET(request: Request) {
       })
     }
 
-    // MGD-08a exact invariant: visible = available + needsCheck + disabled
+    // MGD-08a exact invariant: visible = available + needsCheck + disabled (computed over ALL matching authorized runtimes)
     const visible = authorizedItems.length
     const disabled = authorizedItems.filter((x) => !x.enabled).length
     const available = authorizedItems.filter((x) => x.enabled && x.health === 'available').length
     const needsCheck = authorizedItems.filter((x) => x.enabled && x.health !== 'available').length
 
+    // Sort matching authorized runtimes before slicing page
+    authorizedItems.sort((a, b) => {
+      if (sort === 'fault_first') {
+        const tierDiff = getFaultFirstTier(a) - getFaultFirstTier(b)
+        if (tierDiff !== 0) return tierDiff
+        const envDiff = (ENV_RANK[a.environment] ?? 9) - (ENV_RANK[b.environment] ?? 9)
+        if (envDiff !== 0) return envDiff
+        return a.name.localeCompare(b.name)
+      }
+      if (sort === 'environment') {
+        const envDiff = (ENV_RANK[a.environment] ?? 9) - (ENV_RANK[b.environment] ?? 9)
+        if (envDiff !== 0) return envDiff
+        return a.name.localeCompare(b.name)
+      }
+      if (sort === 'name') {
+        return a.name.localeCompare(b.name)
+      }
+      // checked_at: most recent first, null last
+      const aTs = a.checkedAt ? Date.parse(a.checkedAt) : -1
+      const bTs = b.checkedAt ? Date.parse(b.checkedAt) : -1
+      const aVal = Number.isFinite(aTs) ? aTs : -1
+      const bVal = Number.isFinite(bTs) ? bTs : -1
+      if (aVal !== bVal) return bVal - aVal
+      return a.name.localeCompare(b.name)
+    })
+
+    const totalItems = authorizedItems.length
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+    const startIndex = (page - 1) * pageSize
+    const items = authorizedItems.slice(startIndex, startIndex + pageSize)
+
     return cpJson({
       summary: { visible, available, needsCheck, disabled },
-      items: authorizedItems
+      pagination: { page, pageSize, totalItems, totalPages },
+      items
     })
   } catch (err) {
     return handleControlPlaneError(err, requestId)
@@ -179,6 +295,8 @@ export async function POST(request: Request) {
         enabled
       ]
     )
+
+    invalidateFleetCache(id)
 
     await emitAuditEvent({
       actorId: principal.id,

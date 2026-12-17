@@ -2,8 +2,10 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode
 } from 'react'
@@ -12,7 +14,9 @@ import {
   ChevronsUpDown,
   Network,
   Plus,
-  Server
+  Search,
+  Server,
+  Star
 } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -33,8 +37,18 @@ import {
   connectionStatus,
   newId,
   settlePending,
-  type Connection
+  type Connection,
+  type Environment
 } from '@/control/connections'
+import {
+  loadFleetPrefs,
+  MAX_PINNED,
+  prunePrefsIds,
+  recordRecentId,
+  saveFleetPrefs,
+  togglePinnedId,
+  type FleetUserPrefs
+} from '@/control/fleetPrefs'
 import {
   hydrateProviderStore,
   purgeConnectionProviderData
@@ -42,6 +56,18 @@ import {
 import { Dialog, EnvironmentBadge, Status } from './Controls'
 import Editor from './Editor'
 import { useManaged } from '@/components/managed/ManagedContext'
+
+const PREFS_EVENT = 'cp-fleet-prefs-changed'
+
+function scopeFor(mode: 'direct' | 'managed', userId?: string | null): 'direct' | `managed:${string}` {
+  return mode === 'managed' && userId ? `managed:${userId}` : 'direct'
+}
+
+function notifyPrefsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(PREFS_EVENT))
+  }
+}
 
 type Action = 'switch' | 'remove' | 'clear' | 'all'
 type Decision = {
@@ -185,6 +211,20 @@ export default function ConnectionManager({
   children: ReactNode
 }) {
   useRouteGuard()
+  const { mode, session } = useManaged()
+  const prefsScope = scopeFor(mode, session?.user?.id)
+  const recordRecent = useCallback(
+    (id: string) => {
+      if (!id) return
+      const current = loadFleetPrefs(prefsScope)
+      saveFleetPrefs(prefsScope, {
+        ...current,
+        recentIds: recordRecentId(current.recentIds, id)
+      })
+      notifyPrefsChanged()
+    },
+    [prefsScope]
+  )
   const active = useStore((s) =>
     s.connections.find((row) => row.id === s.activeId)
   )
@@ -223,13 +263,16 @@ export default function ConnectionManager({
       : [...connections, saved]
     const nextActive = activate || activeId === row.id ? saved.id : activeId
     commitConnections(rows, nextActive, saved.id, bookmark)
+    if (activate) recordRecent(saved.id)
     setEditor(undefined)
   }
 
   function choose(row: Connection) {
     if (!row.token && (!row.anonymous || connectionStatus(row, false) === 'Token required')) return edit(row, true)
-    if (active?.id === row.id && row.checks.config?.ok)
+    if (active?.id === row.id && row.checks.config?.ok) {
+      recordRecent(row.id)
       return useStore.setState({ blockedView: null })
+    }
     confirm(row, async () => {
       const runner = new CheckRunner()
       const { scope, connections } = useStore.getState()
@@ -376,11 +419,142 @@ export function Switcher({
   sidebar?: boolean
   onManage?: () => void
 }) {
-  const { mode } = useManaged()
+  const { mode, session } = useManaged()
   const { active, edit, choose } = useConnections()
   const connections = useStore((s) => s.connections)
   const [anchor, setAnchor] = useState<HTMLButtonElement>()
-  const close = () => setAnchor(undefined)
+  const [query, setQuery] = useState('')
+  const [envFilter, setEnvFilter] = useState<'ALL' | Environment>('ALL')
+  const [pinNotice, setPinNotice] = useState<string | null>(null)
+  const prefsScope = scopeFor(mode, session?.user?.id)
+  const [prefs, setPrefs] = useState<FleetUserPrefs>(() =>
+    loadFleetPrefs(prefsScope)
+  )
+
+  useEffect(() => {
+    const sync = () => setPrefs(loadFleetPrefs(prefsScope))
+    sync()
+    window.addEventListener(PREFS_EVENT, sync)
+    return () => window.removeEventListener(PREFS_EVENT, sync)
+  }, [prefsScope])
+
+  const envPills: readonly ('ALL' | Environment)[] =
+    mode === 'managed'
+      ? (['ALL', 'PROD', 'UAT', 'DEV'] as const)
+      : (['ALL', 'PROD', 'UAT', 'DEV', 'LOCAL'] as const)
+
+  const close = (restoreFocus = true) => {
+    const prev = anchor
+    setAnchor(undefined)
+    setQuery('')
+    setEnvFilter('ALL')
+    setPinNotice(null)
+    if (restoreFocus && prev) {
+      requestAnimationFrame(() => prev.focus())
+    }
+  }
+
+  const togglePin = (row: Connection) => {
+    const validIds = new Set(connections.map((c) => c.id))
+    const pruned = prunePrefsIds(prefs, validIds)
+    const result = togglePinnedId(pruned.pinnedIds, row.id)
+    if (result.limitReached) {
+      setPinNotice(`Up to ${MAX_PINNED} pinned connections`)
+      return
+    }
+    setPinNotice(null)
+    const next: FleetUserPrefs = { ...pruned, pinnedIds: result.pinnedIds }
+    setPrefs(next)
+    saveFleetPrefs(prefsScope, next)
+    notifyPrefsChanged()
+  }
+
+  const { pinnedRows, recentRows, otherRows, totalMatched } = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const filtered = connections.filter((row) => {
+      if (envFilter !== 'ALL' && row.environment !== envFilter) return false
+      if (!q) return true
+      return (row.name + ' ' + row.environment + ' ' + row.baseUrl)
+        .toLowerCase()
+        .includes(q)
+    })
+    const byId = new Map(filtered.map((row) => [row.id, row]))
+    const pinnedSet = new Set<string>()
+    const pinned: Connection[] = []
+    for (const id of prefs.pinnedIds) {
+      const match = byId.get(id)
+      if (match) {
+        pinned.push(match)
+        pinnedSet.add(id)
+      }
+    }
+    const recentSet = new Set<string>()
+    const recent: Connection[] = []
+    for (const id of prefs.recentIds) {
+      if (pinnedSet.has(id)) continue
+      const match = byId.get(id)
+      if (match) {
+        recent.push(match)
+        recentSet.add(id)
+      }
+    }
+    const others = filtered.filter(
+      (row) => !pinnedSet.has(row.id) && !recentSet.has(row.id)
+    )
+    return {
+      pinnedRows: pinned,
+      recentRows: recent,
+      otherRows: others,
+      totalMatched: filtered.length
+    }
+  }, [connections, query, envFilter, prefs.pinnedIds, prefs.recentIds])
+
+  const pinnedIdSet = useMemo(() => new Set(prefs.pinnedIds), [prefs.pinnedIds])
+
+  const renderItem = (row: Connection) => {
+    const isPinned = pinnedIdSet.has(row.id)
+    const isActive = active?.id === row.id
+    return (
+      <div key={row.id} className="cp-switcher-item">
+        <button
+          type="button"
+          className="cp-switcher-choice"
+          aria-current={isActive ? 'true' : undefined}
+          onClick={() => {
+            close(false)
+            choose(row)
+          }}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="cp-switcher-title">
+              <strong className="truncate" title={row.name}>
+                {row.name}
+              </strong>
+              <EnvironmentBadge env={row.environment} />
+            </span>
+            <code
+              className="block truncate"
+              title={row.managed ? 'Managed proxy (Vault)' : row.baseUrl}
+            >
+              {row.managed ? 'Managed proxy (Vault)' : row.baseUrl}
+            </code>
+          </span>
+          <Status row={row} active={isActive} />
+        </button>
+        <button
+          type="button"
+          className={'cp-pin-btn' + (isPinned ? ' pinned' : '')}
+          aria-label={(isPinned ? 'Unpin ' : 'Pin ') + row.name}
+          aria-pressed={isPinned}
+          title={isPinned ? 'Unpin' : `Pin (max ${MAX_PINNED})`}
+          onClick={() => togglePin(row)}
+        >
+          <Star size={13} fill={isPinned ? 'currentColor' : 'none'} />
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className={sidebar ? 'cp-side' : 'cp-switch'}>
       {sidebar && (
@@ -392,10 +566,14 @@ export function Switcher({
         aria-haspopup="dialog"
         aria-expanded={!!anchor}
         className="cp-selector"
-        onClick={(e) => setAnchor(e.currentTarget)}
+        onClick={(e) => {
+          setPrefs(loadFleetPrefs(prefsScope))
+          setAnchor(e.currentTarget)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault()
+            setPrefs(loadFleetPrefs(prefsScope))
             setAnchor(e.currentTarget)
           }
         }}
@@ -419,48 +597,98 @@ export function Switcher({
         {sidebar ? <ChevronsUpDown size={14} /> : <ChevronDown size={14} />}
       </button>
       {anchor && (
-        <Dialog title="Select AgentOS" anchor={anchor} close={close}>
-          <div className="cp-menu">
-            {connections.map((row) => (
-              <button
-                key={row.id}
-                aria-current={active?.id === row.id}
+        <Dialog title="Select AgentOS" anchor={anchor} close={() => close(true)}>
+          <div className="cp-menu cp-switcher-menu">
+            <div className="cp-switcher-header">
+              <div className="cp-switcher-search">
+                <Search size={14} />
+                <input
+                  type="search"
+                  data-start
+                  aria-label="Search AgentOS"
+                  placeholder="Search AgentOS…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Home' || e.key === 'End') {
+                      e.stopPropagation()
+                    }
+                  }}
+                />
+              </div>
+              <div className="cp-pill-row" role="group" aria-label="Filter by environment">
+                {envPills.map((pill) => (
+                  <button
+                    key={pill}
+                    type="button"
+                    className={'cp-pill' + (envFilter === pill ? ' active' : '')}
+                    aria-pressed={envFilter === pill}
+                    onClick={() => setEnvFilter(pill)}
+                  >
+                    {pill}
+                  </button>
+                ))}
+              </div>
+              {pinNotice && (
+                <div className="cp-pin-notice" role="status">
+                  {pinNotice}
+                </div>
+              )}
+            </div>
+            <div className="cp-switcher-list">
+              {totalMatched === 0 ? (
+                <div className="cp-switcher-empty">
+                  {connections.length === 0
+                    ? 'No saved AgentOS connections.'
+                    : 'No matching AgentOS.'}
+                </div>
+              ) : (
+                <>
+                  {pinnedRows.length > 0 && (
+                    <div className="cp-switcher-section">
+                      <div className="cp-switcher-label">Pinned</div>
+                      {pinnedRows.map(renderItem)}
+                    </div>
+                  )}
+                  {recentRows.length > 0 && (
+                    <div className="cp-switcher-section">
+                      <div className="cp-switcher-label">Recent</div>
+                      {recentRows.map(renderItem)}
+                    </div>
+                  )}
+                  {otherRows.length > 0 && (
+                    <div className="cp-switcher-section">
+                      <div className="cp-switcher-label">All connections</div>
+                      {otherRows.map(renderItem)}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="cp-switcher-footer">
+              {mode !== 'managed' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close(false)
+                    edit()
+                  }}
+                >
+                  <Plus />
+                  Add AgentOS
+                </button>
+              )}
+              <Link
+                href="/?view=control"
                 onClick={() => {
-                  close()
-                  choose(row)
+                  close(false)
+                  onManage?.()
                 }}
               >
-                <span className="min-w-0 flex-1">
-                  <strong>{row.name}</strong>{' '}
-                  <EnvironmentBadge env={row.environment} />
-                  <code className="block">
-                    {row.managed ? 'Managed proxy (Vault)' : row.baseUrl}
-                  </code>
-                </span>
-                <Status row={row} active={row.id === active?.id} />
-              </button>
-            ))}
-            {mode !== 'managed' && (
-              <button
-                onClick={() => {
-                  close()
-                  edit()
-                }}
-              >
-                <Plus />
-                Add AgentOS
-              </button>
-            )}
-            <Link
-              href="/?view=control"
-              onClick={() => {
-                close()
-                onManage?.()
-              }}
-            >
-              <Network />
-              {mode === 'managed' ? 'AgentOS 管理' : 'Manage connections'}
-            </Link>
+                <Network />
+                {mode === 'managed' ? 'AgentOS 管理' : 'Manage connections'}
+              </Link>
+            </div>
           </div>
         </Dialog>
       )}

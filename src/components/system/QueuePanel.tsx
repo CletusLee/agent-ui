@@ -139,7 +139,7 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
           <div>
             <h3 className="text-base font-semibold text-primary">Queue jobs</h3>
             <p className="mt-1 text-xs text-muted">GET /queue/jobs{jobs.checkedAt && ` · Checked ${jobs.checkedAt}`}</p>
-            {currentJobsPage && <p className="mt-1 text-xs text-muted">{currentJobsPage.meta.total_count} total · Page {page} of {totalPages}</p>}
+            {currentJobsPage && <p className="mt-1 text-xs text-muted">{currentJobsPage.meta?.total_count ?? currentJobsPage.data.length} total · Page {page} of {totalPages}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {(page > 1 || totalPages > 1) && (

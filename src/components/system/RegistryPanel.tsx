@@ -92,8 +92,8 @@ const RegistryPanel = ({ refreshKey }: { refreshKey: number }) => {
   }
 
   const records = pageData?.data ?? []
-  const totalCount = pageData?.meta.total_count ?? 0
-  const totalPages = Math.max(1, pageData?.meta.total_pages ?? 1)
+  const totalCount = pageData?.meta?.total_count ?? records.length
+  const totalPages = Math.max(1, pageData?.meta?.total_pages ?? 1)
 
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-card p-4">

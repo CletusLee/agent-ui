@@ -4,7 +4,7 @@ This project is a modified version of [Agno’s original Agent UI](https://githu
 
 Use one browser tab to switch between AgentOS deployments, chat with agents and teams, inspect workflows, and trace a failed run. This fork adds a **Control Plane** for managing connections, checking operations and comparing configurations across deployments.
 
-[Quick start](#quick-start) · [Managed Control Plane](#managed-control-plane-enterprise-mode) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
+[Quick start](#quick-start) · [Deployment Guide (Direct vs. Managed)](#deployment-guide-direct-without-backend-vs-managed-with-backend) · [Managed Control Plane](#managed-control-plane-enterprise-mode) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
 
 Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, or try the built-in demo without a backend. The screenshots use example data.
 
@@ -90,6 +90,106 @@ Agent UI ships as one Next.js application supporting two deployment-controlled m
 | Audit Events (`操作紀錄`) | Service Status (`服務設定`) |
 | --- | --- |
 | ![Control Plane Audit Events](docs/screenshots/managed/managed-audit.png) | ![Control Plane Services Status](docs/screenshots/managed/managed-services.png) |
+
+### Multi-AgentOS Fleet Monitoring & Scale UI (`FLT-01`–`FLT-08`)
+
+Both **Managed** and **Direct** modes support monitoring many AgentOS instances at once while keeping interactive workspaces (`Overview`, `Chat`, `Workflows`, `Runs`, `Agents`, `Tools`, `Data`, `Observe`, `System`) focused on a single active runtime:
+
+- **Fleet Status Aggregation & Controlled Batch Checks**:
+  - **Managed mode** adds `GET /api/control-plane/v1/fleet/summary` and `POST /api/control-plane/v1/fleet/refresh` (with CSRF and `429` sliding-window throttle), aggregating authorized enabled runtimes with a server-side concurrency cap (default `6`, max `10`), per-host `5s` timeout, `20s` TTL cache + single-flight coalescing, upstream `401` isolation, and `NET-04/05` Queue `503` suppression. `GET /api/control-plane/v1/runtimes` uses batch RBAC authorization (zero N+1) and server-side pagination (`25 / 50`).
+  - **Direct mode** stays zero-backend and zero-polling on load, adding manual **Check visible (max 4)** / **Check pinned** controlled batch checks (skipping missing-token hosts) with one-click **Cancel all**.
+- **Scale-Ready UI (4 Key Upgrades)**:
+  1. **Searchable & Pinned Switcher**: Topbar and sidebar `Select AgentOS` popover with sticky search input, environment pills (`ALL / PROD / UAT / DEV / LOCAL`), **Pinned** (max 5) & **Recent** (max 3) sections, bounded scroll height, and sticky bottom management footer.
+  2. **Pagination & Sticky Detail Pane**: Server pagination in Managed (`25 / 50`) and client pagination in Direct (`> 20` connections) paired with a desktop `sticky` right detail panel so deep list scrolling never loses context.
+  3. **Three Fleet View Modes**: Switch between **Split + Sticky Detail**, **Overview Table**, and **Status Cards** with opt-in foreground auto-refresh (`30s`, pauses when tab is hidden).
+  4. **Fault-First Sorting & Collapsible Grouping**: Surfaces `offline / error / unauthorized / missing_credential` hosts first, with collapsible grouping by Environment or Team and zero horizontal overflow on `375 px` mobile screens.
+
+#### Managed Fleet Status Board (Split + Sticky Detail & Overview Table)
+![Managed Fleet Status Board in Split + Sticky Detail view with 28 runtimes](docs/screenshots/fleet-managed-split-1440.png)
+
+![Managed Fleet Status Board in Multi-Runtime Overview Table view](docs/screenshots/fleet-managed-table-1440.png)
+
+#### Direct Multi-Connection Fleet UI & Searchable Pinned Switcher
+| Direct Mode (24 Connections, Zero Backend) | Searchable & Pinned Switcher Popover |
+| --- | --- |
+| ![Direct Mode Control Plane with 24 connections, KPI strip, and Sticky Check panel](docs/screenshots/fleet-direct-1440.png) | ![Upgraded Select AgentOS popover with search, env pills, pinned items, and sticky footer](docs/screenshots/fleet-switcher-1440.png) |
+
+*Mobile narrow-screen view (`375 px`, zero horizontal overflow): [fleet-managed-375.png](docs/screenshots/fleet-managed-375.png).*
+
+## Deployment Guide: Direct (Without Backend) vs. Managed (With Backend)
+
+The same Agent UI build supports both **backend-less (`direct`)** and **enterprise backend (`managed`)** deployments. The mode is controlled strictly at startup by the `CONTROL_PLANE_MODE` environment variable (unknown values fail fast and never fall back to `direct`).
+
+### Option A: Deploy Without Backend (`CONTROL_PLANE_MODE=direct`, Default)
+
+Use this mode when you only want the standalone frontend connecting directly from the user's browser to one or more AgentOS servers. **Zero database, zero Vault, and zero login wall** are required; all `/api/control-plane/v1/*` endpoints return `404`.
+
+**1. Standalone Node.js (local or VM)**
+```sh
+yarn install --immutable
+yarn build
+CONTROL_PLANE_MODE=direct yarn start   # default if omitted; listens on port 3000
+```
+
+**2. Docker Compose (UI-only single container)**
+```sh
+docker compose -f pocs/agno/docker-compose.ui-only.yml up --build
+```
+*(Optional: override port with `AGENT_UI_PORT=3000`.)*
+
+---
+
+### Option B: Deploy With Backend (`CONTROL_PLANE_MODE=managed`)
+
+Use this mode for multi-user teams requiring login, 5-role RBAC, centralized AgentOS Registry, Vault-managed service tokens, controlled proxy, and server-side Fleet aggregation (`/api/control-plane/v1/fleet/summary`).
+
+**Step 1 — Run versioned PostgreSQL migrations** (uses a dedicated migration role; idempotent):
+```sh
+CONTROL_PLANE_MIGRATION_URL="postgresql://cp_migrator:<password>@<db-host>:5432/agent_control_plane" \
+CONTROL_PLANE_APP_ROLE="cp_app" \
+node scripts/cp-migrate.mjs
+```
+
+**Step 2 — Bootstrap the first Platform Admin** (one-time CLI; fails if an admin already exists; no default password):
+```sh
+CONTROL_PLANE_DATABASE_URL="postgresql://cp_app:<password>@<db-host>:5432/agent_control_plane" \
+BOOTSTRAP_ADMIN_PASSWORD="<strong-password-min-12-chars>" \
+node scripts/cp-bootstrap-admin.mjs --username admin --display-name "Platform Admin"
+```
+
+**Step 3 — Start the Managed server**
+
+- **Docker Compose with external enterprise Vault** (recommended for production):
+  ```sh
+  # Provide VAULT_ADDR, AppRole files in CP_SECRETS_DIR, and runtime-options.json in CP_CONFIG_DIR
+  docker compose -f pocs/agno/docker-compose.managed.yml up -d --build
+  ```
+- **Docker Compose with local Vault container** (for local / staging evaluation):
+  ```sh
+  docker compose -f pocs/agno/docker-compose.managed.yml --profile local-vault up -d --build
+  ```
+- **Standalone Node.js with PostgreSQL** (dev/test without Vault):
+  ```sh
+  CONTROL_PLANE_MODE=managed \
+  CONTROL_PLANE_DATABASE_URL="postgresql://cp_app:<password>@127.0.0.1:5432/agent_control_plane" \
+  CONTROL_PLANE_RUNTIME_OPTIONS_FILE="/path/to/runtime-options.json" \
+  CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true \
+  yarn start
+  ```
+  *(Set `CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true` **only** for local HTTP `127.0.0.1`; always leave `false` behind HTTPS in production.)*
+
+### Environment Variables Quick Reference
+
+| Variable | Direct (`direct`) | Managed (`managed`) | Purpose |
+| --- | --- | --- | --- |
+| `CONTROL_PLANE_MODE` | `direct` (default) | `managed` (required) | Selects standalone frontend vs. enterprise Control Plane backend. |
+| `VAULT_ADDR`, `VAULT_ROLE_ID_FILE`, `VAULT_SECRET_ID_FILE`, `VAULT_DB_ROLE` | Unused | Required (with Vault) | AppRole auth for short-lived dynamic PostgreSQL leases & on-demand KV upstream tokens. |
+| `CONTROL_PLANE_DB_HOST`, `CONTROL_PLANE_DB_PORT`, `CONTROL_PLANE_DB_NAME` | Unused | Required (with Vault DB) | Target PostgreSQL database when using Vault dynamic DB leases. |
+| `CONTROL_PLANE_DATABASE_URL` | Unused | Optional fallback (non-Vault) | Direct PostgreSQL DSN for local/test setups without Vault Database secrets engine. |
+| `CONTROL_PLANE_RUNTIME_OPTIONS_FILE` (or `CONTROL_PLANE_RUNTIME_OPTIONS`) | Unused | Recommended | Approved server-side AgentOS endpoints & Vault credential reference allowlist. |
+| `CONTROL_PLANE_AUTH_PROVIDER` / `CONTROL_PLANE_AUTHZ_PROVIDER` | Unused | Optional (default `postgres`) | Switch between built-in PostgreSQL or enterprise SSO / external policy adapters. |
+| `CONTROL_PLANE_FLEET_CONCURRENCY` | Unused | Optional (default `6`, max `10`) | Max parallel upstream probes during `GET /fleet/summary` and `POST /fleet/refresh`. |
+| `CONTROL_PLANE_FLEET_TIMEOUT_MS` / `CONTROL_PLANE_FLEET_CACHE_TTL_MS` | Unused | Optional (`5000` / `20000`) | Per-runtime probe timeout and short-lived server-side Fleet aggregation cache TTL. |
 
 ## Quick start
 

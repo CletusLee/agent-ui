@@ -256,3 +256,113 @@ export function withChecks(row: Connection, checks: Checks) {
     ? { ...row, token: '', revision: row.revision + 1, checks }
     : { ...row, checks }
 }
+
+export type BatchCheckOptions = {
+  concurrency?: number
+  signal: AbortSignal
+  onProgress: (done: number, total: number) => void
+}
+
+export type BatchCheckResult = {
+  total: number
+  completed: number
+  skipped: number
+  cancelled: boolean
+}
+
+const MAX_BATCH_CONCURRENCY = 4
+
+export async function runControlledBatchChecks(
+  rows: Connection[],
+  options: BatchCheckOptions
+): Promise<BatchCheckResult> {
+  const total = rows.length
+  if (total === 0) {
+    options.onProgress(0, 0)
+    return { total: 0, completed: 0, skipped: 0, cancelled: options.signal.aborted }
+  }
+  if (options.signal.aborted) {
+    return { total, completed: 0, skipped: 0, cancelled: true }
+  }
+
+  const concurrency = Math.max(
+    1,
+    Math.min(MAX_BATCH_CONCURRENCY, Math.floor(options.concurrency ?? MAX_BATCH_CONCURRENCY))
+  )
+  let cursor = 0
+  let done = 0
+  let completed = 0
+  let skipped = 0
+  const activeIds = new Set<string>()
+
+  const onAbort = () => {
+    for (const id of activeIds) cancelChecks(id)
+  }
+  options.signal.addEventListener('abort', onAbort, { once: true })
+  options.onProgress(0, total)
+
+  const worker = async () => {
+    while (!options.signal.aborted) {
+      const index = cursor++
+      if (index >= total) return
+      const row = rows[index]
+      if (!row.token && !row.anonymous && !row.managed) {
+        const state = useStore.getState()
+        if (!state.scope.signal.aborted && !options.signal.aborted) {
+          const pos = state.connections.findIndex(
+            (c) =>
+              c.id === row.id &&
+              c.baseUrl === row.baseUrl &&
+              c.revision === row.revision
+          )
+          if (pos >= 0) {
+            const current = state.connections[pos]
+            const nextRows = [...state.connections]
+            nextRows[pos] = {
+              ...current,
+              checks: {
+                ...current.checks,
+                config: {
+                  label: 'Skipped · token required',
+                  time: Date.now()
+                }
+              }
+            }
+            useStore.setState({ connections: nextRows })
+          }
+        }
+        skipped++
+        done++
+        options.onProgress(done, total)
+        continue
+      }
+
+      activeIds.add(row.id)
+      try {
+        await testSaved(row)
+      } finally {
+        activeIds.delete(row.id)
+      }
+      if (!options.signal.aborted) {
+        completed++
+        done++
+        options.onProgress(done, total)
+      }
+    }
+  }
+
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, total) }, () => worker())
+    )
+  } finally {
+    options.signal.removeEventListener('abort', onAbort)
+  }
+
+  return {
+    total,
+    completed,
+    skipped,
+    cancelled: options.signal.aborted
+  }
+}

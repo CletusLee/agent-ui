@@ -1,13 +1,27 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, Database, Plus, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ArrowRight, Clock, Database, Plus, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import {
+  isFaultHealth,
+  loadFleetPrefs,
+  MAX_PINNED,
+  saveFleetPrefs,
+  togglePinnedId,
+  type FleetGroupBy,
+  type FleetSortBy,
+  type FleetUserPrefs,
+  type FleetViewMode
+} from '@/control/fleetPrefs'
+import { useManaged } from './ManagedContext'
 import {
   cpFetch,
   ManagedApiError,
   readCsrfToken,
   ROLE_LABELS,
   SENSITIVE_ACTION_LABELS,
+  type FleetSummaryItem,
+  type FleetSummaryResponse,
   type ManagedRuntime,
   type ManagedRuntimeListResponse,
   type ManagedTeam,
@@ -48,6 +62,64 @@ function healthBadgeClass(h: ManagedRuntime['health']): string {
   return 'bg-[#fcf4e7] text-[#92500a]'
 }
 
+function healthDotClass(h: ManagedRuntime['health']): string {
+  if (h === 'available') return 'bg-[#0f766e]'
+  if (h === 'disabled') return 'bg-[#94a3b8]'
+  if (h === 'unchecked') return 'bg-[#224fc4]'
+  return 'bg-[#b22e35]'
+}
+
+function envBadgeClass(env: ManagedRuntime['environment']): string {
+  if (env === 'PROD') return 'bg-[#fdeceb] text-[#b22e35]'
+  if (env === 'UAT') return 'bg-[#fcf4e7] text-[#92500a]'
+  return 'bg-[#edf2ff] text-[#224fc4]'
+}
+
+function formatApprovals(item?: FleetSummaryItem): string {
+  if (!item) return '—'
+  const a = item.ops.approvals
+  if (a.status === 'available' && a.pendingCount !== null) return String(a.pendingCount)
+  if (a.status === 'not_configured' || a.status === 'unsupported') return '未啟用'
+  if (a.status === 'restricted') return '受限'
+  return '—'
+}
+
+function formatQueue(item?: FleetSummaryItem, includeAge = false): string {
+  if (!item) return '—'
+  const q = item.ops.queue
+  if (q.status === 'available' && q.queuedCount !== null) {
+    if (includeAge && q.queuedCount > 0 && q.oldestAgeSeconds != null) {
+      return `${q.queuedCount} (${q.oldestAgeSeconds}s)`
+    }
+    return String(q.queuedCount)
+  }
+  if (q.status === 'not_configured' || q.status === 'unsupported') return '未啟用'
+  if (q.status === 'restricted') return '受限'
+  return '—'
+}
+
+function formatCheckedTime(checkedAt: string | null): string {
+  if (!checkedAt) return '尚未檢查'
+  const d = new Date(checkedAt)
+  if (Number.isNaN(d.getTime())) return '尚未檢查'
+  return d.toLocaleTimeString('zh-TW', { hour12: false })
+}
+
+function groupRuntimes(
+  list: ManagedRuntime[],
+  groupBy: FleetGroupBy
+): { key: string; items: ManagedRuntime[] }[] {
+  if (groupBy === 'none') return [{ key: '__all__', items: list }]
+  const map = new Map<string, ManagedRuntime[]>()
+  for (const rt of list) {
+    const key = groupBy === 'environment' ? rt.environment : rt.teamName || rt.teamId
+    const arr = map.get(key)
+    if (arr) arr.push(rt)
+    else map.set(key, [rt])
+  }
+  return Array.from(map.entries()).map(([key, items]) => ({ key, items }))
+}
+
 function stepStateLabel(s: string): string {
   if (s === 'ok') return '通過'
   if (s === 'unauthorized') return '權限不足'
@@ -62,15 +134,52 @@ export default function ManagedFleet({
   onSelectRuntime,
   onSessionExpired
 }: Props) {
+  const { session } = useManaged()
+  const userId = session?.user?.id ?? null
+  const prefScope = useMemo(() => (userId ? (`managed:${userId}` as const) : null), [userId])
+
+  const [prefs, setPrefs] = useState<FleetUserPrefs>(() =>
+    prefScope
+      ? loadFleetPrefs(prefScope)
+      : { pinnedIds: [], recentIds: [], viewMode: 'split', groupBy: 'none', sortBy: 'fault_first' }
+  )
+
+  useEffect(() => {
+    if (!prefScope) {
+      setPrefs({ pinnedIds: [], recentIds: [], viewMode: 'split', groupBy: 'none', sortBy: 'fault_first' })
+      return
+    }
+    setPrefs(loadFleetPrefs(prefScope))
+  }, [prefScope])
+
+  const updatePrefs = useCallback(
+    (updater: (prev: FleetUserPrefs) => FleetUserPrefs) => {
+      setPrefs((prev) => {
+        const next = updater(prev)
+        if (prefScope) saveFleetPrefs(prefScope, next)
+        return next
+      })
+    },
+    [prefScope]
+  )
+
   const [listData, setListData] = useState<ManagedRuntimeListResponse | null>(null)
+  const [fleetSummary, setFleetSummary] = useState<FleetSummaryResponse | null>(null)
   const [teams, setTeams] = useState<ManagedTeam[]>([])
   const [options, setOptions] = useState<RuntimeOptionsResponse>({ endpoints: [], credentials: [] })
   const [loading, setLoading] = useState(true)
+  const [refreshingAll, setRefreshingAll] = useState(false)
+  const [autoRefresh, setAutoRefresh] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   const [envFilter, setEnvFilter] = useState<string>('')
+  const [teamFilter, setTeamFilter] = useState<string>('')
+  const [healthFilter, setHealthFilter] = useState<string>('')
   const [search, setSearch] = useState<string>('')
+  const [page, setPage] = useState<number>(1)
+  const [pageSize, setPageSize] = useState<25 | 50>(25)
+  const [selectedId, setSelectedId] = useState<string | null>(activeRuntimeId)
 
   const [testingId, setTestingId] = useState<string | null>(null)
   const [reportDialog, setReportDialog] = useState<{ runtime: ManagedRuntime; report: RuntimeCheckReport } | null>(null)
@@ -93,50 +202,187 @@ export default function ManagedFleet({
   const activeIdRef = useRef<string | null>(activeRuntimeId)
   activeIdRef.current = activeRuntimeId
 
+  useEffect(() => {
+    if (activeRuntimeId) setSelectedId(activeRuntimeId)
+  }, [activeRuntimeId])
+
   const showToast = useCallback((msg: string) => {
     setToast(msg)
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500)
   }, [])
 
-  const loadAll = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+  const loadFleetSummary = useCallback(async () => {
     try {
       const qs = new URLSearchParams()
       if (envFilter) qs.set('environment', envFilter)
-      if (search.trim()) qs.set('q', search.trim())
+      if (teamFilter) qs.set('teamId', teamFilter)
       const queryStr = qs.toString() ? `?${qs.toString()}` : ''
-
-      const [runtimesRes, teamsRes, optsRes] = await Promise.all([
-        cpFetch<ManagedRuntimeListResponse>(`/runtimes${queryStr}`),
-        cpFetch<{ items: ManagedTeam[] }>('/teams'),
-        isPlatformAdmin
-          ? cpFetch<RuntimeOptionsResponse>('/runtime-options')
-          : Promise.resolve({ endpoints: [], credentials: [] })
-      ])
-      setListData(runtimesRes)
-      setTeams(teamsRes.items)
-      setOptions(optsRes)
-
-      const cur = runtimesRes.items.find((r) => r.id === activeIdRef.current) ?? runtimesRes.items[0] ?? null
-      onSelectRuntime(cur)
+      const summary = await cpFetch<FleetSummaryResponse>(`/fleet/summary${queryStr}`)
+      setFleetSummary(summary)
     } catch (err) {
       if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
         onSessionExpired()
-        return
       }
-      setError('無法載入 AgentOS 清單，請稍後重試。')
-    } finally {
-      setLoading(false)
+      // Non-blocking: keep /runtimes working cleanly if /fleet/summary fails or is unavailable
     }
-  }, [envFilter, search, isPlatformAdmin, onSelectRuntime, onSessionExpired])
+  }, [envFilter, teamFilter, onSessionExpired])
+
+  const loadAll = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!opts?.silent) setLoading(true)
+      setError(null)
+      try {
+        const qs = new URLSearchParams()
+        qs.set('page', String(page))
+        qs.set('pageSize', String(pageSize))
+        qs.set('sort', prefs.sortBy)
+        if (envFilter) qs.set('environment', envFilter)
+        if (teamFilter) qs.set('teamId', teamFilter)
+        if (healthFilter) qs.set('health', healthFilter)
+        if (search.trim()) qs.set('q', search.trim())
+
+        const [runtimesRes, teamsRes, optsRes] = await Promise.all([
+          cpFetch<ManagedRuntimeListResponse>(`/runtimes?${qs.toString()}`),
+          cpFetch<{ items: ManagedTeam[] }>('/teams'),
+          isPlatformAdmin
+            ? cpFetch<RuntimeOptionsResponse>('/runtime-options')
+            : Promise.resolve({ endpoints: [], credentials: [] })
+        ])
+        setListData(runtimesRes)
+        setTeams(teamsRes.items)
+        setOptions(optsRes)
+
+        const matchedActive = runtimesRes.items.find((r) => r.id === activeIdRef.current)
+        if (matchedActive) {
+          onSelectRuntime(matchedActive)
+        } else if (!activeIdRef.current && runtimesRes.items[0]) {
+          onSelectRuntime(runtimesRes.items[0])
+        }
+      } catch (err) {
+        if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
+          onSessionExpired()
+          return
+        }
+        setError('無法載入 AgentOS 清單，請稍後重試。')
+      } finally {
+        if (!opts?.silent) setLoading(false)
+      }
+    },
+    [
+      page,
+      pageSize,
+      prefs.sortBy,
+      envFilter,
+      teamFilter,
+      healthFilter,
+      search,
+      isPlatformAdmin,
+      onSelectRuntime,
+      onSessionExpired
+    ]
+  )
 
   useEffect(() => {
     void loadAll()
   }, [loadAll])
 
-  const items = listData?.items ?? []
-  const selected = items.find((r) => r.id === activeRuntimeId) ?? items[0] ?? null
+  useEffect(() => {
+    void loadFleetSummary()
+  }, [loadFleetSummary])
+
+  // FLT-04: Opt-in foreground auto-refresh (30s), paused when tab is hidden or offline
+  useEffect(() => {
+    if (!autoRefresh) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+      void loadAll({ silent: true })
+      void loadFleetSummary()
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [autoRefresh, loadAll, loadFleetSummary])
+
+  const items = useMemo(() => listData?.items ?? [], [listData?.items])
+  const selected =
+    items.find((r) => r.id === selectedId) ??
+    items.find((r) => r.id === activeRuntimeId) ??
+    items[0] ??
+    null
+
+  const fleetMap = useMemo(() => {
+    const map = new Map<string, FleetSummaryItem>()
+    if (fleetSummary?.items) {
+      for (const item of fleetSummary.items) {
+        map.set(item.runtimeId, item)
+      }
+    }
+    return map
+  }, [fleetSummary])
+
+  const pinnedSet = useMemo(() => new Set(prefs.pinnedIds), [prefs.pinnedIds])
+
+  const totalItems = listData?.pagination?.totalItems ?? listData?.summary.visible ?? items.length
+  const currentPage = listData?.pagination?.page ?? page
+  const totalPages = listData?.pagination?.totalPages ?? Math.max(1, Math.ceil(totalItems / pageSize))
+  const rangeStart = totalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1
+  const rangeEnd = Math.min(totalItems, (currentPage - 1) * pageSize + items.length)
+  const hasActiveFilters = Boolean(envFilter || teamFilter || healthFilter || search.trim())
+
+  const handleTogglePin = useCallback(
+    (runtimeId: string) => {
+      const res = togglePinnedId(prefs.pinnedIds, runtimeId)
+      if (res.limitReached) {
+        showToast(`最多可釘選 ${MAX_PINNED} 台常用 AgentOS`)
+        return
+      }
+      updatePrefs((prev) => ({ ...prev, pinnedIds: res.pinnedIds }))
+      showToast(res.pinned ? '已釘選至切換器頂部' : '已取消釘選')
+    },
+    [prefs.pinnedIds, updatePrefs, showToast]
+  )
+
+  const handleSelectRow = useCallback(
+    (rt: ManagedRuntime) => {
+      setSelectedId(rt.id)
+      onSelectRuntime(rt)
+    },
+    [onSelectRuntime]
+  )
+
+  async function handleRefreshAll() {
+    if (refreshingAll) return
+    setRefreshingAll(true)
+    try {
+      const body: Record<string, string> = {}
+      if (envFilter) body.environment = envFilter
+      if (teamFilter) body.teamId = teamFilter
+      const res = await cpFetch<FleetSummaryResponse>('/fleet/refresh', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+      if (res && typeof res === 'object' && 'totals' in res && Array.isArray(res.items)) {
+        setFleetSummary(res)
+      } else {
+        void loadFleetSummary()
+      }
+      await loadAll({ silent: true })
+      showToast('已完成多機狀態刷新')
+    } catch (err) {
+      if (err instanceof ManagedApiError) {
+        if (err.status === 401 && err.source === 'platform') {
+          onSessionExpired()
+          return
+        }
+        if (err.status === 429) {
+          showToast(`刷新過於頻繁，請於 ${err.retryAfterSec ?? 10} 秒後再試。`)
+          return
+        }
+      }
+      showToast('刷新全部狀態失敗，請稍後重試。')
+    } finally {
+      setRefreshingAll(false)
+    }
+  }
 
   async function handleTest(runtime: ManagedRuntime) {
     setTestingId(runtime.id)
@@ -147,6 +393,7 @@ export default function ManagedFleet({
       })
       // MGD-06a: Only apply report if user hasn't switched away and revision matches.
       await loadAll()
+      void loadFleetSummary()
       if (activeIdRef.current === runtime.id && report.revision === targetRev) {
         setReportDialog({ runtime: { ...runtime, health: report.health, version: report.version, checkedAt: report.checkedAt, lastCheckReport: report }, report })
       }
@@ -329,23 +576,126 @@ export default function ManagedFleet({
     }
   }
 
+  const groupedItems = useMemo(() => groupRuntimes(items, prefs.groupBy), [items, prefs.groupBy])
+
+  const renderPaginationBar = () => (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eaf0f5] bg-[#f8fafc] px-4 py-2.5 text-xs text-[#5a6d82]">
+      <span>
+        第 <strong className="font-mono text-[#172536]">{rangeStart}–{rangeEnd}</strong> 台，共{' '}
+        <strong className="font-mono text-[#172536]">{totalItems}</strong> 台（第{' '}
+        <span className="font-mono">{currentPage} / {totalPages}</span> 頁）
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-1.5">
+          <span>每頁</span>
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              const nextSize = Number(e.target.value) === 50 ? 50 : 25
+              setPageSize(nextSize)
+              setPage(1)
+            }}
+            aria-label="每頁顯示筆數"
+            className="h-7 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs text-[#172536]"
+          >
+            <option value={25}>25 台</option>
+            <option value={50}>50 台</option>
+          </select>
+        </label>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded-md border border-[#c7d3dd] bg-white px-2.5 py-1 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9] disabled:opacity-40"
+          >
+            ← 上一頁
+          </button>
+          <button
+            type="button"
+            disabled={currentPage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded-md border border-[#c7d3dd] bg-white px-2.5 py-1 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9] disabled:opacity-40"
+          >
+            下一頁 →
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  const renderGroupSummary = (groupKey: string, groupItems: ManagedRuntime[]) => {
+    const faultCount = groupItems.filter((r) => isFaultHealth(r.health)).length
+    const uncheckedCount = groupItems.filter((r) => r.health === 'unchecked').length
+    return (
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[#f5f8fc] px-4 py-2 text-xs font-semibold text-[#172536] hover:bg-[#edf2f8]">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate">{groupKey}</span>
+          <span className="shrink-0 font-mono text-[11px] font-medium text-[#5a6d82]">
+            {groupItems.length} 台
+          </span>
+        </span>
+        <span className="shrink-0">
+          {faultCount > 0 ? (
+            <span className="rounded-md bg-[#fdeceb] px-2 py-0.5 text-[11px] font-semibold text-[#b22e35]">
+              {faultCount} 台異常
+            </span>
+          ) : uncheckedCount > 0 ? (
+            <span className="rounded-md bg-[#edf2ff] px-2 py-0.5 text-[11px] font-semibold text-[#224fc4]">
+              {uncheckedCount} 台待查
+            </span>
+          ) : (
+            <span className="rounded-md bg-[#e8f5f3] px-2 py-0.5 text-[11px] font-semibold text-[#0f766e]">
+              全部正常
+            </span>
+          )}
+        </span>
+      </summary>
+    )
+  }
+
+  const selectedFleetItem = selected ? fleetMap.get(selected.id) : undefined
+  const approvalsTotals = fleetSummary?.totals.pendingApprovals
+  const queueTotals = fleetSummary?.totals.queuedJobs
+  const authorizedEnabled = fleetSummary?.totals.authorizedEnabled ?? 0
+
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">AgentOS 管理</h1>
           <p className="mt-1 text-sm text-[#5a6d82]">
             僅顯示你獲授權存取的受控 AgentOS 連線與即時權限
+            {fleetSummary?.generatedAt && (
+              <span className="ml-2 font-mono text-xs text-[#6d7f93]">
+                · 聚合時間 {formatCheckedTime(fleetSummary.generatedAt)}
+              </span>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#c7d3dd] bg-white px-3 py-2 text-sm font-medium hover:bg-[#f2f5f9]"
+            disabled={refreshingAll}
+            onClick={() => void handleRefreshAll()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#c7d3dd] bg-white px-3 py-2 text-sm font-medium text-[#172536] hover:bg-[#f2f5f9] disabled:opacity-50"
           >
-            <RefreshCw size={14} />
-            重新整理
+            <RefreshCw size={14} className={refreshingAll ? 'animate-spin' : ''} />
+            {refreshingAll ? '刷新中…' : '刷新全部狀態'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={autoRefresh}
+            onClick={() => setAutoRefresh((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+              autoRefresh
+                ? 'border-[#224fc4] bg-[#edf2ff] text-[#224fc4]'
+                : 'border-[#c7d3dd] bg-white text-[#172536] hover:bg-[#f2f5f9]'
+            }`}
+            title="前景分頁每 30 秒自動刷新；切換分頁或離線時自動暫停"
+          >
+            <Clock size={14} />
+            <span>前景自動刷新 (30s)：{autoRefresh ? '開' : '關'}</span>
           </button>
           {isPlatformAdmin && (
             <button
@@ -360,55 +710,231 @@ export default function ManagedFleet({
         </div>
       </div>
 
-      {/* KPI Tiles (MGD-08a: visible = available + needsCheck + disabled) */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-[#dbe3ea] bg-white p-4">
-          <div className="text-xs text-[#5a6d82]">可見連線</div>
+      {/* KPI Tiles (MGD-08a: visible = available + needsCheck + disabled; FLT-04: approvals & queue separate) */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">可見連線</div>
           <div className="mt-1 font-mono text-2xl font-bold" data-testid="kpi-visible">
             {listData?.summary.visible ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-[#dbe3ea] bg-white p-4">
-          <div className="text-xs text-[#5a6d82]">可用</div>
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">可用</div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#0f766e]" data-testid="kpi-available">
             {listData?.summary.available ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-[#dbe3ea] bg-white p-4">
-          <div className="text-xs text-[#5a6d82]">需要檢查</div>
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">需要檢查</div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#92500a]" data-testid="kpi-needs-check">
             {listData?.summary.needsCheck ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-[#dbe3ea] bg-white p-4">
-          <div className="text-xs text-[#5a6d82]">停用</div>
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">停用</div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#5a6d82]" data-testid="kpi-disabled">
             {listData?.summary.disabled ?? 0}
           </div>
         </div>
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">待審總數</div>
+          <div className="mt-1 font-mono text-2xl font-bold text-[#224fc4]" data-testid="kpi-approvals">
+            {approvalsTotals && approvalsTotals.count !== null ? approvalsTotals.count : '—'}
+          </div>
+          <div className="mt-1 truncate text-[11px] text-[#5a6d82]">
+            {approvalsTotals
+              ? `${approvalsTotals.reportedRuntimes}/${authorizedEnabled} 台已回報`
+              : '尚未聚合'}
+          </div>
+        </div>
+        <div className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white p-4">
+          <div className="truncate text-xs text-[#5a6d82]">排隊總數</div>
+          <div className="mt-1 font-mono text-2xl font-bold text-[#92500a]" data-testid="kpi-queue">
+            {queueTotals && queueTotals.count !== null ? queueTotals.count : '—'}
+          </div>
+          <div
+            className="mt-1 truncate text-[11px] text-[#5a6d82]"
+            title={
+              queueTotals
+                ? `${queueTotals.reportedRuntimes}/${authorizedEnabled} 台已回報${
+                    queueTotals.notConfiguredRuntimes > 0
+                      ? ` · ${queueTotals.notConfiguredRuntimes} 台未啟用`
+                      : ''
+                  }`
+                : '尚未聚合'
+            }
+          >
+            {queueTotals
+              ? `${queueTotals.reportedRuntimes}/${authorizedEnabled} 台已回報${
+                  queueTotals.notConfiguredRuntimes > 0
+                    ? ` · ${queueTotals.notConfiguredRuntimes} 未啟用`
+                    : ''
+                }`
+              : '尚未聚合'}
+          </div>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜尋連線名稱或團隊…"
-          aria-label="搜尋連線名稱或團隊"
-          className="h-9 w-full max-w-xs rounded-md border border-[#c7d3dd] bg-white px-3 text-sm"
-        />
-        <select
-          value={envFilter}
-          onChange={(e) => setEnvFilter(e.target.value)}
-          aria-label="環境篩選"
-          className="h-9 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm"
-        >
-          <option value="">全部環境</option>
-          <option value="DEV">DEV</option>
-          <option value="UAT">UAT</option>
-          <option value="PROD">PROD</option>
-        </select>
+      {/* Filters, View Modes, Grouping & Sort Toolbar */}
+      <div className="space-y-3 rounded-xl border border-[#dbe3ea] bg-white p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setPage(1)
+            }}
+            placeholder="搜尋連線名稱或團隊…"
+            aria-label="搜尋連線名稱或團隊"
+            className="h-9 min-w-0 flex-1 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm sm:max-w-xs"
+          />
+          <select
+            value={envFilter}
+            onChange={(e) => {
+              setEnvFilter(e.target.value)
+              setPage(1)
+            }}
+            aria-label="環境篩選"
+            className="h-9 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm"
+          >
+            <option value="">全部環境</option>
+            <option value="PROD">PROD</option>
+            <option value="UAT">UAT</option>
+            <option value="DEV">DEV</option>
+          </select>
+          <select
+            value={teamFilter}
+            onChange={(e) => {
+              setTeamFilter(e.target.value)
+              setPage(1)
+            }}
+            aria-label="團隊篩選"
+            className="h-9 max-w-[180px] rounded-md border border-[#c7d3dd] bg-white px-3 text-sm"
+          >
+            <option value="">全部團隊</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={healthFilter}
+            onChange={(e) => {
+              setHealthFilter(e.target.value)
+              setPage(1)
+            }}
+            aria-label="狀態篩選"
+            className="h-9 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm"
+          >
+            <option value="">全部狀態</option>
+            <option value="needs_check">需要檢查</option>
+            <option value="available">可用</option>
+            <option value="offline">離線</option>
+            <option value="error">錯誤</option>
+            <option value="unauthorized">未授權</option>
+            <option value="missing_credential">缺少憑證</option>
+            <option value="unchecked">待檢查</option>
+            <option value="disabled">停用</option>
+          </select>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setEnvFilter('')
+                setTeamFilter('')
+                setHealthFilter('')
+                setPage(1)
+              }}
+              className="h-9 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-medium text-[#5a6d82] hover:bg-[#f2f5f9]"
+            >
+              清除篩選
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eaf0f5] pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* View mode segmented buttons */}
+            <div
+              role="group"
+              aria-label="檢視模式"
+              className="inline-flex max-w-full flex-wrap rounded-md border border-[#c7d3dd] bg-[#f5f7fa] p-0.5"
+            >
+              {(
+                [
+                  { id: 'split', label: '雙欄＋Sticky 詳情' },
+                  { id: 'table', label: '多機總覽表' },
+                  { id: 'cards', label: '狀態卡片牆' }
+                ] as { id: FleetViewMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={prefs.viewMode === m.id}
+                  onClick={() => updatePrefs((prev) => ({ ...prev, viewMode: m.id }))}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                    prefs.viewMode === m.id
+                      ? 'bg-white text-[#224fc4] shadow-sm'
+                      : 'text-[#5a6d82] hover:text-[#172536]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Grouping segmented buttons */}
+            <div
+              role="group"
+              aria-label="分組方式"
+              className="inline-flex max-w-full flex-wrap rounded-md border border-[#c7d3dd] bg-[#f5f7fa] p-0.5"
+            >
+              {(
+                [
+                  { id: 'none', label: '純清單' },
+                  { id: 'environment', label: '依環境折疊' },
+                  { id: 'team', label: '依團隊折疊' }
+                ] as { id: FleetGroupBy; label: string }[]
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  aria-pressed={prefs.groupBy === g.id}
+                  onClick={() => updatePrefs((prev) => ({ ...prev, groupBy: g.id }))}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                    prefs.groupBy === g.id
+                      ? 'bg-white text-[#224fc4] shadow-sm'
+                      : 'text-[#5a6d82] hover:text-[#172536]'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#5a6d82]">
+            <span>排序</span>
+            <select
+              value={prefs.sortBy}
+              onChange={(e) => {
+                const nextSort = e.target.value as FleetSortBy
+                updatePrefs((prev) => ({ ...prev, sortBy: nextSort }))
+                setPage(1)
+              }}
+              aria-label="排序方式"
+              className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs text-[#172536]"
+            >
+              <option value="fault_first">異常優先（預設）</option>
+              <option value="environment">環境（PROD→DEV）</option>
+              <option value="name">名稱 A–Z</option>
+              <option value="checked_at">最後檢查時間</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       {error && (
@@ -423,83 +949,206 @@ export default function ManagedFleet({
         </div>
       ) : items.length === 0 ? (
         <section className="rounded-xl border border-[#dbe3ea] bg-white p-6">
-          <h2 className="text-base font-semibold">目前沒有可用的連線</h2>
+          <h2 className="text-base font-semibold">
+            {hasActiveFilters ? '沒有符合篩選條件的連線' : '目前沒有可用的連線'}
+          </h2>
           <p className="mt-1.5 text-sm text-[#5a6d82]">
-            {isPlatformAdmin
-              ? options.endpoints.length === 0
-                ? '部署端尚未設定核准的 AgentOS 目的地清單（CONTROL_PLANE_RUNTIME_OPTIONS）。你仍可先管理帳號、團隊與角色綁定。'
-                : '尚無已登錄的 AgentOS 連線。可點選右上角「登錄 AgentOS」新增第一台連線。'
-              : '請向平台管理員或所屬團隊管理員申請存取權。'}
+            {hasActiveFilters
+              ? '請調整搜尋關鍵字、環境、團隊或狀態篩選條件。'
+              : isPlatformAdmin
+                ? options.endpoints.length === 0
+                  ? '部署端尚未設定核准的 AgentOS 目的地清單（CONTROL_PLANE_RUNTIME_OPTIONS）。你仍可先管理帳號、團隊與角色綁定。'
+                  : '尚無已登錄的 AgentOS 連線。可點選右上角「登錄 AgentOS」新增第一台連線。'
+                : '請向平台管理員或所屬團隊管理員申請存取權。'}
           </p>
         </section>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]">
+      ) : prefs.viewMode === 'split' ? (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]">
           {/* Runtime list */}
-          <section className="overflow-hidden rounded-xl border border-[#dbe3ea] bg-white">
+          <section className="min-w-0 overflow-hidden rounded-xl border border-[#dbe3ea] bg-white">
             <div className="flex items-center justify-between border-b border-[#eaf0f5] px-5 py-3.5">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">連線清單</h2>
-                <p className="text-xs text-[#5a6d82]">{items.length} 台 · 選取以同步標頭與詳情</p>
+                <p className="truncate text-xs text-[#5a6d82]">
+                  {totalItems} 台 · 選取以同步標頭與右側 Sticky 詳情
+                </p>
               </div>
             </div>
-            <div className="divide-y divide-[#eaf0f5]">
-              {items.map((rt) => {
-                const isSelected = selected?.id === rt.id
-                return (
-                  <button
-                    key={rt.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => onSelectRuntime(rt)}
-                    className={`flex w-full items-center gap-3 px-4 py-4 text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[#f1f6ff] shadow-[inset_3px_0_0_#224fc4]'
-                        : 'hover:bg-[#f8fbff]'
-                    }`}
-                  >
-                    <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#edf2ff] text-[#224fc4] sm:flex">
-                      <Database size={18} aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold text-[#172536]">{rt.name}</span>
-                      <span className="mt-0.5 block truncate text-xs text-[#5a6d82]">
-                        {rt.environment} · {rt.teamName} ·{' '}
-                        {rt.conflict
-                          ? '權限衝突（已拒絕）'
-                          : rt.effectiveRoles.map((r) => ROLE_LABELS[r]).join(' / ')}
-                      </span>
-                    </span>
-                    <span className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold ${healthBadgeClass(rt.health)}`}>
-                      {healthLabel(rt.health)}
-                    </span>
-                    <ArrowRight size={14} className="shrink-0 text-[#5a6d82]" aria-hidden="true" />
-                  </button>
-                )
-              })}
-            </div>
+
+            {groupedItems.map((grp) => {
+              const rowsEl = (
+                <div className="divide-y divide-[#eaf0f5]">
+                  {grp.items.map((rt) => {
+                    const isSelected = selected?.id === rt.id
+                    const isPinned = pinnedSet.has(rt.id)
+                    const isFault = isFaultHealth(rt.health)
+                    const fItem = fleetMap.get(rt.id)
+                    return (
+                      <div
+                        key={rt.id}
+                        className={`flex min-w-0 items-center gap-2 px-3 py-3 transition-colors sm:px-4 ${
+                          isSelected
+                            ? 'bg-[#f1f6ff] shadow-[inset_3px_0_0_#224fc4]'
+                            : isFault
+                              ? 'bg-[#fff9f9] shadow-[inset_3px_0_0_#d9534f] hover:bg-[#fef2f2]'
+                              : 'hover:bg-[#f8fbff]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={isPinned}
+                          aria-label={isPinned ? `取消釘選 ${rt.name}` : `釘選 ${rt.name}`}
+                          title={isPinned ? '取消釘選' : `釘選常用（最多 ${MAX_PINNED} 台）`}
+                          onClick={() => handleTogglePin(rt.id)}
+                          className={`shrink-0 rounded p-1 text-base leading-none transition-colors hover:bg-[#eaf0f5] ${
+                            isPinned ? 'text-[#d97706]' : 'text-[#94a3b8] hover:text-[#5a6d82]'
+                          }`}
+                        >
+                          {isPinned ? '★' : '☆'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectRow(rt)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#edf2ff] text-[#224fc4] sm:flex">
+                            <Database size={16} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(rt.health)}`}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate font-semibold text-[#172536]" title={rt.name}>
+                                {rt.name}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${envBadgeClass(
+                                  rt.environment
+                                )}`}
+                              >
+                                {rt.environment}
+                              </span>
+                              {activeRuntimeId === rt.id && (
+                                <span className="hidden shrink-0 rounded bg-[#edf2ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#224fc4] sm:inline">
+                                  作用中
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className="mt-0.5 block truncate text-xs text-[#5a6d82]"
+                              title={`${rt.teamName} · ${
+                                rt.conflict
+                                  ? '權限衝突（已拒絕）'
+                                  : rt.effectiveRoles.map((r) => ROLE_LABELS[r]).join(' / ')
+                              }`}
+                            >
+                              {rt.teamName} ·{' '}
+                              {rt.conflict
+                                ? '權限衝突（已拒絕）'
+                                : rt.effectiveRoles.map((r) => ROLE_LABELS[r]).join(' / ')}
+                            </span>
+                          </span>
+                          {fItem && (
+                            <span className="hidden shrink-0 items-center gap-1 xl:flex">
+                              <span className="rounded bg-[#f1f5f9] px-1.5 py-0.5 font-mono text-[11px] text-[#36495e]">
+                                審:{formatApprovals(fItem)}
+                              </span>
+                              <span className="rounded bg-[#f1f5f9] px-1.5 py-0.5 font-mono text-[11px] text-[#36495e]">
+                                Q:{formatQueue(fItem)}
+                              </span>
+                            </span>
+                          )}
+                          <span
+                            className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold ${healthBadgeClass(
+                              rt.health
+                            )}`}
+                          >
+                            {healthLabel(rt.health)}
+                          </span>
+                          <ArrowRight size={14} className="shrink-0 text-[#5a6d82]" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+
+              if (prefs.groupBy === 'none') return <div key={grp.key}>{rowsEl}</div>
+              return (
+                <details key={grp.key} open className="border-b border-[#eaf0f5] last:border-b-0">
+                  {renderGroupSummary(grp.key, grp.items)}
+                  {rowsEl}
+                </details>
+              )
+            })}
+
+            {renderPaginationBar()}
           </section>
 
-          {/* Runtime detail pane */}
+          {/* Runtime sticky detail pane (FLT-06) */}
           {selected && (
-            <section className="rounded-xl border border-[#dbe3ea] bg-white">
+            <section className="min-w-0 rounded-xl border border-[#dbe3ea] bg-white lg:sticky lg:top-6 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto">
               <div className="space-y-4 p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-[#edf2ff] px-2.5 py-1 text-xs font-semibold text-[#224fc4]">
-                    {selected.environment}
-                  </span>
-                  <span className="text-xs text-[#5a6d82]">目前選取工作區 · rev {selected.revision}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${envBadgeClass(selected.environment)}`}>
+                      {selected.environment}
+                    </span>
+                    <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${healthBadgeClass(selected.health)}`}>
+                      {healthLabel(selected.health)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={pinnedSet.has(selected.id)}
+                      onClick={() => handleTogglePin(selected.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2 py-1 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]"
+                    >
+                      <span className={pinnedSet.has(selected.id) ? 'text-[#d97706]' : 'text-[#5a6d82]'}>
+                        {pinnedSet.has(selected.id) ? '★' : '☆'}
+                      </span>
+                      <span>{pinnedSet.has(selected.id) ? '已釘選' : '釘選'}</span>
+                    </button>
+                    <span className="text-xs text-[#5a6d82]">rev {selected.revision}</span>
+                  </div>
                 </div>
 
-                <div>
-                  <h2 className="text-lg font-bold">{selected.name}</h2>
+                <div className="min-w-0">
+                  <h2 className="truncate text-lg font-bold" title={selected.name}>
+                    {selected.name}
+                  </h2>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a6d82]">
                     <span>AgentOS {selected.health === 'available' && selected.version ? selected.version : '—'}</span>
                     <span>
-                      檢查時間 ·{' '}
-                      {selected.checkedAt
-                        ? new Date(selected.checkedAt).toLocaleTimeString('zh-TW', { hour12: false })
-                        : '尚未檢查'}
+                      檢查時間 · {formatCheckedTime(selected.checkedAt)}
+                      {selectedFleetItem?.stale ? '（快取）' : ''}
                     </span>
+                  </div>
+                </div>
+
+                {/* Compact ops summary from /fleet/summary */}
+                <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#eaf0f5] bg-[#f8fafc] p-2.5 text-center">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-[#5a6d82]">版本</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                      {selected.health === 'available' && selected.version ? selected.version : '—'}
+                    </div>
+                  </div>
+                  <div className="min-w-0 border-x border-[#eaf0f5]">
+                    <div className="text-[11px] text-[#5a6d82]">待審</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                      {formatApprovals(selectedFleetItem)}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-[#5a6d82]">Queue</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                      {formatQueue(selectedFleetItem, true)}
+                    </div>
                   </div>
                 </div>
 
@@ -512,7 +1161,9 @@ export default function ManagedFleet({
                       {ROLE_LABELS[role]}
                     </span>
                   ))}
-                  <span className="text-xs text-[#36495e]">{selected.teamName}</span>
+                  <span className="truncate text-xs text-[#36495e]" title={selected.teamName}>
+                    {selected.teamName}
+                  </span>
                 </div>
 
                 <div className="rounded-lg bg-[#eff4fa] p-3 text-xs leading-relaxed text-[#36495e]">
@@ -606,6 +1257,298 @@ export default function ManagedFleet({
               )}
             </section>
           )}
+        </div>
+      ) : prefs.viewMode === 'table' ? (
+        /* Multi-Runtime Overview Table View (FLT-04) */
+        <section className="min-w-0 overflow-hidden rounded-xl border border-[#dbe3ea] bg-white">
+          {groupedItems.map((grp) => {
+            const tableEl = (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#eaf0f5] bg-[#f8fafc] text-[#5a6d82]">
+                      <th className="w-10 px-3 py-2.5 text-center font-semibold">★</th>
+                      <th className="px-3 py-2.5 font-semibold">名稱 / 團隊</th>
+                      <th className="px-3 py-2.5 font-semibold">環境</th>
+                      <th className="px-3 py-2.5 font-semibold">狀態</th>
+                      <th className="px-3 py-2.5 font-semibold">版本</th>
+                      <th className="px-3 py-2.5 font-semibold">待審</th>
+                      <th className="px-3 py-2.5 font-semibold">Queue</th>
+                      <th className="px-3 py-2.5 font-semibold">最後檢查</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#eaf0f5]">
+                    {grp.items.map((rt) => {
+                      const isPinned = pinnedSet.has(rt.id)
+                      const isActive = activeRuntimeId === rt.id
+                      const isFault = isFaultHealth(rt.health)
+                      const fItem = fleetMap.get(rt.id)
+                      return (
+                        <tr
+                          key={rt.id}
+                          className={
+                            isActive
+                              ? 'bg-[#f1f6ff]'
+                              : isFault
+                                ? 'bg-[#fff9f9] hover:bg-[#fef2f2]'
+                                : 'hover:bg-[#f8fbff]'
+                          }
+                        >
+                          <td className="px-3 py-2.5 text-center">
+                            <button
+                              type="button"
+                              aria-pressed={isPinned}
+                              aria-label={isPinned ? `取消釘選 ${rt.name}` : `釘選 ${rt.name}`}
+                              onClick={() => handleTogglePin(rt.id)}
+                              className={`rounded p-1 text-sm leading-none hover:bg-[#eaf0f5] ${
+                                isPinned ? 'text-[#d97706]' : 'text-[#94a3b8]'
+                              }`}
+                            >
+                              {isPinned ? '★' : '☆'}
+                            </button>
+                          </td>
+                          <td className="max-w-[240px] px-3 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectRow(rt)}
+                              className="block max-w-full truncate font-semibold text-[#172536] hover:text-[#224fc4] hover:underline"
+                              title={rt.name}
+                            >
+                              {rt.name}
+                            </button>
+                            <div className="truncate text-[11px] text-[#5a6d82]" title={rt.teamName}>
+                              {rt.teamName}
+                              {isActive ? ' · 目前工作區' : ''}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${envBadgeClass(
+                                rt.environment
+                              )}`}
+                            >
+                              {rt.environment}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-semibold ${healthBadgeClass(
+                                rt.health
+                              )}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${healthDotClass(rt.health)}`} />
+                              {healthLabel(rt.health)}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[#36495e]">
+                            {rt.health === 'available' && rt.version ? rt.version : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[#36495e]">
+                            {formatApprovals(fItem)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[#36495e]">
+                            {formatQueue(fItem, true)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[#5a6d82]">
+                            {formatCheckedTime(rt.checkedAt)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={
+                                  !rt.enabled ||
+                                  !rt.allowedActions.includes('runtime.test') ||
+                                  testingId === rt.id
+                                }
+                                onClick={() => void handleTest(rt)}
+                                className="rounded border border-[#c7d3dd] bg-white px-2 py-1 text-[11px] font-medium text-[#172536] hover:bg-[#f2f5f9] disabled:opacity-40"
+                              >
+                                {testingId === rt.id ? '檢查中…' : '重查'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectRow(rt)}
+                                className="rounded bg-[#224fc4] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1c41a8]"
+                              >
+                                切換
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRightsDialog(rt)}
+                                aria-label={`查看 ${rt.name} 的操作權限`}
+                                title="查看我的操作權限"
+                                className="rounded border border-[#c7d3dd] bg-white p-1 text-[#5a6d82] hover:bg-[#f2f5f9] hover:text-[#172536]"
+                              >
+                                <ShieldCheck size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
+
+            if (prefs.groupBy === 'none') return <div key={grp.key}>{tableEl}</div>
+            return (
+              <details key={grp.key} open className="border-b border-[#eaf0f5] last:border-b-0">
+                {renderGroupSummary(grp.key, grp.items)}
+                {tableEl}
+              </details>
+            )
+          })}
+          {renderPaginationBar()}
+        </section>
+      ) : (
+        /* Status Card Wall View (FLT-04) */
+        <div className="space-y-4">
+          {groupedItems.map((grp) => {
+            const gridEl = (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {grp.items.map((rt) => {
+                  const isPinned = pinnedSet.has(rt.id)
+                  const isActive = activeRuntimeId === rt.id
+                  const isFault = isFaultHealth(rt.health)
+                  const fItem = fleetMap.get(rt.id)
+                  return (
+                    <article
+                      key={rt.id}
+                      className={`flex min-w-0 flex-col justify-between gap-3 rounded-xl border p-4 transition-colors ${
+                        isActive
+                          ? 'border-[#224fc4] bg-[#f7faff]'
+                          : isFault
+                            ? 'border-[#ebb7b9] bg-[#fffafa]'
+                            : 'border-[#dbe3ea] bg-white'
+                      }`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${healthDotClass(rt.health)}`}
+                              aria-hidden="true"
+                            />
+                            <h3 className="truncate text-sm font-bold text-[#172536]" title={rt.name}>
+                              {rt.name}
+                            </h3>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${envBadgeClass(
+                                rt.environment
+                              )}`}
+                            >
+                              {rt.environment}
+                            </span>
+                            <button
+                              type="button"
+                              aria-pressed={isPinned}
+                              aria-label={isPinned ? `取消釘選 ${rt.name}` : `釘選 ${rt.name}`}
+                              onClick={() => handleTogglePin(rt.id)}
+                              className={`rounded p-1 text-sm leading-none hover:bg-[#eaf0f5] ${
+                                isPinned ? 'text-[#d97706]' : 'text-[#94a3b8]'
+                              }`}
+                            >
+                              {isPinned ? '★' : '☆'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-xs text-[#5a6d82]">
+                          <span className="truncate" title={rt.teamName}>
+                            {rt.teamName}
+                            {isActive ? ' · 作用中' : ''}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${healthBadgeClass(
+                              rt.health
+                            )}`}
+                          >
+                            {healthLabel(rt.health)}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#eaf0f5] bg-[#f8fafc] p-2 text-center">
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-[#5a6d82]">版本</div>
+                            <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                              {rt.health === 'available' && rt.version ? rt.version : '—'}
+                            </div>
+                          </div>
+                          <div className="min-w-0 border-x border-[#eaf0f5]">
+                            <div className="text-[11px] text-[#5a6d82]">待審</div>
+                            <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                              {formatApprovals(fItem)}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-[#5a6d82]">Queue</div>
+                            <div className="mt-0.5 truncate font-mono text-xs font-semibold text-[#172536]">
+                              {formatQueue(fItem)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 border-t border-[#eaf0f5] pt-2.5 text-[11px] text-[#5a6d82]">
+                        <span className="truncate font-mono">{formatCheckedTime(rt.checkedAt)}</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={
+                              !rt.enabled ||
+                              !rt.allowedActions.includes('runtime.test') ||
+                              testingId === rt.id
+                            }
+                            onClick={() => void handleTest(rt)}
+                            className="rounded border border-[#c7d3dd] bg-white px-2 py-1 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9] disabled:opacity-40"
+                          >
+                            {testingId === rt.id ? '檢查中…' : '重查'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectRow(rt)}
+                            className="rounded bg-[#224fc4] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1c41a8]"
+                          >
+                            切換
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRightsDialog(rt)}
+                            aria-label={`查看 ${rt.name} 的操作權限`}
+                            title="查看我的操作權限"
+                            className="rounded border border-[#c7d3dd] bg-white p-1 text-[#5a6d82] hover:bg-[#f2f5f9] hover:text-[#172536]"
+                          >
+                            <ShieldCheck size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )
+
+            if (prefs.groupBy === 'none') return <div key={grp.key}>{gridEl}</div>
+            return (
+              <details
+                key={grp.key}
+                open
+                className="overflow-hidden rounded-xl border border-[#dbe3ea] bg-white"
+              >
+                {renderGroupSummary(grp.key, grp.items)}
+                <div className="p-3.5">{gridEl}</div>
+              </details>
+            )
+          })}
+
+          <div className="overflow-hidden rounded-xl border border-[#dbe3ea] bg-white">
+            {renderPaginationBar()}
+          </div>
         </div>
       )}
 

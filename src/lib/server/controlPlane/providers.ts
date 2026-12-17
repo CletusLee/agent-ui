@@ -7,6 +7,7 @@ import {
 import { cpDb } from './db'
 import {
   computeRuntimePermissions,
+  computeRuntimePermissionsBatch,
   evaluatePolicy,
   getManagedTeamIdsFromBindings,
   isPlatformAdminFromBindings
@@ -22,6 +23,7 @@ import type {
   Principal,
   RoleBindingRecord,
   RuntimeEnvironment,
+  RuntimePermissionsResult,
   SensitiveAction
 } from './types'
 
@@ -370,9 +372,18 @@ export class PostgresAuthzProvider implements AuthzProvider {
   async getRuntimePermissions(
     principal: Principal,
     runtime: { id: string; teamId: string; environment: RuntimeEnvironment }
-  ) {
+  ): Promise<RuntimePermissionsResult> {
     const bindings = await loadBindingsForPrincipal(principal)
     return computeRuntimePermissions(principal, bindings, runtime)
+  }
+
+  async getRuntimePermissionsBatch(
+    principal: Principal,
+    runtimes: { id: string; teamId: string; environment: RuntimeEnvironment }[]
+  ): Promise<Map<string, RuntimePermissionsResult>> {
+    if (!runtimes.length) return new Map()
+    const bindings = await loadBindingsForPrincipal(principal)
+    return computeRuntimePermissionsBatch(principal, bindings, runtimes)
   }
 }
 
@@ -511,6 +522,71 @@ export class EnterpriseStubAuthzProvider implements AuthzProvider {
       restrictionReasons
     }
   }
+
+  async getRuntimePermissionsBatch(
+    principal: Principal,
+    runtimes: { id: string; teamId: string; environment: RuntimeEnvironment }[]
+  ): Promise<Map<string, RuntimePermissionsResult>> {
+    if (!runtimes.length) return new Map()
+    if (process.env.CONTROL_PLANE_ENTERPRISE_AUTHZ_UNAVAILABLE === 'true') {
+      throw new EnterpriseProviderUnavailableError('Enterprise authorization provider is unavailable.')
+    }
+
+    const url = process.env.CONTROL_PLANE_ENTERPRISE_AUTHZ_URL?.trim()
+    if (!url) {
+      const rawPolicy = process.env.CONTROL_PLANE_ENTERPRISE_AUTHZ_POLICY?.trim()
+      if (!rawPolicy) {
+        throw new EnterpriseProviderUnavailableError('Enterprise authorization provider is not configured.')
+      }
+      try {
+        const parsed = JSON.parse(rawPolicy) as { bindings?: RoleBindingRecord[] }
+        const bindings = Array.isArray(parsed.bindings) ? parsed.bindings : []
+        return computeRuntimePermissionsBatch(principal, bindings, runtimes)
+      } catch {
+        throw new EnterpriseProviderUnavailableError('Enterprise authorization policy is invalid.')
+      }
+    }
+
+    const result = new Map<string, RuntimePermissionsResult>()
+    const concurrency = 6
+    let idx = 0
+    const worker = async () => {
+      while (idx < runtimes.length) {
+        const rt = runtimes[idx++]
+        const perms = await this.getRuntimePermissions(principal, rt)
+        result.set(rt.id, perms)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, runtimes.length) }, () => worker()))
+    return result
+  }
+}
+
+/**
+ * FLT-01: Uses provider's batch method when implemented, falling back to controlled concurrent calls
+ * for custom AuthzProvider implementations that omit getRuntimePermissionsBatch.
+ */
+export async function resolveRuntimePermissionsBatch(
+  authz: AuthzProvider,
+  principal: Principal,
+  runtimes: { id: string; teamId: string; environment: RuntimeEnvironment }[]
+): Promise<Map<string, RuntimePermissionsResult>> {
+  if (!runtimes.length) return new Map()
+  if (typeof authz.getRuntimePermissionsBatch === 'function') {
+    return authz.getRuntimePermissionsBatch(principal, runtimes)
+  }
+  const result = new Map<string, RuntimePermissionsResult>()
+  const concurrency = 6
+  let idx = 0
+  const worker = async () => {
+    while (idx < runtimes.length) {
+      const rt = runtimes[idx++]
+      const perms = await authz.getRuntimePermissions(principal, rt)
+      result.set(rt.id, perms)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, runtimes.length) }, () => worker()))
+  return result
 }
 
 export function getAuthProvider(): AuthProvider {

@@ -12,6 +12,12 @@ import {
 } from 'react'
 import { KeyRound, LogOut, X } from 'lucide-react'
 import { CheckRunner, withChecks } from '@/control/checks'
+import {
+  clearManagedFleetPrefs,
+  loadFleetPrefs,
+  recordRecentId,
+  saveFleetPrefs
+} from '@/control/fleetPrefs'
 import type { Capability, EvidenceMap } from '@/control/capabilities'
 import type { Connection } from '@/control/connections'
 import { commitConnections, useStore } from '@/store'
@@ -143,9 +149,13 @@ export function ManagedProvider({
   const [activeRuntimeId, setActiveRuntimeId] = useState<string | null>(null)
   const [pwdOpen, setPwdOpen] = useState(false)
   const runnerRef = useRef<CheckRunner | null>(null)
+  const sessionRef = useRef<ManagedSession | null>(null)
+  sessionRef.current = session
 
   const clearProtectedState = useCallback(() => {
     runnerRef.current?.dispose()
+    clearManagedFleetPrefs(sessionRef.current?.user?.id)
+    sessionRef.current = null
     setSession(null)
     setRuntimes([])
     setActiveRuntimeId(null)
@@ -202,7 +212,7 @@ export function ManagedProvider({
   const refreshRuntimes = useCallback(async () => {
     if (mode !== 'managed') return
     try {
-      const res = await cpFetch<ManagedRuntimeListResponse>('/runtimes')
+      const res = await cpFetch<ManagedRuntimeListResponse>('/runtimes?page=1&pageSize=100')
       setRuntimes(res.items)
       const currentId = useStore.getState().activeId
       const pick =
@@ -273,6 +283,11 @@ export function ManagedProvider({
 
   const selectRuntime = useCallback(
     (rt: ManagedRuntime | null) => {
+      if (rt && sessionRef.current?.user?.id) {
+        const scope = `managed:${sessionRef.current.user.id}` as const
+        const prefs = loadFleetPrefs(scope)
+        saveFleetPrefs(scope, { ...prefs, recentIds: recordRecentId(prefs.recentIds, rt.id) })
+      }
       void activateRuntimeInStore(rt, runtimes)
     },
     [activateRuntimeInStore, runtimes]

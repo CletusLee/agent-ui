@@ -10,6 +10,7 @@ import {
   type Principal,
   type RoleBindingRecord,
   type RuntimeEnvironment,
+  type RuntimePermissionsResult,
   type SensitiveAction
 } from './types'
 
@@ -370,12 +371,7 @@ export function computeRuntimePermissions(
   principal: Principal,
   bindings: RoleBindingRecord[],
   runtime: { id: string; teamId: string; environment: RuntimeEnvironment }
-): {
-  effectiveRoles: FixedRole[]
-  allowedActions: string[]
-  conflict: boolean
-  restrictionReasons: Record<string, string>
-} {
+): RuntimePermissionsResult {
   const resolved = resolveRuntimeScopeBindings(principal, bindings, {
     teamId: runtime.teamId,
     environment: runtime.environment,
@@ -390,18 +386,72 @@ export function computeRuntimePermissions(
     ...SENSITIVE_ACTIONS
   ]
 
-  for (const act of allActions) {
-    const decision = evaluatePolicy(principal, bindings, act, {
-      type: 'runtime',
-      id: runtime.id,
-      runtimeId: runtime.id,
-      teamId: runtime.teamId,
-      environment: runtime.environment
-    })
-    if (decision.allow) {
+  if (principal.status !== 'active') {
+    for (const act of allActions) {
+      restrictionReasons[act] = 'account_disabled'
+    }
+    return {
+      effectiveRoles: resolved.effectiveRoles,
+      allowedActions,
+      conflict: resolved.conflict,
+      restrictionReasons
+    }
+  }
+
+  if (resolved.conflict) {
+    for (const act of allActions) {
+      restrictionReasons[act] = 'role_binding_conflict'
+    }
+    return {
+      effectiveRoles: resolved.effectiveRoles,
+      allowedActions,
+      conflict: true,
+      restrictionReasons
+    }
+  }
+
+  if (!resolved.effectiveRoles.length) {
+    for (const act of allActions) {
+      restrictionReasons[act] = 'no_matching_binding'
+    }
+    return {
+      effectiveRoles: [],
+      allowedActions,
+      conflict: false,
+      restrictionReasons
+    }
+  }
+
+  const canCancelTeam = resolved.effectiveRoles.some((r) =>
+    ROLE_RUNTIME_ACTIONS[r].has('runtime.cancel.team')
+  )
+  const canCancelOwn = resolved.effectiveRoles.some((r) =>
+    ROLE_RUNTIME_ACTIONS[r].has('runtime.cancel.own')
+  )
+  const grantedSensitiveSet = new Set<SensitiveAction>(resolved.grantedSensitive)
+
+  for (const act of BASE_RUNTIME_ACTIONS) {
+    if (act === 'runtime.cancel.own') {
+      if (canCancelTeam || canCancelOwn) {
+        allowedActions.push(act)
+      } else {
+        restrictionReasons[act] = 'role_lacks_cancel'
+      }
+      continue
+    }
+    const ok = resolved.effectiveRoles.some((r) => ROLE_RUNTIME_ACTIONS[r].has(act))
+    if (ok) {
       allowedActions.push(act)
     } else {
-      restrictionReasons[act] = decision.reasonCode
+      restrictionReasons[act] = 'role_action_denied'
+    }
+  }
+
+  for (const act of SENSITIVE_ACTIONS) {
+    if (grantedSensitiveSet.has(act)) {
+      allowedActions.push(act)
+    } else {
+      restrictionReasons[act] = 'sensitive_action_denied'
     }
   }
 
@@ -411,4 +461,21 @@ export function computeRuntimePermissions(
     conflict: resolved.conflict,
     restrictionReasons
   }
+}
+
+/**
+ * FLT-01: Batch evaluate permissions for many runtimes in memory using a single pre-loaded binding set.
+ */
+export function computeRuntimePermissionsBatch(
+  principal: Principal,
+  bindings: RoleBindingRecord[],
+  runtimes: { id: string; teamId: string; environment: RuntimeEnvironment }[]
+): Map<string, RuntimePermissionsResult> {
+  const result = new Map<string, RuntimePermissionsResult>()
+  if (!runtimes.length) return result
+  const applicableBindings = bindings.filter((b) => bindingAppliesToPrincipal(b, principal))
+  for (const rt of runtimes) {
+    result.set(rt.id, computeRuntimePermissions(principal, applicableBindings, rt))
+  }
+  return result
 }

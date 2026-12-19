@@ -2,11 +2,14 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import {
   getAuthProviderKind,
   getAuthzProviderKind,
-  getSessionTtlSeconds
+  getSessionTtlSeconds,
+  getTenantRbacMode
 } from './config'
 import { cpDb } from './db'
+import { evaluateTenantRuntimeAuthz, filterRuntimePermissionsByTenantRbac } from './tenantAuthzAdapter'
+import { readTenantRoleBinding, readTenantRoleBindingsForUser } from './tenantRoleStore'
+import { loadUserTenantIds } from './tenants'
 import {
-  computeRuntimePermissions,
   computeRuntimePermissionsBatch,
   evaluatePolicy,
   getManagedTeamIdsFromBindings,
@@ -142,7 +145,10 @@ export class PostgresAuthProvider implements AuthProvider {
     // Best-effort last_seen update
     void cpDb.query(`UPDATE cp_sessions SET last_seen_at = NOW() WHERE id = $1`, [row.session_id]).catch(() => {})
 
-    const teamIds = await loadUserTeamIds(row.user_id)
+    const [teamIds, tenantIds] = await Promise.all([
+      loadUserTeamIds(row.user_id),
+      loadUserTenantIds(row.user_id)
+    ])
     return {
       id: row.user_id,
       username: row.username,
@@ -151,6 +157,7 @@ export class PostgresAuthProvider implements AuthProvider {
       issuer: row.auth_issuer,
       subject: row.auth_subject,
       teamIds,
+      tenantIds,
       sessionId: row.session_id,
       expiresAt: row.expires_at instanceof Date ? row.expires_at.toISOString() : String(row.expires_at),
       csrfTokenHash: row.csrf_token_hash
@@ -352,7 +359,39 @@ export class PostgresAuthzProvider implements AuthzProvider {
     resource: AuthzResource
   ): Promise<AuthzDecision> {
     const bindings = await loadBindingsForPrincipal(principal)
-    return evaluatePolicy(principal, bindings, action, resource)
+    const legacy = evaluatePolicy(principal, bindings, action, resource)
+    const mode = getTenantRbacMode()
+    if (mode === 'legacy_only' || !action.startsWith('runtime.') || !resource.runtimeId || !resource.environment) {
+      return legacy
+    }
+    const rtRes = await cpDb.query<{ tenant_id: string | null }>(
+      `SELECT tenant_id FROM cp_runtimes WHERE id = $1`,
+      [resource.runtimeId]
+    )
+    const ownerTenantId = rtRes.rows[0]?.tenant_id ?? null
+    if (!ownerTenantId) {
+      return { ...legacy, allow: false, reasonCode: 'runtime_owner_unresolved' }
+    }
+    const selectedTenantId = resource.tenantId ?? ownerTenantId
+    const newBinding = await readTenantRoleBinding(cpDb, selectedTenantId, principal.id)
+    const allowed = evaluateTenantRuntimeAuthz({
+      userId: principal.id,
+      userActive: principal.status === 'active',
+      platformAdmin: isPlatformAdminFromBindings(principal, bindings),
+      selectedTenantId,
+      ownerTenantId,
+      environment: resource.environment,
+      runtimeId: resource.runtimeId,
+      action,
+      newBindings: newBinding ? [newBinding] : [],
+      legacyAllowed: legacy.allow,
+      mode
+    })
+    return {
+      ...legacy,
+      allow: allowed,
+      reasonCode: allowed ? legacy.reasonCode : `denied_${mode}`
+    }
   }
 
   async getUserSummary(principal: Principal) {
@@ -373,8 +412,15 @@ export class PostgresAuthzProvider implements AuthzProvider {
     principal: Principal,
     runtime: { id: string; teamId: string; environment: RuntimeEnvironment }
   ): Promise<RuntimePermissionsResult> {
-    const bindings = await loadBindingsForPrincipal(principal)
-    return computeRuntimePermissions(principal, bindings, runtime)
+    const map = await this.getRuntimePermissionsBatch(principal, [runtime])
+    return (
+      map.get(runtime.id) ?? {
+        effectiveRoles: [],
+        allowedActions: [],
+        conflict: false,
+        restrictionReasons: {}
+      }
+    )
   }
 
   async getRuntimePermissionsBatch(
@@ -383,7 +429,42 @@ export class PostgresAuthzProvider implements AuthzProvider {
   ): Promise<Map<string, RuntimePermissionsResult>> {
     if (!runtimes.length) return new Map()
     const bindings = await loadBindingsForPrincipal(principal)
-    return computeRuntimePermissionsBatch(principal, bindings, runtimes)
+    const legacyMap = computeRuntimePermissionsBatch(principal, bindings, runtimes)
+    const mode = getTenantRbacMode()
+    if (mode === 'legacy_only') return legacyMap
+
+    const ids = runtimes.map((r) => r.id)
+    const [rtRes, newBindings] = await Promise.all([
+      cpDb.query<{ id: string; tenant_id: string | null }>(
+        `SELECT id::text AS id, tenant_id FROM cp_runtimes WHERE id = ANY($1::uuid[])`,
+        [ids]
+      ),
+      readTenantRoleBindingsForUser(cpDb, principal.id)
+    ])
+    const ownerById = new Map(rtRes.rows.map((r) => [r.id, r.tenant_id]))
+    const isPlatformAdmin = isPlatformAdminFromBindings(principal, bindings)
+    const result = new Map<string, RuntimePermissionsResult>()
+    for (const rt of runtimes) {
+      const legacyResult = legacyMap.get(rt.id)
+      if (!legacyResult) continue
+      const filtered = filterRuntimePermissionsByTenantRbac({
+        mode,
+        userId: principal.id,
+        userActive: principal.status === 'active',
+        platformAdmin: isPlatformAdmin,
+        ownerTenantId: ownerById.get(rt.id) ?? null,
+        environment: rt.environment,
+        runtimeId: rt.id,
+        newBindings,
+        legacyResult
+      })
+      result.set(rt.id, {
+        ...legacyResult,
+        allowedActions: filtered.allowedActions,
+        restrictionReasons: filtered.restrictionReasons
+      })
+    }
+    return result
   }
 }
 

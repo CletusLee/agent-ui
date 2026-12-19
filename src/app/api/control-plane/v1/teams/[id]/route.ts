@@ -7,6 +7,7 @@ import {
   newRequestId,
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
+import { guardLegacyConfigWrite } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -25,6 +26,9 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (!decision.allow) {
       return cpError(403, 'forbidden', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const body = (await request.json().catch(() => null)) as {
       name?: unknown

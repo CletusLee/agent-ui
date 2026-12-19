@@ -14,6 +14,7 @@ import {
   findApprovedEndpoint,
   type RuntimeRow
 } from '@/lib/server/controlPlane/runtimes'
+import { guardLegacyConfigWrite, requireTenantScope } from '@/lib/server/controlPlane/tenants'
 import type { RuntimeEnvironment } from '@/lib/server/controlPlane/types'
 
 export const dynamic = 'force-dynamic'
@@ -28,15 +29,25 @@ export async function GET(request: Request, context: RouteContext) {
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
     const { id } = await context.params
 
-    const res = await cpDb.query<RuntimeRow & { team_name: string }>(
-      `SELECT r.*, t.name AS team_name
-       FROM cp_runtimes r
-       JOIN cp_teams t ON t.id = r.team_id
-       WHERE r.id = $1`,
-      [id]
-    )
+    const res = tenantScope.tenantId
+      ? await cpDb.query<RuntimeRow & { team_name: string }>(
+          `SELECT r.*, t.name AS team_name
+           FROM cp_runtimes r
+           JOIN cp_teams t ON t.id = r.team_id
+           WHERE r.id = $1 AND r.tenant_id = $2`,
+          [id, tenantScope.tenantId]
+        )
+      : await cpDb.query<RuntimeRow & { team_name: string }>(
+          `SELECT r.*, t.name AS team_name
+           FROM cp_runtimes r
+           JOIN cp_teams t ON t.id = r.team_id
+           WHERE r.id = $1`,
+          [id]
+        )
     const row = res.rows[0]
     if (!row) return cpError(404, 'not_found', requestId)
 
@@ -105,6 +116,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       })
       return cpError(403, 'forbidden', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const body = (await request.json().catch(() => null)) as {
       name?: unknown
@@ -284,6 +298,9 @@ export async function DELETE(request: Request, context: RouteContext) {
       })
       return cpError(403, 'forbidden', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const url = new URL(request.url)
     const revParam = url.searchParams.get('expectedRevision')

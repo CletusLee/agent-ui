@@ -8,6 +8,7 @@ import {
   newRequestId,
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
+import { guardLegacyConfigWrite, requireTenantScope } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -19,8 +20,10 @@ export async function GET(request: Request) {
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
     const summary = await authz.getUserSummary(principal)
-    const rows = summary.isPlatformAdmin
+    const rows = tenantScope.tenantId
       ? (
           await cpDb.query<{
             id: string
@@ -28,23 +31,40 @@ export async function GET(request: Request) {
             slug: string
             description: string
             revision: number
-          }>(`SELECT id, name, slug, description, revision FROM cp_teams ORDER BY name ASC`)
-        ).rows
-      : (
-          await cpDb.query<{
-            id: string
-            name: string
-            slug: string
-            description: string
-            revision: number
           }>(
-            `SELECT id, name, slug, description, revision
-             FROM cp_teams
-             WHERE id = ANY($1::uuid[])
-             ORDER BY name ASC`,
-            [[...new Set([...principal.teamIds, ...summary.managedTeamIds])]]
+            summary.isPlatformAdmin
+              ? `SELECT id, name, slug, description, revision FROM cp_teams WHERE tenant_id = $1 ORDER BY name ASC`
+              : `SELECT id, name, slug, description, revision FROM cp_teams WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY name ASC`,
+            summary.isPlatformAdmin
+              ? [tenantScope.tenantId]
+              : [tenantScope.tenantId, [...new Set([...principal.teamIds, ...summary.managedTeamIds])]]
           )
         ).rows
+      : summary.isPlatformAdmin
+        ? (
+            await cpDb.query<{
+              id: string
+              name: string
+              slug: string
+              description: string
+              revision: number
+            }>(`SELECT id, name, slug, description, revision FROM cp_teams ORDER BY name ASC`)
+          ).rows
+        : (
+            await cpDb.query<{
+              id: string
+              name: string
+              slug: string
+              description: string
+              revision: number
+            }>(
+              `SELECT id, name, slug, description, revision
+               FROM cp_teams
+               WHERE id = ANY($1::uuid[])
+               ORDER BY name ASC`,
+              [[...new Set([...principal.teamIds, ...summary.managedTeamIds])]]
+            )
+          ).rows
 
     return cpJson({ items: rows })
   } catch (err) {
@@ -71,6 +91,9 @@ export async function POST(request: Request) {
       })
       return cpError(403, 'forbidden', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const body = (await request.json().catch(() => null)) as {
       name?: unknown

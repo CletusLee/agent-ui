@@ -130,7 +130,7 @@ function Workspace() {
           </div>
           <Switcher />
           <ConnectionSource ready={ready} />
-          <ManagedHeaderControls />
+          <ManagedHeaderControls inFleet={activeView === 'control' && !searchParams.get('control_tab')} />
         </header>
         {agentOSOffline && <p role="status" className="cp-warning">
           AgentOS 無法連線。請檢查連線後重新檢查。{' '}

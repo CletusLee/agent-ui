@@ -11,6 +11,9 @@ import {
   type ReactNode
 } from 'react'
 import { KeyRound, LogOut, X } from 'lucide-react'
+import {
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger
+} from '@/components/ui/dialog'
 import { CheckRunner, withChecks } from '@/control/checks'
 import {
   clearManagedFleetPrefs,
@@ -25,18 +28,23 @@ import {
   broadcastAuthTermination,
   cpFetch,
   ManagedApiError,
+  setActiveTenantId,
   setCsrfToken,
   subscribeAuthTermination,
   type LoginConfig,
   type ManagedRuntime,
   type ManagedRuntimeListResponse,
-  type ManagedSession
+  type ManagedSession,
+  type TenantOption
 } from './api'
 import ManagedLogin from './ManagedLogin'
 
 type ManagedContextValue = {
   mode: 'direct' | 'managed'
   session: ManagedSession | null
+  activeTenantId: string | null
+  activeTenant: TenantOption | null
+  selectTenant: (tenantId: string) => void
   runtimes: ManagedRuntime[]
   activeRuntimeId: string | null
   selectRuntime: (rt: ManagedRuntime | null) => void
@@ -49,6 +57,9 @@ type ManagedContextValue = {
 const ManagedContext = createContext<ManagedContextValue>({
   mode: 'direct',
   session: null,
+  activeTenantId: null,
+  activeTenant: null,
+  selectTenant: () => {},
   runtimes: [],
   activeRuntimeId: null,
   selectRuntime: () => {},
@@ -126,6 +137,7 @@ function projectManagedConnections(runtimes: ManagedRuntime[]): Connection[] {
         baseUrl,
         anonymous: true,
         managed: true,
+        tenantId: rt.tenantId ?? undefined,
         token: '',
         revision: rt.revision,
         checks: prev && prev.revision === rt.revision ? prev.checks : {}
@@ -145,18 +157,23 @@ export function ManagedProvider({
   )
   const [loginConfig, setLoginConfig] = useState<LoginConfig | null>(null)
   const [session, setSession] = useState<ManagedSession | null>(null)
+  const [activeTenantId, setActiveTenantIdState] = useState<string | null>(null)
   const [runtimes, setRuntimes] = useState<ManagedRuntime[]>([])
   const [activeRuntimeId, setActiveRuntimeId] = useState<string | null>(null)
   const [pwdOpen, setPwdOpen] = useState(false)
   const runnerRef = useRef<CheckRunner | null>(null)
+  const tenantGenRef = useRef(0)
   const sessionRef = useRef<ManagedSession | null>(null)
   sessionRef.current = session
 
   const clearProtectedState = useCallback(() => {
+    tenantGenRef.current += 1
     runnerRef.current?.dispose()
     clearManagedFleetPrefs(sessionRef.current?.user?.id)
+    setActiveTenantId(null)
     sessionRef.current = null
     setSession(null)
+    setActiveTenantIdState(null)
     setRuntimes([])
     setActiveRuntimeId(null)
     setPwdOpen(false)
@@ -211,8 +228,10 @@ export function ManagedProvider({
 
   const refreshRuntimes = useCallback(async () => {
     if (mode !== 'managed') return
+    const gen = tenantGenRef.current
     try {
       const res = await cpFetch<ManagedRuntimeListResponse>('/runtimes?page=1&pageSize=100')
+      if (tenantGenRef.current !== gen) return
       setRuntimes(res.items)
       const currentId = useStore.getState().activeId
       const pick =
@@ -223,6 +242,7 @@ export function ManagedProvider({
         null
       await activateRuntimeInStore(pick, res.items)
     } catch (err) {
+      if (tenantGenRef.current !== gen) return
       if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
         broadcastAuthTermination()
         clearProtectedState()
@@ -235,6 +255,14 @@ export function ManagedProvider({
     try {
       const me = await cpFetch<ManagedSession>('/auth/me')
       setSession(me)
+      if (me.multiTenantEnabled && me.tenants && me.tenants.length > 0) {
+        const firstTenant = me.tenants[0].id
+        setActiveTenantId(firstTenant)
+        setActiveTenantIdState(firstTenant)
+      } else {
+        setActiveTenantId(null)
+        setActiveTenantIdState(null)
+      }
       setStatus('authenticated')
       await refreshRuntimes()
     } catch (err) {
@@ -293,12 +321,33 @@ export function ManagedProvider({
     [activateRuntimeInStore, runtimes]
   )
 
+  const selectTenant = useCallback(
+    (nextTenantId: string) => {
+      if (!nextTenantId || nextTenantId === activeTenantId) return
+      // HYB-01: Stop in-flight probes, discard stale responses, clear runtime selection & drafts, never cancel remote runs
+      tenantGenRef.current += 1
+      runnerRef.current?.dispose()
+      setActiveTenantId(nextTenantId)
+      setActiveTenantIdState(nextTenantId)
+      setRuntimes([])
+      setActiveRuntimeId(null)
+      commitConnections([], null, null, true)
+      void refreshRuntimes()
+    },
+    [activeTenantId, refreshRuntimes]
+  )
+
+  const activeTenant = session?.tenants?.find((t) => t.id === activeTenantId) ?? null
+
   if (mode === 'direct') {
     return (
       <ManagedContext.Provider
         value={{
           mode: 'direct',
           session: null,
+          activeTenantId: null,
+          activeTenant: null,
+          selectTenant: () => {},
           runtimes: [],
           activeRuntimeId: null,
           selectRuntime: () => {},
@@ -337,6 +386,9 @@ export function ManagedProvider({
       value={{
         mode: 'managed',
         session,
+        activeTenantId,
+        activeTenant,
+        selectTenant,
         runtimes,
         activeRuntimeId,
         selectRuntime,
@@ -357,11 +409,40 @@ export function ManagedProvider({
   )
 }
 
-export function ManagedHeaderControls() {
+export function ManagedTenantSelector({ fleet = false }: { fleet?: boolean }) {
+  const { session, activeTenantId, selectTenant } = useManaged()
+  if (!session?.multiTenantEnabled) return null
+  const tenants = session.tenants ?? []
+  if (!tenants.length) return null
+  if (tenants.length === 1) {
+    return (
+      <span className="max-w-[160px] truncate text-xs text-[#3b4f66]" title={tenants[0].name}>
+        {tenants[0].name}
+      </span>
+    )
+  }
+  return (
+    <select
+      aria-label="切換租戶"
+      value={activeTenantId ?? ''}
+      onChange={(e) => selectTenant(e.target.value)}
+      className={`max-w-[180px] rounded-md border border-[#c7d3dd] bg-white px-2 text-[#172536] ${fleet ? 'h-9 text-sm' : 'h-8 text-xs'}`}
+    >
+      {tenants.map((t) => (
+        <option key={t.id} value={t.id}>{t.name}</option>
+      ))}
+    </select>
+  )
+}
+
+export function ManagedHeaderControls({ inFleet = false }: { inFleet?: boolean }) {
   const { mode, session, logout, openChangePassword } = useManaged()
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   if (mode !== 'managed' || !session) return null
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!inFleet && <ManagedTenantSelector />}
       {session.localAuthManaged && (
         <button
           type="button"
@@ -373,14 +454,37 @@ export function ManagedHeaderControls() {
           <span className="hidden xl:inline">變更密碼</span>
         </button>
       )}
-      <button
-        type="button"
-        onClick={() => void logout()}
-        className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]"
-      >
-        <LogOut size={13} />
-        <span className="max-w-[120px] truncate">{session.user.displayName} · 登出</span>
-      </button>
+      <Dialog open={confirmOpen} onOpenChange={(next) => !signingOut && setConfirmOpen(next)}>
+        <DialogTrigger asChild>
+          <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]">
+            <LogOut size={13} />
+            <span className="max-w-[120px] truncate">{session.user.displayName}</span> · 登出
+          </button>
+        </DialogTrigger>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-[#172536]">
+          <DialogTitle>確定要登出嗎？</DialogTitle>
+          <DialogDescription className="my-4 break-words text-[#526276]">
+            將登出 {session.user.displayName}。尚未儲存的變更會遺失。
+          </DialogDescription>
+          <DialogFooter className="gap-2">
+            <DialogClose asChild>
+              <button type="button" disabled={signingOut} className="rounded-md border px-4 py-2 text-sm">取消</button>
+            </DialogClose>
+            <button
+              type="button"
+              className="rounded-md bg-[#224fc4] px-4 py-2 text-sm text-white"
+              disabled={signingOut}
+              onClick={() => {
+                if (signingOut) return
+                setSigningOut(true)
+                void logout()
+              }}
+            >
+              {signingOut ? '登出中…' : '確認登出'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

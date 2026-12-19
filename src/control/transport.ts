@@ -101,6 +101,9 @@ export async function workspaceFetch(
   const method = (init.method ?? 'GET').toUpperCase()
   if (profile.managed) {
     headers.delete('Authorization')
+    if (profile.tenantId && !headers.has('X-Tenant-Id')) {
+      headers.set('X-Tenant-Id', profile.tenantId)
+    }
     if (method !== 'GET' && method !== 'HEAD') {
       const csrf = readManagedCsrfCookie()
       if (csrf && !headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrf)

@@ -37,6 +37,7 @@ export type Connection = Profile & {
   extensions?: Extension[]
   anonymous?: boolean
   managed?: boolean
+  tenantId?: string
   token: string
   revision: number
   checks: Checks

@@ -14,6 +14,7 @@ import {
   resolveRuntimeCredential,
   type RuntimeRow
 } from '@/lib/server/controlPlane/runtimes'
+import { requireTenantScope } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -29,14 +30,31 @@ async function handleProxy(request: Request, context: RouteContext): Promise<Res
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
     const { id, path } = await context.params
 
     if (!path?.length || path.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) {
       return cpError(400, 'invalid_path', requestId)
     }
 
-    const row = (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1`, [id])).rows[0]
+    const row = tenantScope.tenantId
+      ? (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1 AND tenant_id = $2`, [id, tenantScope.tenantId])).rows[0]
+      : (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1`, [id])).rows[0]
     if (!row) return cpError(404, 'not_found', requestId)
+
+    // CFG-07: Check active emergency suspension on this runtime (if table exists)
+    if (tenantScope.tenantId) {
+      const suspRes = await cpDb.query<{ id: string }>(
+        `SELECT id FROM cp_config_suspensions
+         WHERE active = TRUE AND target_kind = 'Runtime' AND target_id = $1 AND environment = $2
+         LIMIT 1`,
+        [row.id, row.environment]
+      )
+      if (suspRes.rows[0]) {
+        return cpError(403, 'runtime_emergency_suspended', requestId)
+      }
+    }
 
     const perms = await authz.getRuntimePermissions(principal, {
       id: row.id,

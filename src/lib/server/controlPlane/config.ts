@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 
 export type ControlPlaneMode = 'direct' | 'managed'
+export type ConfigManagementMode = 'legacy' | 'gitops' | 'versioned'
+export type TenantRbacMode = 'legacy_only' | 'dual_intersection' | 'tenant_rbac_only'
 export type AuthProviderKind = 'postgres' | 'enterprise_stub'
 export type AuthzProviderKind = 'postgres' | 'enterprise_stub'
 export type AuditStoreKind = 'stdout' | 'postgres'
@@ -45,6 +47,65 @@ export function getControlPlaneMode(): ControlPlaneMode {
 
 export function isManagedMode(): boolean {
   return getControlPlaneMode() === 'managed'
+}
+
+export function isMultiTenantEnabled(): boolean {
+  return process.env.CONTROL_PLANE_MULTI_TENANT === 'true'
+}
+
+export function getConfigManagementMode(): ConfigManagementMode {
+  const raw = (process.env.CONTROL_PLANE_CONFIG_MODE ?? 'legacy').trim().toLowerCase()
+  if (raw === '' || raw === 'legacy') return 'legacy'
+  if (raw === 'gitops') return 'gitops'
+  if (raw === 'versioned') return 'versioned'
+  throw new ControlPlaneConfigError(
+    `Unsupported CONTROL_PLANE_CONFIG_MODE "${raw}". Expected "legacy", "gitops", or "versioned".`
+  )
+}
+
+export function isGitOpsConfigEnabled(): boolean {
+  return getConfigManagementMode() === 'gitops'
+}
+
+export function isVersionedConfigEnabled(): boolean {
+  return getConfigManagementMode() === 'versioned'
+}
+
+export function isManagedConfigModeEnabled(): boolean {
+  const mode = getConfigManagementMode()
+  return mode === 'gitops' || mode === 'versioned'
+}
+
+export function getTenantRbacMode(): TenantRbacMode {
+  const raw = (process.env.CONTROL_PLANE_TENANT_RBAC_MODE ?? 'legacy_only').trim().toLowerCase()
+  if (raw === '' || raw === 'legacy_only') return 'legacy_only'
+  if (raw === 'dual_intersection') return 'dual_intersection'
+  if (raw === 'tenant_rbac_only') return 'tenant_rbac_only'
+  throw new ControlPlaneConfigError(
+    `Unsupported CONTROL_PLANE_TENANT_RBAC_MODE "${raw}". Expected "legacy_only", "dual_intersection", or "tenant_rbac_only".`
+  )
+}
+
+export type GitOpsSourceConfig = {
+  repoId: string
+  protectedBranch: string
+  policyVersion: string
+  freshnessTtlSeconds: number
+  planTtlSeconds: number
+  autoMergeDocsOnly: boolean
+}
+
+export function getGitOpsSourceConfig(): GitOpsSourceConfig {
+  const freshnessRaw = Number(process.env.CONTROL_PLANE_GITOPS_FRESHNESS_SECONDS ?? 300)
+  const planTtlRaw = Number(process.env.CONTROL_PLANE_GITOPS_PLAN_TTL_SECONDS ?? 900)
+  return {
+    repoId: process.env.CONTROL_PLANE_GITOPS_REPO?.trim() || 'platform-config-repo',
+    protectedBranch: process.env.CONTROL_PLANE_GITOPS_BRANCH?.trim() || 'main',
+    policyVersion: process.env.CONTROL_PLANE_GITOPS_POLICY_VERSION?.trim() || 'v1',
+    freshnessTtlSeconds: Number.isFinite(freshnessRaw) && freshnessRaw >= 30 ? Math.floor(freshnessRaw) : 300,
+    planTtlSeconds: Number.isFinite(planTtlRaw) && planTtlRaw >= 60 ? Math.floor(planTtlRaw) : 900,
+    autoMergeDocsOnly: process.env.CONTROL_PLANE_GITOPS_AUTO_MERGE_DOCS === 'true'
+  }
 }
 
 export function getAuthProviderKind(): AuthProviderKind {

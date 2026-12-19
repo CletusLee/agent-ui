@@ -9,6 +9,7 @@ import {
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
 import { isFixedRole, isSensitiveAction } from '@/lib/server/controlPlane/rbac'
+import { guardLegacyConfigWrite } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -80,6 +81,9 @@ export async function PUT(request: Request) {
     if (!authz.isLocalManaged()) {
       return cpError(403, 'external_authz_readonly', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const body = (await request.json().catch(() => null)) as {
       subjectType?: unknown

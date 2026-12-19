@@ -102,7 +102,9 @@ async function probe(
       headers:
         !row.managed && source === 'config' && row.token
           ? { Authorization: 'Bearer ' + row.token }
-          : {}
+          : row.managed && row.tenantId
+            ? { 'X-Tenant-Id': row.tenantId }
+            : {}
     })
     status = response.status
     if (status !== 200)

@@ -24,6 +24,9 @@ export type RuntimeRow = {
   last_checked_at: Date | string | null
   last_check_report: RuntimeCheckReport | null
   revision: number
+  tenant_id?: string | null
+  service_category?: string | null
+  runtime_scope?: 'dedicated' | 'shared'
 }
 
 export type RuntimeCheckStep = {

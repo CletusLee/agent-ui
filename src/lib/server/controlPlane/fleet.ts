@@ -22,12 +22,12 @@ export type FleetHealthStatus =
   | 'missing_credential'
 
 export type FleetApprovalsOps = {
-  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'error' | 'skipped'
+  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'unavailable' | 'error' | 'skipped'
   pendingCount: number | null
 }
 
 export type FleetQueueOps = {
-  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'error' | 'skipped'
+  status: 'available' | 'not_configured' | 'unsupported' | 'restricted' | 'unavailable' | 'error' | 'skipped'
   queuedCount: number | null
   oldestAgeSeconds: number | null
 }
@@ -74,6 +74,7 @@ export type FleetSummaryResponse = {
 export type FleetQueryOptions = {
   principal: Principal
   authz: AuthzProvider
+  tenantId?: string | null
   environment?: RuntimeEnvironment | null
   teamId?: string | null
   runtimeIds?: string[] | null
@@ -588,6 +589,20 @@ async function probeSingleRuntime(
     }
   }
 
+  // HYB-01: Shared runtimes cannot partition global Queue/Approvals by tenant -> return unavailable, never leak totals
+  if (runtime.runtime_scope === 'shared') {
+    return {
+      ...baseItem,
+      health: 'available',
+      version,
+      ops: {
+        approvals: { status: 'unavailable', pendingCount: null },
+        queue: { status: 'unavailable', queuedCount: null, oldestAgeSeconds: null }
+      },
+      reasonCode: null
+    }
+  }
+
   // Step 4: Operational summaries (only when available and user has runtime.read without conflict)
   const canReadOps = !perms.conflict && perms.allowedActions.includes('runtime.read')
   if (!canReadOps) {
@@ -643,7 +658,8 @@ async function getOrProbeRuntime(
   }
 
   const opsScopeHash = computeOpsScopeHash(perms)
-  const cacheKey = `${runtime.id}:${runtime.revision}:${credentialId}:${opsScopeHash}`
+  const tenantPart = runtime.tenant_id ?? '_legacy'
+  const cacheKey = `${tenantPart}:${runtime.environment}:${runtime.id}:${runtime.revision}:${credentialId}:${opsScopeHash}`
   const ttlMs = getFleetCacheTtlMs()
   const now = Date.now()
 
@@ -706,15 +722,24 @@ function compareFleetItems(a: FleetRuntimeItem, b: FleetRuntimeItem): number {
 }
 
 export async function getFleetSummary(options: FleetQueryOptions): Promise<FleetSummaryResponse> {
-  const { principal, authz, environment, teamId, runtimeIds, forceRefresh = false } = options
+  const { principal, authz, tenantId = null, environment, teamId, runtimeIds, forceRefresh = false } = options
 
-  const rowsRes = await cpDb.query<RuntimeRow & { team_name: string }>(
-    `SELECT r.*, t.name AS team_name
-     FROM cp_runtimes r
-     JOIN cp_teams t ON t.id = r.team_id
-     WHERE r.enabled = TRUE
-     ORDER BY r.environment ASC, r.name ASC`
-  )
+  const rowsRes = tenantId
+    ? await cpDb.query<RuntimeRow & { team_name: string }>(
+        `SELECT r.*, t.name AS team_name
+         FROM cp_runtimes r
+         JOIN cp_teams t ON t.id = r.team_id
+         WHERE r.enabled = TRUE AND r.tenant_id = $1
+         ORDER BY r.environment ASC, r.name ASC`,
+        [tenantId]
+      )
+    : await cpDb.query<RuntimeRow & { team_name: string }>(
+        `SELECT r.*, t.name AS team_name
+         FROM cp_runtimes r
+         JOIN cp_teams t ON t.id = r.team_id
+         WHERE r.enabled = TRUE
+         ORDER BY r.environment ASC, r.name ASC`
+      )
 
   const permsMap = await resolveRuntimePermissionsBatch(
     authz,

@@ -58,6 +58,71 @@ export type PlatformAction = BaseRuntimeAction | SensitiveAction | PlatformAdmin
 
 export type RuntimeEnvironment = 'DEV' | 'UAT' | 'PROD'
 
+export const SERVICE_CATEGORIES = [
+  'development',
+  'knowledge',
+  'testing',
+  'evaluation',
+  'security',
+  'operations'
+] as const
+
+export type ServiceCategory = (typeof SERVICE_CATEGORIES)[number]
+
+export const CONFIG_RESOURCE_KINDS = [
+  'Tenant',
+  'Team',
+  'RoleBinding',
+  'Runtime',
+  'SharedService',
+  'ServiceSubscription'
+] as const
+
+export type ConfigResourceKind = (typeof CONFIG_RESOURCE_KINDS)[number]
+
+export type ConfigSyncState =
+  | 'Pending'
+  | 'Applying'
+  | 'Failed'
+  | 'Unknown'
+  | 'Drifted'
+  | 'Synced'
+
+export type ConfigChangeStatus =
+  | 'draft'
+  | 'in_review'
+  | 'merged'
+  | 'applying'
+  | 'applied'
+  | 'blocked'
+  | 'rejected'
+  | 'superseded'
+  | 'failed'
+  | 'withdrawn'
+
+export type ConfigPlanDecision = 'direct' | 'review' | 'blocked' | 'no_change'
+export type ConfigChangeIntent = 'save' | 'submit'
+export type ConfigChangeDecision = 'approve' | 'reject'
+
+export type TenantQuotaLimits = {
+  approvedMaxConcurrentRuns: number
+  hardMaxConcurrentRuns: number
+}
+
+export type DelegatedTeamAdminScope = {
+  teamId: string
+  environment: RuntimeEnvironment | null
+}
+
+export type TenantSummary = {
+  id: string
+  orgUnitId: string
+  name: string
+  isolationMode: 'dedicated_db' | 'dedicated_schema' | 'dedicated_deployment'
+  environments: RuntimeEnvironment[]
+  quota?: Record<string, number>
+}
+
 export type Principal = {
   id: string
   username: string
@@ -66,6 +131,7 @@ export type Principal = {
   issuer: string
   subject: string | null
   teamIds: string[]
+  tenantIds?: string[]
   sessionId: string
   expiresAt: string
   csrfTokenHash: string
@@ -86,6 +152,7 @@ export type RoleBindingRecord = {
 export type AuthzResource = {
   type: 'platform' | 'user' | 'team' | 'binding' | 'runtime' | 'service' | 'audit' | 'provider'
   id?: string
+  tenantId?: string | null
   teamId?: string | null
   environment?: RuntimeEnvironment | null
   runtimeId?: string | null

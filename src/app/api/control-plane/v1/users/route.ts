@@ -11,6 +11,7 @@ import {
 import { hashPassword } from '@/lib/server/controlPlane/password'
 import { getAuthProvider } from '@/lib/server/controlPlane/providers'
 import { isFixedRole } from '@/lib/server/controlPlane/rbac'
+import { guardLegacyConfigWrite } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -172,6 +173,13 @@ export async function POST(request: Request) {
     const password = typeof body?.password === 'string' ? body.password : ''
     const teamId = typeof body?.teamId === 'string' && body.teamId.trim() ? body.teamId.trim() : null
     const role = body?.role
+
+    // CFG-02: When GitOps Config as Code is active, POST /users with role or teamId MUST fail atomically
+    // before creating the user account (pure identity creation remains allowed).
+    if (teamId !== null || role !== undefined) {
+      const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+      if (gitOpsErr) return gitOpsErr
+    }
 
     if (!/^[a-zA-Z0-9._-]{2,64}$/.test(username)) {
       return cpError(400, 'invalid_username', requestId)

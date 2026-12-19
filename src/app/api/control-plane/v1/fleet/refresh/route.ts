@@ -10,6 +10,7 @@ import {
   newRequestId,
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
+import { requireTenantScope } from '@/lib/server/controlPlane/tenants'
 import type { RuntimeEnvironment } from '@/lib/server/controlPlane/types'
 
 export const dynamic = 'force-dynamic'
@@ -24,6 +25,8 @@ export async function POST(request: Request) {
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
 
     const body = (await request.json().catch(() => null)) as {
       environment?: unknown
@@ -71,6 +74,7 @@ export async function POST(request: Request) {
     const summary = await getFleetSummary({
       principal,
       authz,
+      tenantId: tenantScope.tenantId,
       environment,
       teamId,
       runtimeIds,

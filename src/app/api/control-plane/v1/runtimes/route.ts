@@ -15,6 +15,7 @@ import {
   findApprovedEndpoint,
   type RuntimeRow
 } from '@/lib/server/controlPlane/runtimes'
+import { guardLegacyConfigWrite, requireTenantScope } from '@/lib/server/controlPlane/tenants'
 import type { RuntimeEnvironment } from '@/lib/server/controlPlane/types'
 
 export const dynamic = 'force-dynamic'
@@ -69,6 +70,9 @@ export async function GET(request: Request) {
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
+
     const url = new URL(request.url)
 
     const envRaw = url.searchParams.get('environment')?.trim().toUpperCase() || null
@@ -91,12 +95,21 @@ export async function GET(request: Request) {
     const defaultPageSize = !hasPage && !hasPageSize ? 100 : 25
     const pageSize = parsePositiveInt(url.searchParams.get('pageSize'), defaultPageSize, 1, 100)
 
-    const rowsRes = await cpDb.query<RuntimeRow & { team_name: string }>(
-      `SELECT r.*, t.name AS team_name
-       FROM cp_runtimes r
-       JOIN cp_teams t ON t.id = r.team_id
-       ORDER BY r.environment ASC, r.name ASC`
-    )
+    const rowsRes = tenantScope.tenantId
+      ? await cpDb.query<RuntimeRow & { team_name: string }>(
+          `SELECT r.*, t.name AS team_name
+           FROM cp_runtimes r
+           JOIN cp_teams t ON t.id = r.team_id
+           WHERE r.tenant_id = $1
+           ORDER BY r.environment ASC, r.name ASC`,
+          [tenantScope.tenantId]
+        )
+      : await cpDb.query<RuntimeRow & { team_name: string }>(
+          `SELECT r.*, t.name AS team_name
+           FROM cp_runtimes r
+           JOIN cp_teams t ON t.id = r.team_id
+           ORDER BY r.environment ASC, r.name ASC`
+        )
 
     // FLT-01: Batch-resolve permissions in a single query / controlled batch (zero N+1).
     const permsMap = await resolveRuntimePermissionsBatch(
@@ -140,6 +153,7 @@ export async function GET(request: Request) {
         environment: row.environment,
         teamId: row.team_id,
         teamName: row.team_name,
+        tenantId: row.tenant_id ?? null,
         endpointId: row.endpoint_id,
         credentialMode: row.credential_mode,
         credentialId: row.credential_id,
@@ -227,6 +241,9 @@ export async function POST(request: Request) {
       })
       return cpError(403, 'forbidden', requestId)
     }
+
+    const gitOpsErr = guardLegacyConfigWrite(requestId, '/api/control-plane/v1/platform/config/plans')
+    if (gitOpsErr) return gitOpsErr
 
     const body = (await request.json().catch(() => null)) as {
       name?: unknown

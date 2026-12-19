@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import { useQueryState } from 'nuqs'
-import { Activity, GitCompareArrows, History, Layers, Server, Users } from 'lucide-react'
+import {
+  Activity,
+  Building2,
+  FileCode2,
+  GitCompareArrows,
+  History,
+  Layers,
+  Server,
+  Users
+} from 'lucide-react'
 import { useStore } from '@/store'
 import { ConnectPrompt, useConnections } from './ConnectionManager'
 import Operations from './Operations'
@@ -11,23 +20,41 @@ import ManagedFleet from '@/components/managed/ManagedFleet'
 import ManagedAccess from '@/components/managed/ManagedAccess'
 import ManagedAudit from '@/components/managed/ManagedAudit'
 import ManagedServices from '@/components/managed/ManagedServices'
+import ManagedTenantsServices from '@/components/managed/ManagedTenantsServices'
+import ManagedConfigManagement from '@/components/managed/ManagedConfigManagement'
 
 export default function ControlPlane() {
-  const { mode, session, activeRuntimeId, selectRuntime, onSessionExpired } = useManaged()
+  const {
+    mode,
+    session,
+    activeTenantId,
+    activeTenant,
+    runtimes,
+    activeRuntimeId,
+    selectRuntime,
+    onSessionExpired
+  } = useManaged()
   const count = useStore((s) => s.connections.length)
   const { active } = useConnections()
   const [tab, setTab] = useQueryState('control_tab', { history: 'push' })
   const [importVersion, setImportVersion] = useState(0)
+  const [configYamlDraft, setConfigYamlDraft] = useState<string | null>(null)
 
   const isManaged = mode === 'managed' && Boolean(session)
   const allowedNav = session?.allowedNav ?? []
+  const showMultiTenant = isManaged && Boolean(session?.multiTenantEnabled) && Boolean(activeTenantId)
+  const showConfigMgmt =
+    isManaged && (Boolean(session?.multiTenantEnabled) || session?.configMode === 'gitops' || session?.configMode === 'versioned')
 
   const operations = tab === 'operations'
   const diff = tab === 'configuration-diff'
   const access = isManaged && tab === 'access' && allowedNav.includes('access')
   const audit = isManaged && tab === 'audit' && allowedNav.includes('audit')
   const services = isManaged && tab === 'services' && allowedNav.includes('services')
-  const isPrimaryTab = !operations && !diff && !access && !audit && !services
+  const tenantsServices = showMultiTenant && tab === 'tenants-services'
+  const configMgmt = showConfigMgmt && tab === 'config'
+  const isPrimaryTab =
+    !operations && !diff && !access && !audit && !services && !tenantsServices && !configMgmt
   const version = useStore((s) => s.authVersion)
 
   return (
@@ -87,6 +114,24 @@ export default function ControlPlane() {
             服務設定
           </button>
         )}
+        {showMultiTenant && (
+          <button
+            aria-current={tenantsServices ? 'page' : undefined}
+            onClick={() => void setTab('tenants-services')}
+          >
+            <Building2 />
+            租戶與服務
+          </button>
+        )}
+        {showConfigMgmt && (
+          <button
+            aria-current={configMgmt ? 'page' : undefined}
+            onClick={() => void setTab('config')}
+          >
+            <FileCode2 />
+            設定管理
+          </button>
+        )}
       </nav>
       {diff ? (
         <ConfigurationDiff
@@ -114,8 +159,50 @@ export default function ControlPlane() {
         />
       ) : services ? (
         <ManagedServices onSessionExpired={onSessionExpired} />
+      ) : tenantsServices && session && activeTenantId ? (
+        <ManagedTenantsServices
+          key={activeTenantId}
+          tenantId={activeTenantId}
+          tenantName={activeTenant?.name ?? activeTenantId}
+          session={session}
+          runtimes={runtimes}
+          onSessionExpired={onSessionExpired}
+          onRequestSubscribe={(cap) => {
+            const draft = [
+              'apiVersion: agent-platform/v1alpha1',
+              'kind: ServiceSubscription',
+              'metadata:',
+              `  tenantId: ${activeTenantId}`,
+              `  environment: ${cap.environment}`,
+              `  id: sub-${cap.publicationId}`,
+              'spec:',
+              `  providerTenantId: ${cap.providerTenantId}`,
+              `  publicationId: ${cap.publicationId}`,
+              `  contractVersion: ${cap.contractVersion}`,
+              `  consumerRuntimeId: ${runtimes[0]?.id ?? 'REPLACE_RUNTIME_ID'}`,
+              '  workflowId: software-delivery',
+              '  stepId: impact',
+              '  actions: [invoke]',
+              '  maxConcurrentRuns: 5',
+              '  timeoutSeconds: 30',
+              '  expiresAt: "2027-12-31T00:00:00Z"'
+            ].join('\n')
+            setConfigYamlDraft(draft)
+            void setTab('config')
+          }}
+        />
+      ) : configMgmt && session ? (
+        <ManagedConfigManagement
+          key={activeTenantId ?? '_platform'}
+          tenantId={activeTenantId}
+          tenantName={activeTenant?.name ?? '平台層'}
+          session={session}
+          initialYamlDraft={configYamlDraft}
+          onSessionExpired={onSessionExpired}
+        />
       ) : isManaged && session ? (
         <ManagedFleet
+          key={activeTenantId ?? '_legacy'}
           isPlatformAdmin={session.isPlatformAdmin}
           activeRuntimeId={activeRuntimeId}
           onSelectRuntime={selectRuntime}

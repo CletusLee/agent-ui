@@ -9,6 +9,7 @@ import {
   requireAuthenticated
 } from '@/lib/server/controlPlane/http'
 import { runRuntimeThreeStepCheck, type RuntimeRow } from '@/lib/server/controlPlane/runtimes'
+import { requireTenantScope } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -22,9 +23,13 @@ export async function POST(request: Request, context: RouteContext) {
 
   try {
     const { principal, authz } = authResult
+    const tenantScope = await requireTenantScope(request, principal, requestId)
+    if (!tenantScope.ok) return tenantScope.response
     const { id } = await context.params
 
-    const row = (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1`, [id])).rows[0]
+    const row = tenantScope.tenantId
+      ? (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1 AND tenant_id = $2`, [id, tenantScope.tenantId])).rows[0]
+      : (await cpDb.query<RuntimeRow>(`SELECT * FROM cp_runtimes WHERE id = $1`, [id])).rows[0]
     if (!row) return cpError(404, 'not_found', requestId)
 
     const perms = await authz.getRuntimePermissions(principal, {

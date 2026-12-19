@@ -13,7 +13,7 @@ import {
   type FleetUserPrefs,
   type FleetViewMode
 } from '@/control/fleetPrefs'
-import { useManaged } from './ManagedContext'
+import { ManagedTenantSelector, useManaged } from './ManagedContext'
 import {
   cpFetch,
   ManagedApiError,
@@ -201,6 +201,11 @@ export default function ManagedFleet({
 
   const activeIdRef = useRef<string | null>(activeRuntimeId)
   activeIdRef.current = activeRuntimeId
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => {
     if (activeRuntimeId) setSelectedId(activeRuntimeId)
@@ -248,6 +253,8 @@ export default function ManagedFleet({
             ? cpFetch<RuntimeOptionsResponse>('/runtime-options')
             : Promise.resolve({ endpoints: [], credentials: [] })
         ])
+        // A tenant switch remounts this view. Never activate a late result from the previous tenant.
+        if (!mounted.current) return
         setListData(runtimesRes)
         setTeams(teamsRes.items)
         setOptions(optsRes)
@@ -789,6 +796,7 @@ export default function ManagedFleet({
             aria-label="搜尋連線名稱或團隊"
             className="h-9 min-w-0 flex-1 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm sm:max-w-xs"
           />
+          <ManagedTenantSelector fleet />
           <select
             value={envFilter}
             onChange={(e) => {
@@ -803,7 +811,7 @@ export default function ManagedFleet({
             <option value="UAT">UAT</option>
             <option value="DEV">DEV</option>
           </select>
-          <select
+          {!session?.multiTenantEnabled && <select
             value={teamFilter}
             onChange={(e) => {
               setTeamFilter(e.target.value)
@@ -818,7 +826,7 @@ export default function ManagedFleet({
                 {t.name}
               </option>
             ))}
-          </select>
+          </select>}
           <select
             value={healthFilter}
             onChange={(e) => {
@@ -1897,7 +1905,15 @@ function RuntimeEditorModal({
           return
         }
         if (err.status === 409) {
-          setError(err.code === 'revision_conflict' ? '設定版本衝突（409），請關閉視窗重新載入。' : '此名稱已存在。')
+          if (err.code === 'revision_conflict') {
+            setError('設定版本衝突（409），請關閉視窗重新載入。')
+          } else if (err.code === 'config_managed_by_platform') {
+            setError('目前為 versioned 模式，Runtime 設定請至「設定管理」或「租戶與服務」透過版本化變更流程修改。')
+          } else if (err.code === 'config_managed_by_git') {
+            setError('目前為 gitops 模式，Runtime 設定請透過 GitOps 變更流程修改。')
+          } else {
+            setError('此名稱已存在。')
+          }
         } else {
           setError(`儲存失敗（${err.code}）。`)
         }

@@ -1,4 +1,8 @@
 import {
+  getConfigManagementMode,
+  isMultiTenantEnabled
+} from '@/lib/server/controlPlane/config'
+import {
   cpError,
   cpJson,
   guardManagedRoute,
@@ -6,6 +10,7 @@ import {
   newRequestId
 } from '@/lib/server/controlPlane/http'
 import { getAuthProvider, getAuthzProvider } from '@/lib/server/controlPlane/providers'
+import { loadUserTenants } from '@/lib/server/controlPlane/tenants'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -28,12 +33,16 @@ export async function GET(request: Request) {
     }
 
     const summary = await authz.getUserSummary(principal)
+    const multiTenantEnabled = isMultiTenantEnabled()
+    const configMode = getConfigManagementMode()
+    const tenants = multiTenantEnabled ? await loadUserTenants(principal.id) : []
     return cpJson({
       user: {
         id: principal.id,
         username: principal.username,
         displayName: principal.displayName,
-        teamIds: principal.teamIds
+        teamIds: principal.teamIds,
+        tenantIds: principal.tenantIds ?? []
       },
       expiresAt: principal.expiresAt,
       isPlatformAdmin: summary.isPlatformAdmin,
@@ -42,7 +51,10 @@ export async function GET(request: Request) {
       authProvider: auth.kind,
       authzProvider: authz.kind,
       localAuthManaged: auth.isLocalManaged(),
-      localAuthzManaged: authz.isLocalManaged()
+      localAuthzManaged: authz.isLocalManaged(),
+      multiTenantEnabled,
+      configMode,
+      tenants
     })
   } catch (err) {
     return handleControlPlaneError(err, requestId)

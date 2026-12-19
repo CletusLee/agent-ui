@@ -1,10 +1,12 @@
 import {
   BASE_RUNTIME_ACTIONS,
+  DELEGABLE_ROLES,
   FIXED_ROLES,
   SENSITIVE_ACTIONS,
   type AuthzDecision,
   type AuthzResource,
   type BaseRuntimeAction,
+  type DelegatedTeamAdminScope,
   type FixedRole,
   type PlatformAction,
   type Principal,
@@ -16,9 +18,14 @@ import {
 
 const SENSITIVE_SET = new Set<string>(SENSITIVE_ACTIONS)
 const FIXED_ROLE_SET = new Set<string>(FIXED_ROLES)
+const DELEGABLE_ROLE_SET = new Set<string>(DELEGABLE_ROLES)
 
 export function isFixedRole(value: unknown): value is FixedRole {
   return typeof value === 'string' && FIXED_ROLE_SET.has(value)
+}
+
+export function isDelegableRole(value: unknown): value is FixedRole {
+  return typeof value === 'string' && DELEGABLE_ROLE_SET.has(value)
 }
 
 export function isSensitiveAction(value: unknown): value is SensitiveAction {
@@ -95,16 +102,48 @@ export function isPlatformAdminFromBindings(
   )
 }
 
+export function getDelegatedTeamAdminScopes(
+  principal: Principal,
+  bindings: RoleBindingRecord[]
+): DelegatedTeamAdminScope[] {
+  const seen = new Set<string>()
+  const scopes: DelegatedTeamAdminScope[] = []
+  for (const b of bindings) {
+    if (!bindingAppliesToPrincipal(b, principal)) continue
+    if (b.role === 'team_admin' && b.teamId && b.runtimeId === null) {
+      const key = `${b.teamId}:${b.environment ?? '*'}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        scopes.push({ teamId: b.teamId, environment: b.environment })
+      }
+    }
+  }
+  return scopes
+}
+
+export function canManageTeamInScope(
+  principal: Principal,
+  bindings: RoleBindingRecord[],
+  scope: { teamId: string; environment?: RuntimeEnvironment | null }
+): boolean {
+  if (principal.status !== 'active') return false
+  if (isPlatformAdminFromBindings(principal, bindings)) return true
+  const delegated = getDelegatedTeamAdminScopes(principal, bindings)
+  return delegated.some((s) => {
+    if (s.teamId !== scope.teamId) return false
+    if (s.environment === null) return true
+    if (!scope.environment) return false
+    return s.environment === scope.environment
+  })
+}
+
 export function getManagedTeamIdsFromBindings(
   principal: Principal,
   bindings: RoleBindingRecord[]
 ): string[] {
   const teams = new Set<string>()
-  for (const b of bindings) {
-    if (!bindingAppliesToPrincipal(b, principal)) continue
-    if (b.role === 'team_admin' && b.teamId && b.runtimeId === null) {
-      teams.add(b.teamId)
-    }
+  for (const s of getDelegatedTeamAdminScopes(principal, bindings)) {
+    teams.add(s.teamId)
   }
   return [...teams]
 }
@@ -241,7 +280,13 @@ export function evaluatePolicy(
     if (isAdmin) {
       return { allow: true, reasonCode: 'allowed_platform_admin', effectiveRoles: ['platform_admin'], grantedSensitive: [] }
     }
-    if (resource.teamId && managedTeams.includes(resource.teamId)) {
+    if (
+      resource.teamId &&
+      canManageTeamInScope(principal, bindings, {
+        teamId: resource.teamId,
+        environment: resource.environment ?? null
+      })
+    ) {
       return { allow: true, reasonCode: 'allowed_team_admin', effectiveRoles: ['team_admin'], grantedSensitive: [] }
     }
     return { allow: false, reasonCode: 'forbidden_team_scope', effectiveRoles: [], grantedSensitive: [] }

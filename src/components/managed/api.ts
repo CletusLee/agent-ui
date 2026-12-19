@@ -32,12 +32,20 @@ export type LoginConfig = {
   label: string
 }
 
+export type TenantOption = {
+  id: string
+  orgUnitId: string
+  name: string
+  environments: ('DEV' | 'UAT' | 'PROD')[]
+}
+
 export type ManagedSession = {
   user: {
     id: string
     username: string
     displayName: string
     teamIds: string[]
+    tenantIds?: string[]
   }
   expiresAt: string
   isPlatformAdmin: boolean
@@ -47,6 +55,9 @@ export type ManagedSession = {
   authzProvider: 'postgres' | 'enterprise_stub'
   localAuthManaged: boolean
   localAuthzManaged: boolean
+  multiTenantEnabled?: boolean
+  configMode?: 'legacy' | 'gitops' | 'versioned'
+  tenants?: TenantOption[]
 }
 
 export type RuntimeCheckStep = {
@@ -71,6 +82,7 @@ export type ManagedRuntime = {
   environment: 'DEV' | 'UAT' | 'PROD'
   teamId: string
   teamName: string
+  tenantId?: string | null
   endpointId: string
   credentialMode: 'service_account' | 'per_team'
   credentialId: string | null
@@ -245,9 +257,18 @@ export class ManagedApiError extends Error {
 }
 
 let memoryCsrfToken: string | null = null
+let memoryTenantId: string | null = null
 
 export function setCsrfToken(token: string | null) {
   memoryCsrfToken = token
+}
+
+export function setActiveTenantId(tenantId: string | null) {
+  memoryTenantId = tenantId
+}
+
+export function getActiveTenantId(): string | null {
+  return memoryTenantId
 }
 
 export function readCsrfToken(): string | null {
@@ -321,6 +342,9 @@ export async function cpFetch<T = unknown>(
   if (method !== 'GET' && method !== 'HEAD') {
     const csrf = readCsrfToken()
     if (csrf) headers.set('X-CSRF-Token', csrf)
+  }
+  if (memoryTenantId && !headers.has('X-Tenant-Id')) {
+    headers.set('X-Tenant-Id', memoryTenantId)
   }
 
   const response = await fetch(`/api/control-plane/v1${path}`, {

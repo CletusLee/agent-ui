@@ -67,7 +67,7 @@ const location = new URL(
 const history = {
   replaceState(state, _, path) {
     this.state = state
-    location.href = new URL(path, location).href
+    if (path !== undefined && path !== null) location.href = new URL(path, location).href
   }
 }
 const storage = new Map()
@@ -198,6 +198,51 @@ function activate() {
   calls.length = 0
   return row
 }
+
+test('session read failures retain the HTTP status when status text is empty', async () => {
+  activate()
+  await checkConfig(valid, true)
+  respond = () => new Response(JSON.stringify({ code: 'sensitive_action_denied' }), { status: 403, headers: { 'content-type': 'application/json' } })
+  await assert.rejects(imports['@/api/os'].getSessionAPI(profile.baseUrl, 'agent', 'session', undefined, token), /HTTP 403/)
+})
+
+test('managed logout clears the previous user chat route', async () => {
+  activate()
+  location.href = 'http://127.0.0.1:3000/?view=chat&agent=private-agent&db_id=private-db&session=private-session&run_id=private-run'
+  const savedReact = imports.react
+  const saved = { ...imports }
+  let index = 0
+  const values = ['authenticated', null, { user: { id: 'user' }, tenants: [] }]
+  const jsx = (type, props) => ({ type, props: props ?? {} })
+  imports.react = {
+    createContext: () => ({ Provider: 'Provider' }),
+    useContext: () => ({}), useCallback: fn => fn, useEffect: () => {},
+    useRef: initial => ({ current: initial }),
+    useState: initial => { const i = index++; return [i in values ? values[i] : initial, () => {}] }
+  }
+  imports['react/jsx-runtime'] = { jsx, jsxs: jsx }
+  imports['lucide-react'] = {}
+  imports['@/components/ui/dialog'] = {}
+  imports['@/control/checks'] = { CheckRunner: class {}, withChecks: () => {} }
+  imports['@/control/fleetPrefs'] = { clearManagedFleetPrefs() {} }
+  imports['./api'] = { cpFetch: async () => ({}), broadcastAuthTermination() {}, setActiveTenantId() {} }
+  imports['./ManagedLogin'] = { __esModule: true, default: 'Login' }
+  try {
+    const source = readFileSync(new URL('../src/components/managed/ManagedContext.tsx', import.meta.url), 'utf8')
+    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText
+    const exports = {}
+    Function('require', 'exports', ...Object.keys(context), js)(key => imports[key] ?? (() => { throw new Error('Unexpected dependency ' + key) })(), exports, ...Object.values(context))
+    const tree = exports.ManagedProvider({ mode: 'managed', children: null })
+    await tree.props.value.logout()
+    assert.equal(location.searchParams.get('agent'), null)
+    assert.equal(location.searchParams.get('session'), null)
+    assert.equal(location.searchParams.get('run_id'), null)
+  } finally {
+    for (const key of Object.keys(imports)) if (!(key in saved)) delete imports[key]
+    Object.assign(imports, saved)
+    imports.react = savedReact
+  }
+})
 function oneRequest(method, path, auth = true) {
   assert.equal(calls.length, 1)
   const [request] = calls

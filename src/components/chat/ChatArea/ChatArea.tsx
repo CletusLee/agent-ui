@@ -7,6 +7,7 @@ import { parseAsString, useQueryStates } from 'nuqs'
 import { useStore } from '@/store'
 import { chatHistoryIssue } from '@/control/workspaceRoutes'
 import { useCapabilities, useRunRestriction } from '@/hooks/useCapabilities'
+import { useManaged } from '@/components/managed/ManagedContext'
 import ChatInput from './ChatInput'
 import MessageArea from './MessageArea'
 
@@ -19,6 +20,7 @@ const ChatArea = () => {
   })
   const { agents, teams, isEndpointActive, isEndpointLoading, setMode, sessionsData, messages, isStreaming } = useStore()
   const caps = useCapabilities()
+  const managed = useManaged()
   const componentId = team || agent
   const component = (team ? teams : agents).find((item) => item.id === componentId)
   const directory = team ? 'teams' : 'agents'
@@ -29,7 +31,10 @@ const ChatArea = () => {
   const savedSession = hasHistory && sessionsData?.find((entry) => entry.session_id === session)
   const directoryFailed = !caps.allowed(directory) || ['error', 'restricted'].includes(caps.status(directory))
   const restriction = useRunRestriction(team ? 'team' : 'agent', componentId)
-  const canRun = caps.allowed(run) && !restriction
+  const managedRunAllowed = managed.mode !== 'managed' || Boolean(
+    managed.runtimes.find((runtime) => runtime.id === managed.activeRuntimeId)?.allowedActions.includes('runtime.run')
+  )
+  const canRun = managedRunAllowed && caps.allowed(run) && !restriction
   const model = [component?.model?.provider, component?.model?.model].filter(Boolean).join(' · ')
   const ChatIcon = team ? Users : agent ? Bot : MessageSquare
 
@@ -79,7 +84,7 @@ const ChatArea = () => {
           {directoryFailed ? caps.reason(directory) : 'This component is no longer listed.'} Choose an available Agent or Team in the sidebar.
         </p>
       ) : component && !canRun ? (
-        <p className="p-3 text-sm" role="status">{restriction || caps.reason(run)}</p>
+        <p className="p-3 text-sm" role="status">{!managedRunAllowed ? '目前角色無執行權限，請聯絡管理員。' : restriction || caps.reason(run)}</p>
       ) : !isEndpointLoading && (component || session) && !hasHistory ? (
         <p className="p-3 text-xs text-muted" role="status">
           {historyIssue || 'No session database is selected.'}{' '}

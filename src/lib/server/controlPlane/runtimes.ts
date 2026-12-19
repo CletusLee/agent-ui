@@ -228,16 +228,20 @@ export async function runRuntimeThreeStepCheck(
 
   // Step 2: /info
   try {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (cred.token) headers.Authorization = `Bearer ${cred.token}`
     const res = await fetch(`${base}/info`, {
       method: 'GET',
+      headers,
       cache: 'no-store',
       redirect: 'manual',
       signal: AbortSignal.timeout(8000)
     })
     if (res.ok) {
-      const data = (await res.json().catch(() => null)) as { agno_version?: unknown } | null
-      const v = typeof data?.agno_version === 'string' && /^[\w.+-]{1,48}$/.test(data.agno_version)
-        ? data.agno_version
+      const data = (await res.json().catch(() => null)) as { agno_version?: unknown; version?: unknown } | null
+      const candidate = data?.agno_version ?? data?.version
+      const v = typeof candidate === 'string' && /^[\w.+-]{1,48}$/.test(candidate)
+        ? candidate
         : null
       version = v
       checks.push({
@@ -406,12 +410,8 @@ export function mapAgentOSProxyRoute(method: string, path: string[]): ProxyRoute
     ) {
       return { action: 'runtime.run' }
     }
-    if (
-      (path.length === 3 && p0 === 'runs' && p2 === 'cancel') ||
-      (path.length === 5 && (p0 === 'agents' || p0 === 'teams' || p0 === 'workflows') && p2 === 'runs' && p4 === 'cancel')
-    ) {
-      return { action: 'runtime.cancel.own' }
-    }
+    // Cancellation is deliberately unmapped until the target run's owner can be
+    // verified against a trusted upstream source before forwarding the request.
     if (p0 === 'knowledge' && path[1] === 'search') {
       return { action: 'knowledge.read' }
     }
@@ -436,7 +436,7 @@ export function mapAgentOSProxyRoute(method: string, path: string[]): ProxyRoute
   }
 
   if (m === 'DELETE') {
-    if (p0 === 'sessions' && path.length === 2) return { action: 'runtime.cancel.own' }
+    // Session deletion also needs an explicit delete permission and verified owner.
     if (p0 === 'memories') return { action: 'memory.delete' }
     if (p0 === 'knowledge') return { action: 'knowledge.write' }
     if (p0 === 'schedules') return { action: 'runtime.schedule.manage' }
@@ -464,10 +464,8 @@ export function redactAgentInstructions(payload: unknown): unknown {
         k === 'additional_context'
       ) {
         out[k] = '[redacted: requires agent.instructions.read]'
-      } else if (k === 'members' && Array.isArray(v)) {
-        out[k] = redactAgentInstructions(v)
       } else {
-        out[k] = v
+        out[k] = redactAgentInstructions(v)
       }
     }
     return out

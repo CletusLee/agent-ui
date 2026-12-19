@@ -251,9 +251,54 @@ async function handleProxy(request: Request, context: RouteContext): Promise<Res
     const retryAfter = upstream.headers.get('retry-after')
     if (retryAfter) outHeaders.set('Retry-After', retryAfter)
 
-    // Preserve SSE streams directly without buffering.
+    // Revalidate each run-stream chunk before releasing it to the client. A
+    // stream can outlive its login, tenant membership, role or runtime state.
     if (respContentType.includes('text/event-stream')) {
-      return new Response(upstream.body, {
+      let stream = upstream.body
+      if (stream && routePolicy.action === 'runtime.run') {
+        const reader = stream.getReader()
+        stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+          async pull(controller) {
+            try {
+              const next = await reader.read()
+              if (next.done) { controller.close(); return }
+              const fresh = await requireAuthenticated(request, requestId)
+              if (!fresh.ok || fresh.principal.id !== principal.id) {
+                await reader.cancel()
+                controller.close()
+                return
+              }
+              const scope = await requireTenantScope(request, fresh.principal, requestId)
+              if (!scope.ok || scope.tenantId !== tenantScope.tenantId) {
+                await reader.cancel()
+                controller.close()
+                return
+              }
+              const current = tenantScope.tenantId
+                ? await cpDb.query<RuntimeRow>('SELECT * FROM cp_runtimes WHERE id = $1 AND tenant_id = $2', [row.id, tenantScope.tenantId])
+                : await cpDb.query<RuntimeRow>('SELECT * FROM cp_runtimes WHERE id = $1', [row.id])
+              const suspensions = tenantScope.tenantId
+                ? await cpDb.query(
+                    `SELECT id FROM cp_config_suspensions WHERE active = TRUE AND target_kind = 'Runtime' AND target_id = $1 AND environment = $2 LIMIT 1`,
+                    [row.id, row.environment]
+                  )
+                : { rows: [] }
+              const decision = await fresh.authz.authorize(fresh.principal, routePolicy.action, resource)
+              if (!current.rows[0]?.enabled || current.rows[0].revision !== row.revision || suspensions.rows.length || !decision.allow) {
+                await reader.cancel()
+                controller.close()
+                return
+              }
+              controller.enqueue(next.value)
+            } catch {
+              await reader.cancel().catch(() => {})
+              controller.close()
+            }
+          },
+          async cancel(reason) { await reader.cancel(reason) }
+        }, { highWaterMark: 0 })
+      }
+      return new Response(stream, {
         status: upstream.status,
         headers: outHeaders
       })

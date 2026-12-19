@@ -177,6 +177,8 @@ export function ManagedProvider({
     setRuntimes([])
     setActiveRuntimeId(null)
     setPwdOpen(false)
+    // The URL can contain another user's session, run and component IDs.
+    history.replaceState({}, '', location.pathname)
     commitConnections([], null, null, true)
     useStore.setState({ hydrated: true })
     setStatus('unauthenticated')

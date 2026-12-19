@@ -320,7 +320,7 @@ async function main() {
     assert.equal(insCaps.json.items[0].publicationId, 'impact-analysis-v1')
     assert.equal(insCaps.json.items[0].subscriptionStatus, 'not_subscribed')
 
-    // HYB-03: Preflight passes for payment-dev, blocked for insurance
+    // HYB-03: Check subscriptions, but fail closed until workflow definitions are verified.
     const payPreflight = await apiReq(bob, '/tenants/payment-dev/workflows/software-delivery/preflight', {
       method: 'POST',
       tenantId: 'payment-dev',
@@ -331,7 +331,9 @@ async function main() {
       }
     })
     assert.equal(payPreflight.status, 200)
-    assert.equal(payPreflight.json.canStart, true)
+    assert.equal(payPreflight.json.canStart, false)
+    assert.equal(payPreflight.json.steps[0].reasonCode, 'allowed')
+    assert.ok(payPreflight.json.steps.some(step => step.reasonCode === 'workflow_definition_unverified'))
 
     const insPreflight = await apiReq(mary, '/tenants/insurance/workflows/software-delivery/preflight', {
       method: 'POST',

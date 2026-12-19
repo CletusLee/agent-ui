@@ -89,7 +89,6 @@ export async function GET(request: Request, context: RouteContext) {
             environment: childRt.environment
           })
           canReadChildRun =
-            childPerms.allowedActions.includes('session.read.own') ||
             childPerms.allowedActions.includes('session.read.team') ||
             childPerms.allowedActions.includes('session.read.all')
         }
@@ -104,7 +103,9 @@ export async function GET(request: Request, context: RouteContext) {
         status: row.status,
         attempt: row.attempt,
         durationMs: row.duration_ms,
-        summary: row.summary ?? {},
+        // An arbitrary producer-supplied summary can contain child-run payloads.
+        // Own-only access cannot be used here without verifying the child owner.
+        summary: canReadChildRun ? (row.summary ?? {}) : {},
         canInspectChildRun: canReadChildRun,
         childRunId: canReadChildRun ? row.child_run_id : null,
         availableActions:

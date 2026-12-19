@@ -34,6 +34,8 @@ type PreviewState = {
   ok: boolean
   errors: Array<{ path: string; code: string }>
   requiresPlatformApproval: boolean
+  current: { role: string; environments: string[]; runtimeIds?: string[] } | null
+  next: { role: string; environments: string[]; runtimeIds?: string[] } | null
   diff: { op: string; roleChanged: boolean; environmentsChanged: boolean; runtimesChanged: boolean }
 }
 
@@ -45,6 +47,12 @@ const ROLE_OPTIONS: Array<{ value: TenantMember['role']; label: string }> = [
 ]
 
 const ENV_OPTIONS = ['DEV', 'UAT', 'PROD'] as const
+
+function formatRuntimeScope(value: { runtimeIds?: string[] } | null): string {
+  if (!value) return '無'
+  if (value.runtimeIds === undefined) return '全部'
+  return value.runtimeIds.length ? value.runtimeIds.join(', ') : '範圍異常'
+}
 
 function getCsrfToken(): string {
   return readCsrfToken() ?? ''
@@ -73,6 +81,7 @@ export function ManagedTenantMembersPanel({
   const [members, setMembers] = useState<TenantMember[]>([])
   const [candidates, setCandidates] = useState<MemberCandidate[]>([])
   const [changes, setChanges] = useState<RoleChangeItem[]>([])
+  const [historyAvailable, setHistoryAvailable] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [forbidden, setForbidden] = useState(false)
@@ -84,6 +93,7 @@ export function ManagedTenantMembersPanel({
   const [bindingId, setBindingId] = useState('')
   const [role, setRole] = useState<TenantMember['role']>('viewer')
   const [environments, setEnvironments] = useState<string[]>(['UAT'])
+  const [runtimeIds, setRuntimeIds] = useState<string[] | null>(null)
   const [reason, setReason] = useState('')
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -112,6 +122,7 @@ export function ManagedTenantMembersPanel({
         setMembers([])
         setCandidates([])
         setChanges([])
+        setHistoryAvailable(false)
         return
       }
       setForbidden(false)
@@ -121,8 +132,12 @@ export function ManagedTenantMembersPanel({
       setMembers(mData.items ?? [])
       setCandidates(cData.items ?? [])
       setChanges(chData.items ?? [])
+      setHistoryAvailable(chRes.ok)
+      const failures = [!cRes.ok && '無法載入候選帳號', !chRes.ok && '無法載入角色變更紀錄'].filter(Boolean)
+      if (failures.length) setError(failures.join('；'))
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return
+      setHistoryAvailable(false)
       setError('載入租戶成員資料失敗，請稍後重試。')
     } finally {
       setLoading(false)
@@ -137,12 +152,14 @@ export function ManagedTenantMembersPanel({
     setBindingId('')
     setRole('viewer')
     setEnvironments(['UAT'])
+    setRuntimeIds(null)
     setReason('')
     setPreview(null)
     setNotice(null)
     setError(null)
     setForbidden(false)
     setDecisionReason({})
+    setHistoryAvailable(false)
     const controller = new AbortController()
     void loadAll(controller.signal)
     return () => controller.abort()
@@ -165,7 +182,8 @@ export function ManagedTenantMembersPanel({
             spec: {
               userId: selectedUserId,
               role,
-              environments
+              environments,
+              ...(op === 'update' && runtimeIds !== null ? { runtimeIds } : {})
             }
           }
   })
@@ -286,6 +304,7 @@ export function ManagedTenantMembersPanel({
     setExpectedRevision(member.revision)
     setRole(member.role)
     setEnvironments(member.environments)
+    setRuntimeIds(member.runtimeIds === null ? null : [...member.runtimeIds])
     setPreview(null)
   }
 
@@ -392,6 +411,7 @@ export function ManagedTenantMembersPanel({
                 setOp('create')
                 setExpectedRevision(undefined)
                 setBindingId('')
+                setRuntimeIds(null)
                 setPreview(null)
               }}
             >
@@ -444,6 +464,12 @@ export function ManagedTenantMembersPanel({
           </div>
         )}
 
+        {op === 'update' && (
+          <div className="text-xs text-muted-foreground">
+            Runtime 範圍：{runtimeIds === null ? '所有符合環境的 Runtime' : runtimeIds.join(', ') || '範圍異常'}
+          </div>
+        )}
+
         <label className="block space-y-1 text-xs">
           <span className="text-muted-foreground">變更原因（送審必填）</span>
           <input
@@ -461,6 +487,7 @@ export function ManagedTenantMembersPanel({
               預覽結果：{preview.ok ? '通過驗證，可送審' : '驗證未通過'}
               {preview.requiresPlatformApproval ? '（涉及 Tenant Admin，需平台管理員獨立審核）' : ''}
             </div>
+            <div className="mt-1">Runtime 範圍：{formatRuntimeScope(preview.current)} → {formatRuntimeScope(preview.next)}{preview.diff.runtimesChanged ? '（範圍變更）' : ''}</div>
             {preview.errors.length > 0 && (
               <ul className="mt-1 list-inside list-disc text-destructive">
                 {preview.errors.map((err, idx) => (
@@ -495,7 +522,9 @@ export function ManagedTenantMembersPanel({
 
       <div className="space-y-2">
         <h4 className="text-xs font-semibold">角色變更審核紀錄</h4>
-        {changes.length === 0 ? (
+        {!historyAvailable ? (
+          <p className="text-xs text-muted-foreground">角色變更紀錄尚未載入。</p>
+        ) : changes.length === 0 ? (
           <p className="text-xs text-muted-foreground">目前沒有待審或歷史角色變更單。</p>
         ) : (
           <ul className="space-y-2">

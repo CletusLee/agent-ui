@@ -1588,7 +1588,8 @@ export const getSessionAPI = async (
   )
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch session: ${response.statusText}`)
+    const reason = response.status === 403 ? '；目前帳號無權讀取此 Session，無法恢復對話' : ''
+    throw new Error(`Failed to fetch session: HTTP ${response.status}${reason}`)
   }
 
   return response.json()

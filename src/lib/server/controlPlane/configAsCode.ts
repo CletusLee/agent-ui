@@ -1725,6 +1725,7 @@ export function evaluateEffectiveSubscription(params: {
   syncState: ConfigSyncState
   lastCheckedAt: string | null
   freshnessTtlSeconds: number
+  requireSyncFreshness?: boolean
   activeSuspensions: Array<{ targetKind: 'Runtime' | 'ServiceSubscription'; targetId: string; active: boolean }>
   subscriptionId: string
   providerRuntimeId: string
@@ -1754,6 +1755,9 @@ export function evaluateEffectiveSubscription(params: {
     return { usable: false, reasonCode: 'emergency_suspended' }
   }
   // Fail closed when authorization freshness cannot be confirmed
+  if (params.requireSyncFreshness === false) {
+    return { usable: true, reasonCode: 'allowed' }
+  }
   if (params.syncState === 'Unknown') {
     return { usable: false, reasonCode: 'sync_state_unknown' }
   }

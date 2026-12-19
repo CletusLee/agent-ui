@@ -129,6 +129,8 @@ type ConfigResourceRow = {
 
 type PreflightResponse = {
   workflowId: string
+  consumerRuntimeId: string
+  environment: string
   canStart: boolean
   steps: Array<{
     stepId: string
@@ -310,15 +312,28 @@ export default function ManagedTenantsServices({
   const [preflightEnv, setPreflightEnv] = useState<'DEV' | 'UAT' | 'PROD'>(runtimes[0]?.environment ?? 'UAT')
   const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
+  const preflightGeneration = useRef(0)
+
+  const invalidatePreflight = () => {
+    preflightGeneration.current += 1
+    setPreflightResult(null)
+    setPreflightLoading(false)
+  }
 
   const isAdmin = session.isPlatformAdmin || session.managedTeamIds.length > 0
 
   useEffect(() => {
     if (!preflightRuntimeId && runtimes[0]) {
+      invalidatePreflight()
       setPreflightRuntimeId(runtimes[0].id)
       setPreflightEnv(runtimes[0].environment)
     }
   }, [runtimes, preflightRuntimeId])
+
+  useEffect(() => {
+    invalidatePreflight()
+    return () => { preflightGeneration.current += 1 }
+  }, [tenantId])
 
   const loadPendingBadge = useCallback(async () => {
     if (!isVersioned) return
@@ -680,6 +695,8 @@ export default function ManagedTenantsServices({
 
   async function runPreflight() {
     if (!preflightRuntimeId || !preflightWorkflowId.trim()) return
+    const generation = ++preflightGeneration.current
+    setPreflightResult(null)
     setPreflightLoading(true)
     setError(null)
     try {
@@ -687,15 +704,16 @@ export default function ManagedTenantsServices({
         `/tenants/${encodeURIComponent(tenantId)}/workflows/${encodeURIComponent(preflightWorkflowId.trim())}/preflight`,
         { method: 'POST', body: JSON.stringify({ consumerRuntimeId: preflightRuntimeId, environment: preflightEnv }) }
       )
-      setPreflightResult(res)
+      if (generation === preflightGeneration.current) setPreflightResult(res)
     } catch (err) {
+      if (generation !== preflightGeneration.current) return
       if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
         onSessionExpired()
         return
       }
       setError(err instanceof ManagedApiError ? `預檢失敗（${err.code}）` : '無法執行流程預檢。')
     } finally {
-      setPreflightLoading(false)
+      if (generation === preflightGeneration.current) setPreflightLoading(false)
     }
   }
 
@@ -1357,11 +1375,11 @@ export default function ManagedTenantsServices({
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label className="flex flex-col gap-1 text-xs">
                 <span className="text-[#5a6d82]">Workflow ID</span>
-                <input type="text" value={preflightWorkflowId} onChange={(e) => setPreflightWorkflowId(e.target.value)} className="h-8 w-44 rounded-md border border-[#c7d3dd] px-2 text-xs" />
+                <input type="text" value={preflightWorkflowId} onChange={(e) => { invalidatePreflight(); setPreflightWorkflowId(e.target.value) }} className="h-8 w-44 rounded-md border border-[#c7d3dd] px-2 text-xs" />
               </label>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="text-[#5a6d82]">Consumer Runtime</span>
-                <select value={preflightRuntimeId} onChange={(e) => { setPreflightRuntimeId(e.target.value); const f = runtimes.find((r) => r.id === e.target.value); if (f) setPreflightEnv(f.environment) }} className="h-8 max-w-[220px] rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
+                <select value={preflightRuntimeId} onChange={(e) => { invalidatePreflight(); setPreflightRuntimeId(e.target.value); const f = runtimes.find((r) => r.id === e.target.value); if (f) setPreflightEnv(f.environment) }} className="h-8 max-w-[220px] rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
                   {runtimes.length === 0 && <option value="">無可用 Runtime</option>}
                   {runtimes.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.environment})</option>)}
                 </select>
@@ -1373,6 +1391,7 @@ export default function ManagedTenantsServices({
             </div>
             {preflightResult && (
               <div className="mt-3 rounded-lg border border-[#dbe3ea] bg-[#f8fafc] p-3 text-xs">
+                <div>Workflow：{preflightResult.workflowId}；Runtime：{preflightResult.consumerRuntimeId}；環境：{preflightResult.environment}</div>
                 <div className="font-semibold">
                   預檢結果：<span className={preflightResult.canStart ? 'text-[#087257]' : 'text-[#b42318]'}>{preflightResult.canStart ? '可啟動（canStart = true）' : '已阻擋（canStart = false）'}</span>
                 </div>

@@ -60,10 +60,12 @@ export async function GET(request: Request) {
           revision: number
           created_at: Date | string
         }>(
-          `SELECT DISTINCT u.id, u.username, u.display_name, u.status, u.auth_issuer, u.revision, u.created_at
+          `SELECT u.id, u.username, u.display_name, u.status, u.auth_issuer, u.revision, u.created_at
            FROM cp_users u
-           JOIN cp_team_members m ON m.user_id = u.id
-           WHERE m.team_id = ANY($1::uuid[])
+           WHERE EXISTS (
+             SELECT 1 FROM cp_team_members m
+             WHERE m.user_id = u.id AND m.team_id = ANY($1::uuid[])
+           )
            ORDER BY LOWER(u.username) ASC`,
           [summary.managedTeamIds]
         )

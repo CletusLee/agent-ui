@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { getGitOpsSourceConfig } from './config'
+import { getConfigManagementMode, getGitOpsSourceConfig } from './config'
 import { evaluateEffectiveSubscription } from './configAsCode'
 import { getSyncState } from './configStore'
 import { cpDb } from './db'
@@ -262,6 +262,20 @@ export async function runWorkflowPreflight(params: {
       continue
     }
 
+    if (step.requiredPublicationId && sub.publication_id !== step.requiredPublicationId) {
+      results.push({
+        stepId: step.stepId,
+        mode: 'remote',
+        version: sub.contract_version,
+        status: 'blocked',
+        reasonCode: 'publication_mismatch',
+        ownerTeamId: sub.provider_owner_team_id,
+        providerTenantId: sub.provider_tenant_id,
+        publicationId: sub.publication_id
+      })
+      continue
+    }
+
     if (step.requiredContractVersion && sub.contract_version !== step.requiredContractVersion) {
       results.push({
         stepId: step.stepId,
@@ -297,6 +311,7 @@ export async function runWorkflowPreflight(params: {
       syncState: syncState.syncState,
       lastCheckedAt: syncState.lastCheckedAt,
       freshnessTtlSeconds: gitOps.freshnessTtlSeconds,
+      requireSyncFreshness: getConfigManagementMode() !== 'versioned',
       activeSuspensions,
       subscriptionId: sub.id,
       providerRuntimeId: sub.provider_runtime_id,
@@ -344,10 +359,20 @@ export async function runWorkflowPreflight(params: {
     })
   }
 
-  return {
-    canStart: results.every((r) => r.status === 'ready'),
-    steps: results
-  }
+  // Neither request-provided steps nor subscriptions prove the workflow's full
+  // definition. Keep per-step diagnostics, but never assert full readiness until
+  // the steps are loaded from a trusted workflow definition.
+  results.push({
+    stepId: params.workflowId,
+    mode: 'local',
+    version: params.version ?? null,
+    status: 'blocked',
+    reasonCode: 'workflow_definition_unverified',
+    ownerTeamId: null,
+    providerTenantId: null,
+    publicationId: null
+  })
+  return { canStart: false, steps: results }
 }
 
 /**
@@ -379,73 +404,84 @@ export async function recordOrDedupWorkflowDependency(params: {
     .update(JSON.stringify(params.inputPayload ?? null))
     .digest('hex')
 
-  // Check existing operationId first
-  const existingRes = await cpDb.query<{
-    id: string
-    input_digest: string
-    status: string
-    child_run_id: string | null
-  }>(
-    `SELECT id, input_digest, status, child_run_id
-     FROM cp_workflow_run_dependencies
-     WHERE consumer_tenant_id = $1
-       AND environment = $2
-       AND parent_runtime_id = $3
-       AND step_id = $4
-       AND operation_id = $5`,
-    [params.consumerTenantId, params.environment, params.parentRuntimeId, params.stepId, params.operationId]
-  )
-  if (existingRes.rows[0]) {
-    const row = existingRes.rows[0]
-    if (row.input_digest !== inputDigest) {
-      return { ok: false, status: 409, code: 'operation_id_conflict' }
-    }
-    return {
-      ok: true,
-      id: row.id,
-      deduplicated: true,
-      status: row.status,
-      childRunId: row.child_run_id
-    }
-  }
+  return cpDb.withTransaction(async (client) => {
+    // Serialize both the idempotency key and the quota bucket across processes.
+    // All callers acquire these locks in the same order until the transaction ends.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      JSON.stringify(['dependency-operation', params.consumerTenantId, params.environment, params.parentRuntimeId, params.stepId, params.operationId])
+    ])
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      JSON.stringify(['dependency-quota', params.consumerTenantId, params.environment, params.bindingId])
+    ])
 
-  // Enforce per-tenant concurrency quota
-  const quotaRes = await cpDb.query<{ cnt: string }>(
-    `SELECT COUNT(*)::text AS cnt
-     FROM cp_workflow_run_dependencies
-     WHERE consumer_tenant_id = $1
-       AND environment = $2
-       AND binding_id = $3
-       AND status IN ('pending', 'running')`,
-    [params.consumerTenantId, params.environment, params.bindingId]
-  )
-  if (Number(quotaRes.rows[0]?.cnt ?? 0) >= params.maxConcurrentRuns) {
-    return { ok: false, status: 429, code: 'tenant_quota_exceeded' }
-  }
+    // Check existing operationId first
+    const existingRes = await client.query<{
+      id: string
+      input_digest: string
+      status: string
+      child_run_id: string | null
+    }>(
+      `SELECT id, input_digest, status, child_run_id
+       FROM cp_workflow_run_dependencies
+       WHERE consumer_tenant_id = $1
+         AND environment = $2
+         AND parent_runtime_id = $3
+         AND step_id = $4
+         AND operation_id = $5`,
+      [params.consumerTenantId, params.environment, params.parentRuntimeId, params.stepId, params.operationId]
+    )
+    if (existingRes.rows[0]) {
+      const row = existingRes.rows[0]
+      if (row.input_digest !== inputDigest) {
+        return { ok: false, status: 409, code: 'operation_id_conflict' }
+      }
+      return {
+        ok: true,
+        id: row.id,
+        deduplicated: true,
+        status: row.status,
+        childRunId: row.child_run_id
+      }
+    }
 
-  const id = randomUUID()
-  await cpDb.query(
-    `INSERT INTO cp_workflow_run_dependencies
-      (id, correlation_id, consumer_tenant_id, environment, parent_runtime_id, parent_run_id,
-       workflow_id, step_id, binding_id, provider_tenant_id, publication_id, contract_version,
-       operation_id, input_digest, status, attempt)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'running',1)`,
-    [
-      id,
-      params.correlationId,
-      params.consumerTenantId,
-      params.environment,
-      params.parentRuntimeId,
-      params.parentRunId,
-      params.workflowId,
-      params.stepId,
-      params.bindingId,
-      params.providerTenantId,
-      params.publicationId,
-      params.contractVersion,
-      params.operationId,
-      inputDigest
-    ]
-  )
-  return { ok: true, id, deduplicated: false, status: 'running', childRunId: null }
+    // Enforce per-tenant concurrency quota
+    const quotaRes = await client.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+       FROM cp_workflow_run_dependencies
+       WHERE consumer_tenant_id = $1
+         AND environment = $2
+         AND binding_id = $3
+         AND status IN ('pending', 'running')`,
+      [params.consumerTenantId, params.environment, params.bindingId]
+    )
+    if (Number(quotaRes.rows[0]?.cnt ?? 0) >= params.maxConcurrentRuns) {
+      return { ok: false, status: 429, code: 'tenant_quota_exceeded' }
+    }
+
+    const id = randomUUID()
+    await client.query(
+      `INSERT INTO cp_workflow_run_dependencies
+        (id, correlation_id, consumer_tenant_id, environment, parent_runtime_id, parent_run_id,
+         workflow_id, step_id, binding_id, provider_tenant_id, publication_id, contract_version,
+         operation_id, input_digest, status, attempt)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'running',1)`,
+      [
+        id,
+        params.correlationId,
+        params.consumerTenantId,
+        params.environment,
+        params.parentRuntimeId,
+        params.parentRunId,
+        params.workflowId,
+        params.stepId,
+        params.bindingId,
+        params.providerTenantId,
+        params.publicationId,
+        params.contractVersion,
+        params.operationId,
+        inputDigest
+      ]
+    )
+    return { ok: true, id, deduplicated: false, status: 'running', childRunId: null }
+  })
 }

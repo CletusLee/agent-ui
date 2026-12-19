@@ -53,6 +53,49 @@ const {
 } = loadCp('hybridExecution.ts')
 const { guardLegacyConfigWrite } = loadCp('tenants.ts')
 
+test('versioned preflight uses applied database state without requiring Git freshness', async () => {
+  const source = readFileSync(resolve(srcRoot, 'lib/server/controlPlane/hybridExecution.ts'), 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const exports = {}
+  const subscription = { id: 'sub', provider_tenant_id: 'provider', publication_id: 'pub', contract_version: 'v1', step_id: 'step', max_concurrent_runs: 2, expires_at: new Date(Date.now() + 60000), status: 'active', applied_commit: 'versioned', provider_runtime_id: 'provider-runtime', provider_owner_team_id: 'team', pub_status: 'active' }
+  let suspensions = []
+  const cpDb = { query: async sql => {
+    if (sql.includes('FROM cp_service_subscriptions')) return { rows: [subscription] }
+    if (sql.includes('FROM cp_config_suspensions')) return { rows: suspensions }
+    return { rows: [] }
+  } }
+  let mode = 'versioned'
+  Function('require', 'exports', js)(spec => {
+    if (spec === './db') return { cpDb }
+    if (spec === './config') return { getGitOpsSourceConfig: () => ({ freshnessTtlSeconds: 60 }), getConfigManagementMode: () => mode }
+    if (spec === './configAsCode') return { evaluateEffectiveSubscription }
+    if (spec === './configStore') return { getSyncState: async () => ({ syncState: 'Unknown', lastCheckedAt: null }) }
+    return requireFromHere(spec)
+  }, exports)
+  const params = { consumerTenantId: 'consumer', consumerRuntimeId: 'runtime', environment: 'UAT', workflowId: 'workflow', requiredSteps: [{ stepId: 'step', mode: 'remote', requiredPublicationId: 'pub', requiredContractVersion: 'v1' }] }
+  const versioned = await exports.runWorkflowPreflight(params)
+  assert.equal(versioned.steps[0].reasonCode, 'allowed')
+  assert.equal(versioned.canStart, false, 'caller-supplied steps cannot prove the workflow is complete')
+  assert.ok(versioned.steps.some(s => s.reasonCode === 'workflow_definition_unverified'))
+  const wrongPublication = await exports.runWorkflowPreflight({ ...params, requiredSteps: [{ ...params.requiredSteps[0], requiredPublicationId: 'other-pub' }] })
+  assert.equal(wrongPublication.steps[0].reasonCode, 'publication_mismatch')
+  const forged = await exports.runWorkflowPreflight({ ...params, workflowId: 'nonexistent', requiredSteps: [{ stepId: 'step', mode: 'local' }] })
+  assert.equal(forged.canStart, false)
+  assert.ok(forged.steps.some(s => s.reasonCode === 'workflow_definition_unverified'))
+  suspensions = [{ target_kind: 'ServiceSubscription', target_id: 'sub', active: true }]
+  assert.equal((await exports.runWorkflowPreflight(params)).steps[0].reasonCode, 'emergency_suspended')
+  suspensions = []
+  subscription.expires_at = new Date(Date.now() - 1000)
+  assert.equal((await exports.runWorkflowPreflight(params)).steps[0].reasonCode, 'subscription_expired')
+  subscription.expires_at = new Date(Date.now() + 60000)
+  subscription.applied_commit = null
+  assert.equal((await exports.runWorkflowPreflight(params)).steps[0].reasonCode, 'not_applied')
+  subscription.applied_commit = 'versioned'
+  mode = 'gitops'
+  const gitops = await exports.runWorkflowPreflight(params)
+  assert.equal(gitops.steps[0].reasonCode, 'sync_state_unknown')
+})
+
 const APPROVED_ENDPOINTS = [
   { id: 'ep-tech-uat', label: 'Tech UAT', baseUrl: 'http://127.0.0.1:7801', allowedEnvironments: ['UAT'] },
   { id: 'ep-pay-uat', label: 'Payment UAT', baseUrl: 'http://127.0.0.1:7802', allowedEnvironments: ['UAT'] },

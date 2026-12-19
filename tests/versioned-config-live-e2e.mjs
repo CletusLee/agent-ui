@@ -433,6 +433,18 @@ async function main() {
     assert.equal(insCap.json.items[0].subscriptionStatus, 'active')
     report.checks.cfg13DualPartyInPlatformApproval = 'PASS'
 
+    const preflight = await apiReq(mary, '/tenants/insurance/workflows/software-delivery/preflight', {
+      method: 'POST', tenantId: 'insurance', body: {
+        consumerRuntimeId: rtInsUatId, environment: 'UAT',
+        requiredSteps: [{ stepId: 'regression', mode: 'remote', requiredPublicationId: 'regression-test-v1', requiredContractVersion: 'v1' }]
+      }
+    })
+    assert.equal(preflight.status, 200)
+    assert.equal(preflight.json.steps[0].reasonCode, 'allowed')
+    assert.equal(preflight.json.canStart, false)
+    assert.ok(preflight.json.steps.some(step => step.reasonCode === 'workflow_definition_unverified'))
+    report.checks.cfg13VersionedPreflightSubscription = 'PASS'
+
     console.log(JSON.stringify({ ok: true, ...report }, null, 2))
   } finally {
     if (uiProc) uiProc.kill('SIGTERM')

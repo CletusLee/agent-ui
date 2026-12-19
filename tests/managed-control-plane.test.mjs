@@ -63,7 +63,7 @@ const {
     verifyCsrf
   },
   providers: { sha256Hex },
-  runtimes: { mapAgentOSProxyRoute, redactAgentInstructions, redactTracePayloads }
+  runtimes: { mapAgentOSProxyRoute, redactAgentInstructions, redactTracePayloads, runRuntimeThreeStepCheck }
 } = loadControlPlaneModules()
 
 describe('MGD-01 Mode Isolation & Optional Config', () => {
@@ -347,6 +347,51 @@ describe('MGD-05a / MGD-05b RBAC 5-Role Matrix, Overrides, Conflict & Sensitive 
 })
 
 describe('MGD-07 Proxy Allowlist & Redaction', () => {
+  it('authenticates protected runtime info and reads its version', async () => {
+    const saved = { ...process.env }
+    const originalFetch = globalThis.fetch
+    try {
+      delete process.env.CONTROL_PLANE_RUNTIME_OPTIONS_FILE
+      delete process.env.VAULT_ADDR
+      process.env.CONTROL_PLANE_RUNTIME_OPTIONS = JSON.stringify({
+        endpoints: [{ id: 'ep', label: 'ep', baseUrl: 'http://runtime.test' }],
+        credentials: [{ id: 'cred', label: 'cred', vaultKvPath: 'test' }]
+      })
+      process.env.CONTROL_PLANE_TEST_CREDENTIALS = JSON.stringify({ cred: 'test-token' })
+      globalThis.fetch = async (url, options) => {
+        if (url.endsWith('/info')) {
+          return options.headers?.Authorization === 'Bearer test-token'
+            ? Response.json({ version: '1.2.3' }) : new Response(null, { status: 401 })
+        }
+        return Response.json({})
+      }
+      const report = await runRuntimeThreeStepCheck({ id: 'r', revision: 1, endpoint_id: 'ep', environment: 'UAT', team_id: 't', credential_mode: 'service_account', credential_id: 'cred' }, { teamIds: ['t'] }, false)
+      assert.equal(report.version, '1.2.3')
+      assert.equal(report.checks.find((c) => c.step === 'info').state, 'ok')
+    } finally {
+      globalThis.fetch = originalFetch
+      for (const key of ['CONTROL_PLANE_RUNTIME_OPTIONS_FILE', 'CONTROL_PLANE_RUNTIME_OPTIONS', 'CONTROL_PLANE_TEST_CREDENTIALS', 'VAULT_ADDR']) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
+  })
+
+  it('does not forward destructive operations without verified resource ownership', () => {
+    for (const path of [
+      ['runs', 'other-run', 'cancel'],
+      ['agents', 'agent', 'runs', 'other-run', 'cancel'],
+      ['teams', 'team', 'runs', 'other-run', 'cancel'],
+      ['workflows', 'workflow', 'runs', 'other-run', 'cancel']
+    ]) assert.equal(mapAgentOSProxyRoute('POST', path), null)
+    assert.equal(mapAgentOSProxyRoute('DELETE', ['sessions', 'other-session']), null)
+  })
+
+  it('redacts instructions nested in arbitrary upstream objects and arrays', () => {
+    const result = redactAgentInstructions({ data: [{ model: { system_message: 'secret' } }] })
+    assert.equal(result.data[0].model.system_message, '[redacted: requires agent.instructions.read]')
+  })
+
   it('maps allowed routes and rejects unmapped paths', () => {
     assert.equal(mapAgentOSProxyRoute('GET', ['agents'])?.action, 'runtime.read')
     assert.equal(mapAgentOSProxyRoute('GET', ['agents'])?.redactInstructions, true)

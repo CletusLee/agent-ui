@@ -33,7 +33,7 @@ export type ProposalIntent = {
   environment?: 'DEV' | 'UAT' | 'PROD'
   op: 'create' | 'update' | 'delete'
   kind: ProposalConfigKind
-  resourceId: string
+  resourceId: string | ((values: Record<string, string | number | boolean>) => string)
   expectedRevision?: number
   sourceRevision?: number
   configMode?: 'legacy' | 'gitops' | 'versioned'
@@ -131,12 +131,13 @@ export default function ProposalDialog({
         const syncInfo = await cpFetch<{ appliedCommit: string | null }>(`${basePath}/sync`)
         baseCommit = syncInfo.appliedCommit || 'bootstrap'
       }
+      const id = typeof intent.resourceId === 'function' ? intent.resourceId(values) : intent.resourceId
       const changePayload: Record<string, unknown> =
         typeof intent.sourceRevision === 'number'
           ? {
               op: 'update',
               kind: intent.kind,
-              id: intent.resourceId,
+              id,
               tenantId: intent.kind === 'Tenant' ? undefined : (intent.tenantId ?? undefined),
               environment: intent.environment,
               expectedRevision: intent.expectedRevision,
@@ -147,7 +148,7 @@ export default function ProposalDialog({
             ? {
                 op: 'delete' as const,
                 kind: intent.kind,
-                id: intent.resourceId,
+                id,
                 tenantId: intent.kind === 'Tenant' ? undefined : (intent.tenantId ?? undefined),
                 environment: intent.environment,
                 expectedRevision: intent.expectedRevision,
@@ -156,7 +157,7 @@ export default function ProposalDialog({
             : {
                 op: intent.op,
                 kind: intent.kind,
-                id: intent.resourceId,
+                id,
                 tenantId: intent.kind === 'Tenant' ? undefined : (intent.tenantId ?? undefined),
                 environment: intent.environment,
                 expectedRevision: intent.expectedRevision,
@@ -459,7 +460,9 @@ export default function ProposalDialog({
               <p className="text-[11px]">
                 {submitted.status === 'applied'
                   ? '新版本已寫入資料庫並留存不可變歷史紀錄。'
-                  : '待具備資格的獨立審核人於「變更中心 → 待我審核」核准後，才會更新有效授權。'}
+                  : isVersioned
+                    ? '請由另一位具備審核權限的人員在「變更中心 → 待我審核」核准。'
+                    : '請透過外部審核與同步程序套用變更。'}
               </p>
             </div>
           )}

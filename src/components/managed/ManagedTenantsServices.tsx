@@ -247,7 +247,8 @@ export default function ManagedTenantsServices({
   onRequestSubscribe?: (cap: CapabilityItem) => void
 }) {
   const isVersioned = session.configMode === 'versioned'
-  const [subTab, setSubTab] = useState<'capabilities' | 'members' | 'tenant' | 'requests'>('capabilities')
+  const canProposeTenant = session.isPlatformAdmin && (isVersioned || session.configMode === 'gitops')
+  const [subTab, setSubTab] = useState<'capabilities' | 'members' | 'tenant' | 'requests'>(tenantId ? 'capabilities' : 'tenant')
   const [view, setView] = useState<'shared' | 'owned'>('shared')
   const [displayMode, setDisplayMode] = useState<'graph' | 'table'>('graph')
   const [envFilter, setEnvFilter] = useState<string>('')
@@ -339,7 +340,7 @@ export default function ManagedTenantsServices({
     if (!isVersioned) return
     try {
       const [tRes, pRes] = await Promise.all([
-        cpFetch<{ items: ChangeItem[] }>(`/tenants/${encodeURIComponent(tenantId)}/config/changes?reviewable=true`).catch(() => ({ items: [] })),
+        tenantId ? cpFetch<{ items: ChangeItem[] }>(`/tenants/${encodeURIComponent(tenantId)}/config/changes?reviewable=true`).catch(() => ({ items: [] })) : { items: [] },
         session.isPlatformAdmin
           ? cpFetch<{ items: ChangeItem[] }>('/platform/config/changes?reviewable=true').catch(() => ({ items: [] }))
           : Promise.resolve({ items: [] })
@@ -356,6 +357,7 @@ export default function ManagedTenantsServices({
   }, [loadPendingBadge])
 
   const loadCapabilities = useCallback(async () => {
+    if (!tenantId) return
     const gen = ++generationRef.current
     setLoading(true)
     setError(null)
@@ -433,6 +435,7 @@ export default function ManagedTenantsServices({
   }, [loadConsumerBindings])
 
   const loadTenantSettings = useCallback(async () => {
+    if (!tenantId) return
     setTenantLoading(true)
     setError(null)
     try {
@@ -955,7 +958,7 @@ export default function ManagedTenantsServices({
       scopeType: 'platform',
       op: 'create',
       kind: 'Tenant',
-      resourceId: `tenant-${Date.now().toString(36)}`,
+      resourceId: (values) => String(values.id).trim(),
       tenantWideImpact: true,
       fields: [
         { name: 'id', label: '租戶 ID（穩定識別碼）', type: 'text', required: true, placeholder: 'risk-unit' },
@@ -1037,7 +1040,7 @@ export default function ManagedTenantsServices({
               ['tenant', '租戶設定'],
               ['requests', `變更中心${pendingBadgeCount > 0 ? ` · ${pendingBadgeCount} 待審` : ''}`]
             ] as Array<[typeof subTab, string]>
-          ).map(([key, label]) => (
+          ).filter(([key]) => tenantId || key === 'tenant' || key === 'requests').map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -1506,7 +1509,9 @@ export default function ManagedTenantsServices({
               <span className="text-[11px] text-[#5a6d82]">影響全租戶</span>
             </div>
 
-            {tenantLoading ? (
+            {!tenantId ? (
+              <p>目前未加入任何租戶。可在平台層提出建立申請，核准後須另行指派成員。</p>
+            ) : tenantLoading ? (
               <p className="text-[#5a6d82]">載入中…</p>
             ) : (
               <>
@@ -1523,7 +1528,7 @@ export default function ManagedTenantsServices({
                   </div>
                 </div>
 
-                {session.isPlatformAdmin && currentTenantRow ? (
+                {isVersioned && session.isPlatformAdmin && currentTenantRow ? (
                   <form className="space-y-3" onSubmit={(e) => void handleInlineUnitSubmit(e)}>
                     <label className="grid gap-1 font-semibold">
                       顯示名稱
@@ -1589,10 +1594,11 @@ export default function ManagedTenantsServices({
                     </div>
                   </form>
                 ) : (
-                  <p className="text-[#5a6d82]">目前角色僅可檢視租戶設定，調整配額請聯絡平台管理員。</p>
+                  <p className="text-[#5a6d82]">{!session.isPlatformAdmin ? '調整配額請聯絡平台管理員。' : session.configMode === 'gitops' ? '請透過 GitOps 變更租戶設定。' : '目前使用 legacy 模式。新增租戶與站內審核需啟用 versioned 模式。'}</p>
                 )}
-
-                {session.isPlatformAdmin && (
+              </>
+            )}
+                {canProposeTenant && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eaf0f5] pt-3">
                     <button type="button" onClick={openCreateTenantProposal} className="rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]">
                       ＋ 新增租戶
@@ -1626,12 +1632,10 @@ export default function ManagedTenantsServices({
                     )}
                   </div>
                 )}
-              </>
-            )}
           </section>
 
           {/* RIGHT: Version History Card */}
-          <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-3 text-xs">
+          {isVersioned && tenantId && <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold">版本歷史</h3>
               <History size={16} className="text-[#5a6d82]" />
@@ -1680,7 +1684,7 @@ export default function ManagedTenantsServices({
             >
               查看完整歷史
             </button>
-          </section>
+          </section>}
         </div>
       )}
 
@@ -1689,7 +1693,7 @@ export default function ManagedTenantsServices({
         <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold">{isVersioned ? '變更中心' : '我的申請'}</h3>
-            {session.isPlatformAdmin && (
+            {session.isPlatformAdmin && tenantId && (
               <div className="inline-flex rounded-md border border-[#c7d3dd] p-0.5">
                 <button type="button" onClick={() => setRequestsScope('tenant')} className={`rounded px-2.5 py-1 ${requestsScope === 'tenant' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>本租戶</button>
                 <button type="button" onClick={() => setRequestsScope('platform')} className={`rounded px-2.5 py-1 ${requestsScope === 'platform' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>平台層</button>
@@ -1739,7 +1743,7 @@ export default function ManagedTenantsServices({
                         {rev.actorName || 'system'} · {rev.source}{rev.restoredFromRevision ? ` (回復自 v${rev.restoredFromRevision})` : ''} · {rev.reason}
                       </small>
                     </div>
-                    {rev.kind === 'Tenant' && session.isPlatformAdmin && (
+                    {rev.kind === 'Tenant' && rev.resourceId === tenantId && currentTenantRow && session.isPlatformAdmin && (
                       <button type="button" onClick={() => openRollbackProposal(rev)} className="rounded border border-[#c7d3dd] bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-[#f2f5f9]">
                         比較與回復
                       </button>

@@ -1,349 +1,647 @@
-# Agent UI
+# Agent UI (Multi-AgentOS Control Plane)
 
-This project is a modified version of [Agno’s original Agent UI](https://github.com/agno-agi/agent-ui). It retains Agno’s [MIT license](LICENSE) and copyright notice.
+This project is a substantially extended fork of [Agno's original Agent UI](https://github.com/agno-agi/agent-ui), retaining the original [MIT License](LICENSE) and Agno copyright notice.
 
-Use one browser tab to switch between AgentOS deployments, chat with agents and teams, inspect workflows, and trace a failed run. This fork adds a **Control Plane** for managing connections, checking operations and comparing configurations across deployments.
+Beyond chatting with agents and teams, this release functions as a **multi-instance AgentOS Control Plane and observability console**. From a single Next.js deployment you can switch across unmodified **Agno 3.2.1** and **Agno 2.9.0** runtimes, monitor a fleet of AgentOS instances, inspect workflows, diagnose failed runs, diff configurations across environments, and—when required—enable the **Managed Control Plane** backed by **PostgreSQL** and **HashiCorp Vault** (RBAC, centralized runtime allowlists, credential-isolated proxying, multi-tenancy, and versioned configuration).
 
-[Quick start](#quick-start) · [Deployment Guide (Direct vs. Managed)](#deployment-guide-direct-without-backend-vs-managed-with-backend) · [Managed Control Plane](#managed-control-plane-enterprise-mode) · [Connect two instances](#switch-between-two-live-agentos-instances) · [Investigate a run](#investigate-a-run) · [Workspace guide](#workspace-guide) · [License](#license)
-
-Agent UI runs as a standalone frontend. Bring any compatible AgentOS endpoint, or try the built-in demo without a backend. The screenshots use example data.
+> **Quick Navigation**<br>
+> [Positioning vs. Upstream](#positioning-vs-upstream-agno-agiagent-ui) · [Choosing a Mode](#choosing-the-right-deployment-mode) · [Architecture Diagrams](#architecture-diagrams) · [Configuration Guide](#configuration-guide-4-layers) · [Copy-Paste Examples](#configuration-examples) · [Tenant Management](#tenant-management) · [Operations & Features](#features--screenshots) · [Troubleshooting](#troubleshooting) · [License](#license)
 
 ![Two local profiles in Control Plane with Local B active and Local A available](docs/screenshots/example-connections.png)
 
-*The header shows where the next request will go. Selecting a row shows its checks. Choose **Switch** to make that connection active.*
+*The header shows the active target for the next request. Select a row in Control Plane to inspect health checks, then click **Switch** to activate that deployment.*
 
-## Native AgentOS compatibility
+---
 
-On 2026-12-13 we updated the standalone frontend with the **Metadata Provider** architecture (`src/providers/`, `PROV-01`–`PROV-10`) and verified bidirectional independence without patching AgentOS. Native **Agno 3.2.1** and **Agno 2.9.0** servers with zero `/factory/*` routes were verified end-to-end across single-side startup/shutdown, cross-version switching (`3.2.1 ↔ 2.9.0`), frontend-derived Workflow references (`DerivedMetadataProvider`), static **Metadata Manifest v1** snapshots, **Work Item** selection (local JSON, server URL/file, GitHub/GitLab/Jira), and server-side **Langfuse v3** A/B comparison (`/api/providers/langfuse/*`). Earlier baseline verification on [revision 9c000b7](https://github.com/CletusLee/agent-ui/commit/9c000b73267256e3d37e920644821b3d0f560d22) also remains preserved.
+## Positioning vs. Upstream `agno-agi/agent-ui`
 
-Optional extensions and external providers are configured per connection in **Control Plane → Connections → Metadata & Provider Sources** and default to **Native / Derived only**. Native `403` restrictions cannot be bypassed by supplementary sources, and third-party secrets stay on the Next.js server (`src/app/api/providers/`). See the [compatibility matrix and test instructions](docs/native-agentos.md) and the [Provider migration & deployment guide](docs/providers-migration.md) for deployment modes, trust boundaries, and rollback steps.
+Upstream `agno-agi/agent-ui` is a **lightweight, single-endpoint chat interface**. This fork turns it into a **multi-runtime operations and governance platform** while preserving a zero-backend default so individual developers can still run it with a single command.
 
-Open **System → Capabilities** to see which operations are available for the current connection and why an entry may be missing. **Re-check** refreshes the connection and clears previous observations. Open the workspace to check its current data. The supported and verified target for this release is Agno 3.2.1. External Trace pages and links to existing production runs were not verified.
-
-## Optional services and restricted networks
-
-The examples below use synthetic AgentOS responses. When the current AgentOS
-reports that Durable Queue is not configured, **Overview** omits its count
-while the other available sections remain usable. A blank or failed response is
-not presented as zero; an explicitly returned empty queue can show zero.
-
-![Overview without a Queue count while other deployment sections remain available](docs/screenshots/net/overview-without-queue.png)
-
-**Control Plane → Operations** and an existing **System → Durable Queue** link
-explain that the service is not enabled. Select **重新檢查** (Re-check) after
-the operator enables it. Queue jobs are requested only when expanded; a jobs
-permission error does not remove readable Queue statistics. The same notice is
-available on [a narrow screen](docs/screenshots/net/queue-unavailable-375.png).
-
-![Operations explains that Durable Queue is not enabled and offers Re-check](docs/screenshots/net/queue-unavailable.png)
-
-![System Durable Queue deep link explains the unavailable service](docs/screenshots/net/system-queue-unavailable.png)
-
-Knowledge, Metrics and Traces keep configuration evidence for each selected
-database. If one database is not configured, switch to another database or
-use **重新檢查** after its configuration changes.
-
-![Knowledge unavailable for one selected database with a re-check action](docs/screenshots/net/knowledge-database-unavailable.png)
-
-![Metrics unavailable for one selected database while the database selector remains available](docs/screenshots/net/metrics-database-unavailable.png)
-
-An isolated source failure has its own retry. If the connection itself cannot
-be reached, the header shows **Unreachable** and one connection notice offers
-**重新檢查連線** (Re-check connection). Feature availability and diagnostics
-are specific to the selected connection.
-
-![Overview showing the connection unavailable notice and re-check action](docs/screenshots/net/connection-offline.png)
-
-Geist and DM Mono are bundled with the frontend. If a local font cannot load or
-does not contain a character, the browser uses the configured system font
-fallbacks, including Traditional Chinese fonts where installed.
-
-## Managed Control Plane (Enterprise Mode)
-
-Agent UI ships as one Next.js application supporting two deployment-controlled modes via `CONTROL_PLANE_MODE`:
-
-| Mode | Required Services | Behavior |
+| Dimension | Upstream `agno-agi/agent-ui` | This Fork (Agent UI Control Plane) |
 | --- | --- | --- |
-| **`direct` (default)** | Agent UI frontend only (zero DB, zero Vault, zero AgentOS required) | No login wall, zero `/api/control-plane/v1/*` requests (routes return `404`), browser connects directly to user-managed AgentOS URLs. |
-| **`managed`** | Agent UI + PostgreSQL (`agent_control_plane`) + HashiCorp Vault (AppRole dynamic DB leases + on-demand KV tokens) | Retains all 9 existing workspaces (`Overview`, `Chat`, `Workflows`, `Runs`, `Agents`, `Tools`, `Data`, `Observe`, `System`) routed through the RBAC-enforced Managed proxy, and adds enterprise tabs in **Control Plane**. |
+| **Primary role** | Chat UI for one AgentOS instance | **Multi-instance Control Plane, observability & governance console** |
+| **Connection model** | Single manually entered URL | Multi-profile registry, quick switcher, Pinned/Recent, JSON export & **encrypted backup/import** |
+| **Workspaces** | Chat and basic session history | **10 workspaces**: Overview, Chat, Workflows, Runs, Agents, Tools, Data, Observe, System, Control Plane |
+| **Fleet monitoring** | None | Multi-runtime status board, fault-first sorting, pagination, Split / Table / Cards views |
+| **Cross-environment diff & search** | None | **Configuration Diff** (A/B snapshot comparison), `Ctrl+K` / `⌘K` global search, Saved Views |
+| **Workflows & debugging** | Basic chat view | Interactive workflow graphs, run comparison, trace waterfall, metrics, evaluations |
+| **Metadata extensibility** | None | `MetadataProvider` layer: native-by-default; optional Manifest v1, Work Items, Langfuse v3, GitHub/GitLab/Jira |
+| **Auth, RBAC & audit** | None (client-only) | Optional **Managed mode**: Argon2id login, 5 fixed roles, 12 default-deny sensitive actions, audit log |
+| **DB & Vault integration** | None | Optional **PostgreSQL** (versioned migrations, least-privilege roles) + **HashiCorp Vault** (AppRole dynamic DB leases & on-demand KV tokens) |
+| **Multi-tenancy & config governance** | None | Optional Multi-Tenant isolation, Versioned / GitOps config approval workflow, staged Tenant RBAC migration |
+| **Restricted networks** | Standard error states | Bundled fonts (`Geist` / `DM Mono`), Yarn 4.13 offline build support, graceful degradation when optional services are disabled |
 
-### Key Capabilities
-- **Authentication & Sessions**: One-time restricted CLI (`scripts/cp-bootstrap-admin.mjs`) creates the first Platform Admin with salted **Argon2id** hashes (no hardcoded default password, no public signup; normal restarts require zero admin or static DB passwords). Includes login rate limiting (`429`), `HttpOnly`/`SameSite=Lax` session cookies, CSRF protection, cross-tab logout sync, and pluggable `AuthProvider` / `AuthzProvider` interfaces for enterprise SSO & policy engines.
-- **PostgreSQL & Vault Isolation**: Versioned migrations (`scripts/cp-migrate.mjs`, `db/migrations/`) with separated `cp_migrator` / `cp_app` / `agno_app` roles (no superuser). Vault issues short-lived dynamic PostgreSQL leases and reads upstream AgentOS tokens on-demand only after authorization. Unused optional integrations (Grafana/Tempo, ELK/Loki, Langfuse, Git/Jira, SMTP/Webhook) are never probed on page load.
-- **5 Fixed Roles & 12 Default-Deny Sensitive Actions**: `Platform Admin`, `Team Admin`, `Developer`, `Operator`, `Viewer` scoped by team, environment (`DEV`/`UAT`/`PROD`), and per-runtime overrides. Sensitive operations (`agent.instructions.read`, `session.read.*`, `trace.read`, `trace.payload.read`, `knowledge.*`, `memory.*`, `data.export`, `approval.decide`) are default-deny and granted explicitly per scope.
-- **Multi-AgentOS Registry & Managed Proxy**: Approved server-side endpoint & credential references (`service_account` or `per_team`), optimistic concurrency (`409` on stale revision), 3-step checks (`/health` → `/info` → `/config`), prompt/trace redaction, and upstream `401` isolation.
+> **Do I need PostgreSQL or Vault?**<br>
+> **No.** `CONTROL_PLANE_MODE=direct` is the default: zero database, zero Vault, zero login wall, and full access to all 10 workspaces and multi-connection Fleet UI. Enable `managed` mode only when you need shared multi-user access, RBAC enforcement, auditability, or centralized credential custody.
 
-### Control Plane Screenshots (Managed Mode)
+---
 
-#### Managed Login
+## Choosing the Right Deployment Mode
+
+```mermaid
+flowchart TD
+    Start["Starting with Agent UI"] --> Q1{"Do you have a running AgentOS instance?"}
+    Q1 -->|No, just evaluating the UI| Mock["Mock Mode\nyarn dev:mock\n(no backend, synthetic data)"]
+    Q1 -->|Yes| Q2{"Need multi-user login, RBAC, or centralized token custody?"}
+    Q2 -->|No - individual or local use| Direct["Direct Mode (default)\nCONTROL_PLANE_MODE=direct\n(zero DB, zero Vault)"]
+    Q2 -->|Yes| Q3{"Is this production or subject to secret-rotation policy?"}
+    Q3 -->|No - dev / staging evaluation| ManagedDB["Managed + Static PostgreSQL\nCONTROL_PLANE_MODE=managed\n+ CONTROL_PLANE_DATABASE_URL"]
+    Q3 -->|Yes - enterprise production| ManagedVault["Managed + PostgreSQL + Vault\nCONTROL_PLANE_MODE=managed\n+ VAULT_ADDR AppRole"]
+```
+
+| Profile | Best For | Required Infrastructure | Login Wall | AgentOS Token Custody |
+| --- | --- | --- | --- | --- |
+| **1. Mock** (`yarn dev:mock`) | UI demos and walkthroughs | None | No | Simulated data |
+| **2. Direct** (default) | Individual devs, local multi-instance switching | Browser-reachable AgentOS (with CORS) | No | Browser memory (cleared on reload; optional encrypted export) |
+| **3. Managed + PostgreSQL** | Internal dev/staging testing of RBAC & Fleet API | PostgreSQL 16 + AgentOS | Yes | Static DB DSN (not recommended for production) |
+| **4. Managed + PostgreSQL + Vault** | **Production**, multi-team governance, security audits | PostgreSQL 16 + HashiCorp Vault + AgentOS | Yes | Vault KV v2 (fetched server-side per request; never sent to browser) |
+
+---
+
+## Architecture Diagrams
+
+### 1. Direct Mode (No Backend DB / Vault — Default)
+
+In `direct` mode, every `/api/control-plane/v1/*` route returns `404`. The browser talks directly to each AgentOS instance, so AgentOS **must** allow the UI origin via CORS. Only optional third-party Metadata Providers (e.g. Langfuse v3) traverse the Next.js server so API secrets stay out of the browser.
+
+```mermaid
+flowchart LR
+    subgraph Browser["Client Browser Zone"]
+        UI["Agent UI SPA\n10 Workspaces + Control Plane\nTokens held in memory only"]
+    end
+
+    subgraph NextServer["Next.js Server (Stateless)"]
+        Static["Static Assets / SSR"]
+        CP404["/api/control-plane/v1/*\nAlways returns 404"]
+        ProvAPI["Optional: /api/providers/*\nLangfuse / Git / Jira / Manifest"]
+    end
+
+    subgraph Runtimes["Target AgentOS Runtimes (User-Managed)"]
+        A1["AgentOS A\nAgno 3.2.1"]
+        A2["AgentOS B\nAgno 2.9.0"]
+    end
+
+    Ext["Optional External APIs\nLangfuse v3 / GitHub / GitLab / Jira"]
+
+    UI -->|Load app| Static
+    UI -->|Direct REST / SSE\nCORS required| A1
+    UI -->|Switch & connect directly| A2
+    UI -.->|Optional metadata fetch| ProvAPI
+    ProvAPI -.->|Server-side secrets| Ext
+```
+
+### 2. Managed Mode (PostgreSQL + HashiCorp Vault)
+
+In `managed` mode, **browsers never receive AgentOS tokens and never connect directly to PostgreSQL, Vault, or internal AgentOS endpoints**. In the provided Docker Compose topology, `agent-ui` bridges `cp-net` (DB/Vault) and `agentos-managed-bridge` (internal runtimes).
+
+```mermaid
+flowchart TB
+    subgraph External["External / Browser Zone"]
+        Browser["User Browser\nHttpOnly SameSite=Lax Cookie + CSRF"]
+    end
+
+    subgraph AppZone["Control Plane App Zone (Next.js Server, CONTROL_PLANE_MODE=managed)"]
+        Auth["Auth & Sessions\nArgon2id / Rate Limit / CSRF"]
+        RBAC["RBAC & Multi-Tenant Policy\n5 Roles / 12 Default-Deny Actions"]
+        Proxy["Managed Proxy\n/api/control-plane/v1/runtimes/:id/agentos/*\nAllowlist + Redaction"]
+        Fleet["Fleet Aggregator\nConcurrency cap 6 / 5s timeout / 20s TTL"]
+        CfgMod["Config Management\nlegacy / versioned / gitops"]
+    end
+
+    subgraph DataZone["Internal Data & Secrets Zone (cp-net)"]
+        subgraph Vault["HashiCorp Vault (:8200, Non-Root)"]
+            AppRole["AppRole Auth\nrole_id / secret_id"]
+            DBEngine["Database Secrets Engine\nDynamic Short-Lived Leases"]
+            KV["KV v2 Secrets Engine\nUpstream AgentOS Tokens"]
+        end
+        subgraph PG["PostgreSQL (:5432, agent_control_plane)"]
+            Tables["Schema (migrations 0001-0006)\ncp_users / cp_sessions / cp_teams\nrole_bindings / runtime_registry\ntenants / versioned_config / audit_events"]
+        end
+    end
+
+    subgraph RuntimeZone["Target Runtime Zone (agentos-managed-bridge)"]
+        R1["AgentOS DEV (3.2.1)"]
+        R2["AgentOS UAT (2.9.0)"]
+        R3["AgentOS PROD (3.2.1)"]
+    end
+
+    Browser -->|HTTPS + Cookie| Auth
+    Auth --> RBAC
+    RBAC --> Proxy
+    RBAC --> Fleet
+    RBAC --> CfgMod
+
+    Auth <-->|SQL (cp_app lease)| Tables
+    RBAC <-->|Batch authz queries| Tables
+    CfgMod <-->|Revisions & approvals| Tables
+
+    AppZone -->|1. AppRole login| AppRole
+    AppZone -->|2. Lease DB credentials| DBEngine
+    Proxy -->|3. On-demand KV read| KV
+    DBEngine -.->|Create & revoke dynamic roles| PG
+
+    Proxy -->|Forward with Vault token| R1
+    Proxy -->|Forward with Vault token| R2
+    Proxy -->|Forward with Vault token| R3
+    Fleet -->|Bounded /health probes| R1
+    Fleet -->|Bounded /health probes| R2
+    Fleet -->|Bounded /health probes| R3
+```
+
+**PostgreSQL Least-Privilege Role Separation**
+- `cp_migrator`: Used **only** out-of-band when running `scripts/cp-migrate.mjs` (`db/migrations/0001`–`0006`).
+- `cp_app`: Runtime role granted DML only (`SELECT`, `INSERT`, `UPDATE`, `DELETE` — **no DDL**). In Vault mode, short-lived credentials are issued dynamically and rotated automatically.
+- `agno_app`: Separate role used by AgentOS runtimes, isolated from Control Plane tables.
+
+### 3. Vault Dynamic Lease & Proxied Request Flow
+
+```mermaid
+sequenceDiagram
+    actor User as Browser
+    participant UI as Agent UI Server
+    participant Vault as HashiCorp Vault
+    participant DB as PostgreSQL
+    participant AOS as Target AgentOS
+
+    Note over UI,Vault: Startup / first DB query (fail-closed if Vault unreachable or root token)
+    UI->>Vault: POST /v1/auth/approle/login (role_id, secret_id)
+    Vault-->>UI: Short-lived client_token (non-root verified)
+    UI->>Vault: GET /v1/{dbMount}/creds/{dbRole}
+    Vault-->>UI: Dynamic username/password + lease_id
+    UI->>DB: Initialize Pool (auto-renew/rotate at 65% TTL)
+
+    Note over User,AOS: Authorized request via Managed Proxy
+    User->>UI: GET /api/control-plane/v1/runtimes/{id}/agentos/config
+    UI->>DB: Verify Session + RBAC (team / env / runtime scope)
+    alt Denied
+        DB-->>UI: Not authorized
+        UI-->>User: 403 Forbidden (Vault is NOT called)
+    else Allowed
+        DB-->>UI: Authorized
+        UI->>Vault: GET /v1/{kvMount}/data/{vaultKvPath}
+        Vault-->>UI: AgentOS API token (kept server-side only)
+        UI->>AOS: Forward request with Authorization: Bearer <token>
+        alt Upstream returns 401
+            AOS-->>UI: 401 Unauthorized
+            UI-->>User: Isolated runtime 401 (user stays logged in)
+        else Upstream succeeds
+            AOS-->>UI: 200 OK
+            UI-->>User: Redacted / filtered response
+        end
+    end
+```
+
+Key fail-closed guarantees verified in `src/lib/server/controlPlane/vault.ts` and `db.ts`:
+- If `VAULT_ADDR` is configured, the server **never** falls back to `CONTROL_PLANE_DATABASE_URL` or static passwords.
+- Root tokens are explicitly rejected (both from AppRole login and `auth/token/lookup-self` when using `VAULT_TOKEN_FILE`).
+- On PostgreSQL auth/connection errors (`28P01`, `28000`, `57P01`–`57P03`, `ECONNRESET`), an active Vault-backed pool rotates once and retries before surfacing `503`.
+
+---
+
+## Configuration Guide (4 Layers)
+
+All Control Plane environment variables fall into **4 independent layers**. Layers 2–4 are ignored when `CONTROL_PLANE_MODE=direct`. Unknown enum values **fail fast** at startup and never silently fall back to `direct`.
+
+### Layer 1 — Core Deployment Mode
+
+| Variable | Allowed Values | Default | Notes |
+| --- | --- | --- | --- |
+| `CONTROL_PLANE_MODE` | `direct` \| `managed` | `direct` | **`direct`**: standalone frontend, no DB/Vault, `/api/control-plane/v1/*` returns `404`. **`managed`**: enables login, RBAC, registry, proxy, and server-side Fleet aggregation. |
+
+### Layer 2 — Database, Vault & Runtime Allowlist (`managed` only)
+
+| Variable | Required When | Default | Notes |
+| --- | --- | --- | --- |
+| `VAULT_ADDR` | Using Vault | *(unset)* | Base URL (e.g. `https://vault.internal:8200`). Setting this disables static DB fallback. |
+| `VAULT_ROLE_ID_FILE` / `VAULT_SECRET_ID_FILE` | AppRole auth | *(unset)* | Recommended mounted secret files. Inline `VAULT_ROLE_ID` / `VAULT_SECRET_ID` are also accepted. |
+| `VAULT_TOKEN_FILE` | Alternative to AppRole | *(unset)* | Workload token file (non-root verified via `lookup-self`, cached 60 s). |
+| `VAULT_NAMESPACE` | Vault Enterprise | *(unset)* | Passed as `X-Vault-Namespace`. |
+| `VAULT_DB_MOUNT` | Optional | `database` | Vault Database Secrets Engine mount path. |
+| `VAULT_DB_ROLE` | Optional | `cp-app` | Vault dynamic PostgreSQL role name. |
+| `VAULT_KV_MOUNT` | Optional | `secret` | Vault KV v2 mount path for upstream AgentOS tokens. |
+| `CONTROL_PLANE_DB_HOST` | Vault DB mode | `127.0.0.1` | PostgreSQL hostname. |
+| `CONTROL_PLANE_DB_PORT` | Optional | `5432` | PostgreSQL port. |
+| `CONTROL_PLANE_DB_NAME` | Vault DB mode | `agent_control_plane` | Target database name. |
+| `CONTROL_PLANE_DB_SCHEMA` | Optional | *(public)* | Sets PostgreSQL `search_path` (validated identifier). |
+| `CONTROL_PLANE_DB_SSL` | Optional | `false` | Enables TLS in transit when `true` (**note**: currently uses `rejectUnauthorized: false`; enforce private network or patch CA validation for strict mTLS environments). |
+| `CONTROL_PLANE_DATABASE_URL` | **No Vault** (dev/test) | *(unset)* | Static PostgreSQL DSN. Ignored if `VAULT_ADDR` is set. |
+| `CONTROL_PLANE_RUNTIME_OPTIONS_FILE` | **Strongly recommended** | *(unset)* | Path to JSON allowlist of approved AgentOS endpoints and Vault KV paths (mitigates SSRF and arbitrary KV path reads). Inline `CONTROL_PLANE_RUNTIME_OPTIONS` is also supported. |
+
+### Layer 3 — Multi-Tenancy, Config Management & Tenant RBAC (`managed` only)
+
+Leave this entire layer at its defaults for a standard single-organization Managed deployment.
+
+| Variable | Allowed Values | Default | Notes |
+| --- | --- | --- | --- |
+| `CONTROL_PLANE_MULTI_TENANT` | `false` \| `true` | `false` | Enables tenant isolation and `/api/control-plane/v1/tenants/[tenantId]/*` routes. |
+| `CONTROL_PLANE_CONFIG_MODE` | `legacy` \| `versioned` \| `gitops` | `legacy` | **`legacy`**: direct DB edits in UI.<br>**`versioned`**: in-DB versioned revisions, plans, reconciliation & approvals (no external Git repo needed).<br>**`gitops`**: external Git-backed config workflow (see `CONTROL_PLANE_GITOPS_*` below). |
+| `CONTROL_PLANE_TENANT_RBAC_MODE` | `legacy_only` \| `dual_intersection` \| `tenant_rbac_only` | `legacy_only` | **`legacy_only`**: original 5-role Team/Env/Runtime RBAC.<br>**`dual_intersection`**: migration mode — intersects legacy and Tenant RBAC (most restrictive wins).<br>**`tenant_rbac_only`**: full cutover after passing migration preflight. |
+| `CONTROL_PLANE_GITOPS_REPO` | String | `platform-config-repo` | Used only in `gitops` mode. |
+| `CONTROL_PLANE_GITOPS_BRANCH` | String | `main` | Used only in `gitops` mode. |
+| `CONTROL_PLANE_GITOPS_POLICY_VERSION` | String | `v1` | Used only in `gitops` mode. |
+| `CONTROL_PLANE_GITOPS_FRESHNESS_SECONDS` | Integer (≥ 30) | `300` | Used only in `gitops` mode. |
+| `CONTROL_PLANE_GITOPS_PLAN_TTL_SECONDS` | Integer (≥ 60) | `900` | Used only in `gitops` mode. |
+| `CONTROL_PLANE_GITOPS_AUTO_MERGE_DOCS` | `false` \| `true` | `false` | Used only in `gitops` mode. |
+
+**Recommended Layer 3 Combinations**
+
+| Scenario | `MULTI_TENANT` | `CONFIG_MODE` | `TENANT_RBAC_MODE` |
+| --- | --- | --- | --- |
+| Standard Managed (simplest) | `false` | `legacy` | `legacy_only` |
+| Multi-tenant with in-DB approval workflow | `true` | `versioned` | `dual_intersection` (then `tenant_rbac_only`) |
+| Upgrading an existing Managed instance safely | `true` | `versioned` | `dual_intersection` → verify preflight → `tenant_rbac_only` |
+
+### Layer 4 — Auth, Audit, Sessions & Fleet Tuning (`managed` only)
+
+| Variable | Allowed Values / Range | Default | Notes |
+| --- | --- | --- | --- |
+| `CONTROL_PLANE_AUTH_PROVIDER` | `postgres` \| `enterprise_stub` | `postgres` | Built-in Argon2id accounts or enterprise SSO adapter stub. |
+| `CONTROL_PLANE_AUTHZ_PROVIDER` | `postgres` \| `enterprise_stub` | `postgres` | Built-in RBAC or external policy engine stub. |
+| `CONTROL_PLANE_AUDIT_STORE` | `stdout` \| `postgres` | `stdout` | Emit structured audit events to stdout or persist in PostgreSQL for UI viewing. |
+| `CONTROL_PLANE_SESSION_TTL_SECONDS` | `60`–`604800` | `28800` (8 h) | Session cookie lifetime. |
+| `CONTROL_PLANE_INSECURE_LOCAL_COOKIE` | `false` \| `true` | `false` | Set `true` **only** for local HTTP (`127.0.0.1`). **Must remain `false` behind HTTPS.** |
+| `CONTROL_PLANE_LOGIN_WINDOW_MS` | Milliseconds | `60000` | Sliding window for login rate limiting. |
+| `CONTROL_PLANE_LOGIN_MAX_ATTEMPTS` | Count | `5` | Max login attempts per window before returning `429`. |
+| `CONTROL_PLANE_FLEET_CONCURRENCY` | `1`–`10` | `6` | Max parallel upstream probes during `GET /fleet/summary` and `POST /fleet/refresh`. |
+| `CONTROL_PLANE_FLEET_TIMEOUT_MS` | `1000`–`15000` | `5000` | Per-host Fleet probe timeout. |
+| `CONTROL_PLANE_FLEET_CACHE_TTL_MS` | `0`–`120000` | `20000` | Server-side Fleet summary cache TTL. |
+| `CONTROL_PLANE_FLEET_REFRESH_WINDOW_MS` | `1000`–`300000` | `10000` | Throttle window for manual Fleet refresh requests. |
+
+> **Optional external integrations** (`GRAFANA_URL`/`TEMPO_URL`, `AUDIT_QUERY_URL`/`LOKI_URL`/`ELASTICSEARCH_URL`, `LANGFUSE_BASE_URL`/`LANGFUSE_HOST`, `GITHUB_API_URL`/`GITLAB_API_URL`/`JIRA_BASE_URL`, `SMTP_HOST`/`ALERT_WEBHOOK_URL`) are **never probed on page load** and remain `not_configured` until explicitly set.
+
+> **Enterprise adapter stub variables** (`CONTROL_PLANE_ENTERPRISE_LOGIN_URL`, `CONTROL_PLANE_ENTERPRISE_AUTH_URL`, `CONTROL_PLANE_ENTERPRISE_AUTHZ_URL`, `CONTROL_PLANE_ENTERPRISE_AUTHZ_POLICY`, `CONTROL_PLANE_ENTERPRISE_SHARED_SECRET`, `CONTROL_PLANE_DELEGATION_SECRET`) apply only when using `enterprise_stub`.
+
+---
+
+## Configuration Examples
+
+### Example 1 — Direct Mode (Local Node.js, Simplest)
+
+Requires Node.js 20+ and Yarn 4.13.0. No database or Vault required.
+
+```sh
+yarn install --immutable
+yarn dev
+# Open http://localhost:3000/?view=control
+```
+
+Production build:
+
+```sh
+yarn build
+CONTROL_PLANE_MODE=direct yarn start
+```
+
+### Example 2 — Direct Mode (Single-Container Docker Compose)
+
+```sh
+docker compose -f pocs/agno/docker-compose.ui-only.yml up --build
+# Optional custom port:
+AGENT_UI_PORT=3000 docker compose -f pocs/agno/docker-compose.ui-only.yml up --build
+```
+
+### Example 3 — Managed + Static PostgreSQL (Dev / Staging, No Vault)
+
+**Step 1 — Run idempotent migrations** (uses `cp_migrator`; grants DML only to `CONTROL_PLANE_APP_ROLE` if the role already exists):
+
+```sh
+CONTROL_PLANE_MIGRATION_URL="postgresql://cp_migrator:<migrator-password>@127.0.0.1:5432/agent_control_plane" \
+CONTROL_PLANE_APP_ROLE="cp_app" \
+node scripts/cp-migrate.mjs
+```
+
+**Step 2 — Bootstrap the first Platform Admin** (one-time; no default password; exits with code `2` if an admin already exists):
+
+```sh
+CONTROL_PLANE_DATABASE_URL="postgresql://cp_app:<app-password>@127.0.0.1:5432/agent_control_plane" \
+BOOTSTRAP_ADMIN_PASSWORD="<min-12-char-strong-password>" \
+node scripts/cp-bootstrap-admin.mjs --username admin --display-name "Platform Admin"
+```
+
+**Step 3 — Configure `.env.managed-dev` and start:**
+
+```env
+CONTROL_PLANE_MODE=managed
+CONTROL_PLANE_DATABASE_URL=postgresql://cp_app:<app-password>@127.0.0.1:5432/agent_control_plane
+CONTROL_PLANE_AUDIT_STORE=postgres
+CONTROL_PLANE_RUNTIME_OPTIONS_FILE=./runtime-options.json
+# Local HTTP testing only — keep false behind HTTPS:
+CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true
+```
+
+```sh
+set -a; source .env.managed-dev; set +a
+yarn build
+yarn start
+```
+
+### Example 4 — Managed + PostgreSQL + Vault (Production)
+
+#### Vault Prerequisites
+Before starting `agent-ui`, ensure Vault has:
+1. **AppRole auth** (`auth/approle`) mapped to a **non-root** policy permitting:
+   - `read` on `<VAULT_DB_MOUNT>/creds/<VAULT_DB_ROLE>`
+   - `update` on `sys/leases/renew` and `sys/leases/revoke`
+   - `read` on `<VAULT_KV_MOUNT>/data/<path>` for each allowed runtime credential
+2. **Database secrets engine** at `<VAULT_DB_MOUNT>` (default `database`) with role `<VAULT_DB_ROLE>` (default `cp-app`) granting `cp_app` DML privileges (no DDL).
+3. **KV v2 secrets engine** at `<VAULT_KV_MOUNT>` (default `secret`) storing each AgentOS API token at its configured `vaultKvPath`.
+
+#### One-Time Setup Order
+1. Provision PostgreSQL roles (`cp_migrator`, `cp_app`) and Vault (AppRole, DB engine, KV v2).
+2. Run `scripts/cp-migrate.mjs` with `CONTROL_PLANE_MIGRATION_URL`.
+3. Run `scripts/cp-bootstrap-admin.mjs` once using your migration/DBA DSN (normal restarts require **neither** a static DB password nor the admin password).
+4. Place AppRole credentials and allowlist file on disk:
+   ```text
+   secrets/
+   ├── vault_role_id
+   └── vault_secret_id
+   config/
+   └── runtime-options.json
+   ```
+5. Create `.env` for `pocs/agno/docker-compose.managed.yml`:
+   ```env
+   # PostgreSQL container bootstrap (agent-ui itself uses Vault dynamic leases)
+   POSTGRES_SUPERUSER=postgres
+   POSTGRES_SUPERUSER_PASSWORD=<strong-superuser-password>
+   CONTROL_PLANE_DB_HOST=cp-postgres
+   CONTROL_PLANE_DB_PORT=5432
+   CONTROL_PLANE_DB_NAME=agent_control_plane
+   CONTROL_PLANE_DB_SSL=true
+
+   # HashiCorp Vault (AppRole — root tokens are rejected)
+   VAULT_ADDR=https://vault.company.internal:8200
+   VAULT_NAMESPACE=
+   VAULT_DB_MOUNT=database
+   VAULT_DB_ROLE=cp-app
+   VAULT_KV_MOUNT=secret
+   VAULT_ROLE_ID_FILE=/run/secrets/vault_role_id
+   VAULT_SECRET_ID_FILE=/run/secrets/vault_secret_id
+
+   # Host mounts & allowlist
+   CP_SECRETS_DIR=./secrets
+   CP_CONFIG_DIR=./config
+   CONTROL_PLANE_RUNTIME_OPTIONS_FILE=/run/config/runtime-options.json
+
+   # Security & audit (keep cookie flag false behind HTTPS)
+   CONTROL_PLANE_AUDIT_STORE=postgres
+   CONTROL_PLANE_INSECURE_LOCAL_COOKIE=false
+   CONTROL_PLANE_SESSION_TTL_SECONDS=28800
+
+   # Optional Fleet tuning
+   CONTROL_PLANE_FLEET_CONCURRENCY=6
+   CONTROL_PLANE_FLEET_TIMEOUT_MS=5000
+   CONTROL_PLANE_FLEET_CACHE_TTL_MS=20000
+   ```
+6. Start the stack:
+   ```sh
+   # External enterprise Vault (recommended for production):
+   docker compose -f pocs/agno/docker-compose.managed.yml up -d --build
+
+   # Local Vault container (for staging/evaluation):
+   docker compose -f pocs/agno/docker-compose.managed.yml --profile local-vault up -d --build
+   ```
+
+### Example 5 — `runtime-options.json` Allowlist
+
+Admins registering runtimes in Managed mode may only select endpoints and Vault KV paths listed in this file (`vaultKvPath` is relative to `<VAULT_KV_MOUNT>/data/`).
+
+```json
+{
+  "endpoints": [
+    {
+      "id": "ep-dev-agentos",
+      "label": "Factory DEV AgentOS (3.2.1)",
+      "baseUrl": "http://agentos-dev:7777",
+      "allowedEnvironments": ["DEV"]
+    },
+    {
+      "id": "ep-prod-payments",
+      "label": "Payments PROD AgentOS (3.2.1)",
+      "baseUrl": "https://agentos-prod.company.internal",
+      "allowedEnvironments": ["PROD"],
+      "allowedTeams": ["payments-team"]
+    }
+  ],
+  "credentials": [
+    {
+      "id": "cred-dev-agentos",
+      "label": "DEV AgentOS service key",
+      "vaultKvPath": "agent-ui/runtimes/dev-agentos",
+      "allowedEnvironments": ["DEV"]
+    },
+    {
+      "id": "cred-prod-payments",
+      "label": "PROD Payments service key",
+      "vaultKvPath": "agent-ui/runtimes/prod-payments",
+      "allowedEnvironments": ["PROD"],
+      "allowedTeams": ["payments-team"]
+    }
+  ]
+}
+```
+
+### Example 6 — Multi-Tenant & Versioned Configuration (Advanced)
+
+For the [tenant management walkthrough](#tenant-management), set these values in the Managed server environment. The local Agno Managed Compose file supplies the first two by default. Keep the existing authorization mode until you have mapped users and runtimes.
+
+```env
+CONTROL_PLANE_MULTI_TENANT=true
+CONTROL_PLANE_CONFIG_MODE=versioned
+# Local example with existing team permissions
+CONTROL_PLANE_TENANT_RBAC_MODE=legacy_only
+```
+
+For a migration, test `dual_intersection` first. Run `GET /api/control-plane/v1/platform/tenant-migration/preflight` and resolve missing mappings and permission changes before switching to `tenant_rbac_only`.
+
+## Tenant Management
+
+Use **[Control Plane → 租戶與服務](http://localhost:3000/?view=control&control_tab=tenants-services)** to manage tenants on a local Managed server. The walkthrough uses the built-in `versioned` review workflow. With `gitops`, use your external review and sync process. Multi-tenancy controls request scope independently of either workflow.
+
+### How access works
+
+```mermaid
+flowchart TB
+    User["Lead-Developer"] -->|Membership| Factory["Factory · factory"]
+    User -->|Tenant Admin| Factory
+    Factory -->|Owns| Team["Owning team"]
+    User -->|Developer and Team Admin| Team
+    Team -->|Manages| Host["TEST · DEV AgentOS"]
+    Factory -->|Runtime tenant| Host
+```
+
+Membership puts Factory in the tenant selector. Roles determine what the user can do. The runtime's tenant and the user's read permissions determine whether TEST appears. These names illustrate a configured deployment. A fresh install starts without this example data.
+
+### Create the first tenant
+
+Prepare two distinct Platform Admins for independent review. If you have only the bootstrap administrator and use local accounts, provision the second administrator in **帳號與權限 → 新增帳號** while still in `legacy`. Select the Platform Admin role at platform scope. Once `versioned` is active, creating a local account creates the identity only. Direct team, role and runtime writes are blocked.
+
+```mermaid
+sequenceDiagram
+    participant A as Platform Admin
+    participant C as Control Plane
+    participant B as Independent Platform Admin
+    A->>C: Preview and submit Factory
+    C-->>A: in_review
+    B->>C: Review the platform change
+    alt Approved and applied
+        C-->>B: Factory active at revision 1
+    else Returned for changes
+        C-->>A: Read the reason and revise
+    end
+```
+
+1. Open **租戶設定 → ＋ 新增租戶**. A Platform Admin without memberships can start at platform scope.
+2. Enter a unique ID such as `factory`, display name **Factory**, org unit `org-factory`, isolation mode `dedicated_schema` and concurrency limit **10**. The form includes DEV, UAT and PROD.
+3. Enter a reason, preview the changes and select **確認送審**. The applicant cannot approve their own request.
+4. The other administrator opens **變更中心 → 平台層 → 待我審核** and selects **核准**. Check for `applied`. The new tenant starts with no members or subscriptions. Arrange physical schema or database provisioning separately.
+
+### Grant access and connect an existing runtime
+
+| Task | Where to act | What to verify |
+| --- | --- | --- |
+| Make the tenant selectable | Have the deployment administrator map the account to the tenant in `cp_tenant_members`. Role proposals do not create this mapping. | Sign in again. One tenant appears as a label. Multiple tenants appear in a selector. |
+| Delegate administration | In **成員與角色**, use **單一有效租戶綁定** to select the account, Tenant Admin and all tenant environments. Enter a reason, preview and select **送出獨立審核**. | A different Platform Admin with access to the tenant selects **核准並套用** under **角色變更審核紀錄** on the same page. |
+| Map a legacy runtime | During migration, map the owning team, runtime and existing role bindings to the same tenant. Preserve endpoint and credential references. Editing the runtime name cannot change ownership. | Select **Factory → AgentOS 管理 → DEV**. Check for **TEST**, its owning team and its health. |
+| Manage the quota | Open **租戶設定** and compare the proposed limit with the approved limit and hard ceiling. | Within the approved limit, save directly. Above it, submit for review. Values above the ceiling are blocked. |
+
+If a Tenant Admin cannot open the member list in `legacy_only` or `dual_intersection`, check full team delegation across the tenant. In this example, Lead-Developer keeps the original Developer binding and has an additional all-environment Team Admin binding for the owning team. A Platform Admin who needs to see Factory in the selector also needs membership. Platform administration alone does not grant permission to run workloads.
+
+---
+
+## Features & Screenshots
+
+### Managed Control Plane (Enterprise Mode)
+
+#### Login
 ![Managed Control Plane login screen](docs/screenshots/managed/managed-login.png)
 
 #### Multi-AgentOS Management (3.2.1 & 2.9.0)
 ![Control Plane AgentOS Management showing Factory DEV 3.2.1 and Native UAT 2.9.0](docs/screenshots/managed/managed-fleet.png)
 
-*Selecting a runtime in **AgentOS 管理** or the header/sidebar switcher routes all 9 workspaces through the Managed RBAC proxy with Vault credentials.*
+*Selecting a runtime routes all 9 workspaces through the Managed RBAC proxy using Vault-managed credentials.*
 
 #### Accounts, Teams & Role Bindings
 ![Control Plane Accounts and Permissions management](docs/screenshots/managed/managed-access.png)
 
-#### Sanitized Audit Log & Service Configuration
-| Audit Events (`操作紀錄`) | Service Status (`服務設定`) |
+#### Sanitized Audit Events & Service Status
+| Audit Events | Services Status |
 | --- | --- |
 | ![Control Plane Audit Events](docs/screenshots/managed/managed-audit.png) | ![Control Plane Services Status](docs/screenshots/managed/managed-services.png) |
 
-### Multi-AgentOS Fleet Monitoring & Scale UI (`FLT-01`–`FLT-08`)
+### Multi-AgentOS Fleet Monitoring (`FLT-01`–`FLT-08`)
 
-Both **Managed** and **Direct** modes support monitoring many AgentOS instances at once while keeping interactive workspaces (`Overview`, `Chat`, `Workflows`, `Runs`, `Agents`, `Tools`, `Data`, `Observe`, `System`) focused on a single active runtime:
+- **Searchable & pinned switcher**: Sticky search, environment pills (`ALL / PROD / UAT / DEV / LOCAL`), **Pinned** (max 5), and **Recent** (max 3).
+- **Three view modes**: **Split + Sticky Detail**, **Overview Table**, and **Status Cards** with fault-first sorting and collapsible Environment/Team grouping.
+- **Managed backend aggregation**: `GET /api/control-plane/v1/fleet/summary` and `POST /api/control-plane/v1/fleet/refresh` with CSRF protection, rate limiting, bounded concurrency, 5 s timeouts, 20 s caching, and upstream `401` isolation.
+- **Direct mode**: Zero background polling on load; manual **Check visible (max 4)** / **Check pinned** with one-click **Cancel all**.
 
-- **Fleet Status Aggregation & Controlled Batch Checks**:
-  - **Managed mode** adds `GET /api/control-plane/v1/fleet/summary` and `POST /api/control-plane/v1/fleet/refresh` (with CSRF and `429` sliding-window throttle), aggregating authorized enabled runtimes with a server-side concurrency cap (default `6`, max `10`), per-host `5s` timeout, `20s` TTL cache + single-flight coalescing, upstream `401` isolation, and `NET-04/05` Queue `503` suppression. `GET /api/control-plane/v1/runtimes` uses batch RBAC authorization (zero N+1) and server-side pagination (`25 / 50`).
-  - **Direct mode** stays zero-backend and zero-polling on load, adding manual **Check visible (max 4)** / **Check pinned** controlled batch checks (skipping missing-token hosts) with one-click **Cancel all**.
-- **Scale-Ready UI (4 Key Upgrades)**:
-  1. **Searchable & Pinned Switcher**: Topbar and sidebar `Select AgentOS` popover with sticky search input, environment pills (`ALL / PROD / UAT / DEV / LOCAL`), **Pinned** (max 5) & **Recent** (max 3) sections, bounded scroll height, and sticky bottom management footer.
-  2. **Pagination & Sticky Detail Pane**: Server pagination in Managed (`25 / 50`) and client pagination in Direct (`> 20` connections) paired with a desktop `sticky` right detail panel so deep list scrolling never loses context.
-  3. **Three Fleet View Modes**: Switch between **Split + Sticky Detail**, **Overview Table**, and **Status Cards** with opt-in foreground auto-refresh (`30s`, pauses when tab is hidden).
-  4. **Fault-First Sorting & Collapsible Grouping**: Surfaces `offline / error / unauthorized / missing_credential` hosts first, with collapsible grouping by Environment or Team and zero horizontal overflow on `375 px` mobile screens.
-
-#### Managed Fleet Status Board (Split + Sticky Detail & Overview Table)
 ![Managed Fleet Status Board in Split + Sticky Detail view with 28 runtimes](docs/screenshots/fleet-managed-split-1440.png)
 
 ![Managed Fleet Status Board in Multi-Runtime Overview Table view](docs/screenshots/fleet-managed-table-1440.png)
 
-#### Direct Multi-Connection Fleet UI & Searchable Pinned Switcher
-| Direct Mode (24 Connections, Zero Backend) | Searchable & Pinned Switcher Popover |
+| Direct Mode (24 Connections, Zero Backend) | Searchable & Pinned Switcher |
 | --- | --- |
 | ![Direct Mode Control Plane with 24 connections, KPI strip, and Sticky Check panel](docs/screenshots/fleet-direct-1440.png) | ![Upgraded Select AgentOS popover with search, env pills, pinned items, and sticky footer](docs/screenshots/fleet-switcher-1440.png) |
 
 *Mobile narrow-screen view (`375 px`, zero horizontal overflow): [fleet-managed-375.png](docs/screenshots/fleet-managed-375.png).*
 
-## Deployment Guide: Direct (Without Backend) vs. Managed (With Backend)
+### Native AgentOS Compatibility & Metadata Providers
 
-The same Agent UI build supports both **backend-less (`direct`)** and **enterprise backend (`managed`)** deployments. The mode is controlled strictly at startup by the `CONTROL_PLANE_MODE` environment variable (unknown values fail fast and never fall back to `direct`).
+The `MetadataProvider` layer (`src/providers/`, `PROV-01`–`PROV-10`) connects directly to unmodified **Agno 3.2.1** and **Agno 2.9.0** servers with zero `/factory/*` routes. Per-connection extensions can be layered in **Control Plane → Connections → Metadata & Provider Sources**:
+- **Metadata Manifest v1** static snapshots
+- **Work Items** (local JSON, server URL/file, GitHub/GitLab/Jira)
+- **Langfuse v3** read-only A/B comparison via `/api/providers/langfuse/*`
 
-### Option A: Deploy Without Backend (`CONTROL_PLANE_MODE=direct`, Default)
+Native `403` restrictions are never bypassed, and third-party secrets stay on the Next.js server. See [docs/native-agentos.md](docs/native-agentos.md) and [docs/providers-migration.md](docs/providers-migration.md).
 
-Use this mode when you only want the standalone frontend connecting directly from the user's browser to one or more AgentOS servers. **Zero database, zero Vault, and zero login wall** are required; all `/api/control-plane/v1/*` endpoints return `404`.
+### Optional Services & Restricted Networks
 
-**1. Standalone Node.js (local or VM)**
-```sh
-yarn install --immutable
-yarn build
-CONTROL_PLANE_MODE=direct yarn start   # default if omitted; listens on port 3000
-```
+When an AgentOS instance does not configure Durable Queue, or a database lacks Knowledge/Metrics configuration, the UI omits misleading zeroes and surfaces an explicit notice with **Re-check**:
 
-**2. Docker Compose (UI-only single container)**
-```sh
-docker compose -f pocs/agno/docker-compose.ui-only.yml up --build
-```
-*(Optional: override port with `AGENT_UI_PORT=3000`.)*
+![Overview without a Queue count while other deployment sections remain available](docs/screenshots/net/overview-without-queue.png)
+
+![Operations explains that Durable Queue is not enabled and offers Re-check](docs/screenshots/net/queue-unavailable.png)
+
+![Overview showing the connection unavailable notice and re-check action](docs/screenshots/net/connection-offline.png)
+
+`Geist` and `DM Mono` are bundled locally—no external font CDN requests are required.
 
 ---
 
-### Option B: Deploy With Backend (`CONTROL_PLANE_MODE=managed`)
+## Daily Workflows
 
-Use this mode for multi-user teams requiring login, 5-role RBAC, centralized AgentOS Registry, Vault-managed service tokens, controlled proxy, and server-side Fleet aggregation (`/api/control-plane/v1/fleet/summary`).
+### Connecting & Switching AgentOS Instances (Direct Mode)
 
-**Step 1 — Run versioned PostgreSQL migrations** (uses a dedicated migration role; idempotent):
-```sh
-CONTROL_PLANE_MIGRATION_URL="postgresql://cp_migrator:<password>@<db-host>:5432/agent_control_plane" \
-CONTROL_PLANE_APP_ROLE="cp_app" \
-node scripts/cp-migrate.mjs
-```
+1. Open **Control Plane → Connections → Add AgentOS**. Enter a name, environment (`LOCAL` for loopback, HTTPS for remote/`PROD`), and base URL.
+2. Paste the API token (without the `Bearer` prefix) or choose **Connect without a token**.
+3. Alternatively, import [docs/agentos-connections.json](docs/agentos-connections.json) for sample **Local A** (`:7777`) and **Local B** (`:8888`) profiles.
+4. Connection checks run `GET /health` → `GET /info` → `GET /config` (all three passing earns **Connected**).
 
-**Step 2 — Bootstrap the first Platform Admin** (one-time CLI; fails if an admin already exists; no default password):
-```sh
-CONTROL_PLANE_DATABASE_URL="postgresql://cp_app:<password>@<db-host>:5432/agent_control_plane" \
-BOOTSTRAP_ADMIN_PASSWORD="<strong-password-min-12-chars>" \
-node scripts/cp-bootstrap-admin.mjs --username admin --display-name "Platform Admin"
-```
+### Backing Up & Importing Connections
 
-**Step 3 — Start the Managed server**
+Use **Export → Download JSON** to save profiles. Tokens remain in browser memory by default and clear on reload. Select **Include tokens in an encrypted backup** (min 12-character password; requires localhost or HTTPS) for portable credential backups.
 
-- **Docker Compose with external enterprise Vault** (recommended for production):
-  ```sh
-  # Provide VAULT_ADDR, AppRole files in CP_SECRETS_DIR, and runtime-options.json in CP_CONFIG_DIR
-  docker compose -f pocs/agno/docker-compose.managed.yml up -d --build
-  ```
-- **Docker Compose with local Vault container** (for local / staging evaluation):
-  ```sh
-  docker compose -f pocs/agno/docker-compose.managed.yml --profile local-vault up -d --build
-  ```
-- **Standalone Node.js with PostgreSQL** (dev/test without Vault):
-  ```sh
-  CONTROL_PLANE_MODE=managed \
-  CONTROL_PLANE_DATABASE_URL="postgresql://cp_app:<password>@127.0.0.1:5432/agent_control_plane" \
-  CONTROL_PLANE_RUNTIME_OPTIONS_FILE="/path/to/runtime-options.json" \
-  CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true \
-  yarn start
-  ```
-  *(Set `CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true` **only** for local HTTP `127.0.0.1`; always leave `false` behind HTTPS in production.)*
+![Import preview](docs/screenshots/example-import.png)
 
-### Environment Variables Quick Reference
+### Comparing Deployments (Configuration Diff)
 
-| Variable | Direct (`direct`) | Managed (`managed`) | Purpose |
-| --- | --- | --- | --- |
-| `CONTROL_PLANE_MODE` | `direct` (default) | `managed` (required) | Selects standalone frontend vs. enterprise Control Plane backend. |
-| `VAULT_ADDR`, `VAULT_ROLE_ID_FILE`, `VAULT_SECRET_ID_FILE`, `VAULT_DB_ROLE` | Unused | Required (with Vault) | AppRole auth for short-lived dynamic PostgreSQL leases & on-demand KV upstream tokens. |
-| `CONTROL_PLANE_DB_HOST`, `CONTROL_PLANE_DB_PORT`, `CONTROL_PLANE_DB_NAME` | Unused | Required (with Vault DB) | Target PostgreSQL database when using Vault dynamic DB leases. |
-| `CONTROL_PLANE_DATABASE_URL` | Unused | Optional fallback (non-Vault) | Direct PostgreSQL DSN for local/test setups without Vault Database secrets engine. |
-| `CONTROL_PLANE_RUNTIME_OPTIONS_FILE` (or `CONTROL_PLANE_RUNTIME_OPTIONS`) | Unused | Recommended | Approved server-side AgentOS endpoints & Vault credential reference allowlist. |
-| `CONTROL_PLANE_AUTH_PROVIDER` / `CONTROL_PLANE_AUTHZ_PROVIDER` | Unused | Optional (default `postgres`) | Switch between built-in PostgreSQL or enterprise SSO / external policy adapters. |
-| `CONTROL_PLANE_FLEET_CONCURRENCY` | Unused | Optional (default `6`, max `10`) | Max parallel upstream probes during `GET /fleet/summary` and `POST /fleet/refresh`. |
-| `CONTROL_PLANE_FLEET_TIMEOUT_MS` / `CONTROL_PLANE_FLEET_CACHE_TTL_MS` | Unused | Optional (`5000` / `20000`) | Per-runtime probe timeout and short-lived server-side Fleet aggregation cache TTL. |
-
-## Quick start
-
-**Already running AgentOS?** Start this frontend, open Connections and enter your server URL. By default the client uses native APIs only. For a runnable server with one agent, team and workflow, see the [native example and compatibility matrix](docs/native-agentos.md).
-
-Use Node.js 20+ and Yarn 4.13.0. The frontend uses Next.js, TypeScript and Tailwind CSS. Clone this fork to get the Control Plane and the other workspaces shown here.
-
-For a restricted network, prepare Yarn 4.13.0 with Corepack in advance and set
-`YARN_NPM_REGISTRY_SERVER` to an approved npm mirror. For a fully prepared
-offline Yarn cache, a non-routable placeholder URL may be used together with
-`YARN_ENABLE_NETWORK=0`. Set `COREPACK_ENABLE_NETWORK=0` to prevent Corepack downloads. CI uses a
-self-hosted runner with those prerequisites and an approved registry variable.
-The runner also needs Node 22.6 or newer for the TypeScript unit tests.
-The POC image build also requires `AGENT_UI_NODE_IMAGE` to name an approved
-Node image containing the prepared Corepack Yarn cache, and
-`AGENT_UI_RUNTIME_IMAGE` to name an approved clean Node runtime image. Its
-source comes from this checkout; it does not fetch Git or install system
-packages during the build, and the prepared global cache is excluded from the
-runtime stage.
-
-```sh
-git clone https://github.com/CletusLee/agent-ui.git
-cd agent-ui
-yarn install --immutable
-yarn dev
-```
-
-Open [Control Plane](http://localhost:3000/?view=control). For live requests, the browser must be able to reach AgentOS, and AgentOS must allow the UI origin through CORS. The client has been tested with Agno 3.2.1. Available features depend on the endpoints and permissions your server provides.
-
-| Goal | Command | What to expect |
-| --- | --- | --- |
-| Connect to your own AgentOS | `yarn dev` | **Direct** on port 3000 sends requests to the selected base URL. |
-| Explore without a backend | `yarn dev:mock` | Open [the isolated demo](http://127.0.0.1:3198/?view=control). Look for **MOCK DEVELOPMENT MODE** and **Simulated**. |
-| Run the production build | `yarn build` then `yarn start` | Stop the dev server on port 3000 first. Production uses Direct connections. |
-
-In the demo, try **Test scenarios** to simulate a missing credential, a denied request or an offline deployment. Chat replies are simulated. Use sample data only. The demo runs without a model, database or real token.
-
-## Connecting to your AgentOS
-
-1. In **Control Plane → Connections**, choose **Add AgentOS**. Enter a name, environment and base URL. For local development, choose **LOCAL** and use a loopback address such as `http://127.0.0.1:7777`. Use HTTPS for remote deployments and for **PROD**.
-2. Paste the AgentOS token without the `Bearer` prefix, or select **Connect without a token** for a public server. Leave **Optional /factory endpoints** unchecked unless you know which extensions your server provides. **Test connection** checks the draft while keeping the current workspace active. **Save** also works offline.
-3. Choose **Save & switch**. Check the active name in the header and click the **Direct** badge to review the destination and latest results.
-
-| Check | What it tells you |
-| --- | --- |
-| Health · `GET /health` | The browser reached the health endpoint. |
-| Runtime · `GET /info` | The server reported its runtime version. |
-| Configuration · `GET /config` | The selected credential could read the configuration. This earns the **Connected** status. Send a short Chat message to test model access separately. |
-
-**Available** records a successful check for an inactive profile. Switching clears deployment-specific selections and stops receiving the old stream in the browser. A remote run can continue. Use **Stop** before switching if you need to cancel it.
-
-### Switch between two live AgentOS instances
-
-One connection is enough for everyday use. To compare deployments, add a second profile in **Connections**. Each profile has its own URL, environment and in-memory token.
-
-1. Choose **Add AgentOS** for each server, or import [two sample LOCAL profiles](docs/agentos-connections.json). The file uses `http://127.0.0.1:7777` for **Local A** and `http://127.0.0.1:8888` for **Local B**. Both addresses are examples. Importing saves settings only and starts no services.
-2. Review the URLs and edit them to match servers you trust. Choose **Add token** for each profile and enter the credential for that server.
-3. Switch from **Local A** to **Local B**. Check the header and the URL in **Operations** before sending a message. Switch back to return to the first server.
-
-Session visibility depends on how your servers store data and authorize access. Two profiles can point to the same server or share a database.
-
-### Back up connections
-
-**Export → Download JSON** saves every profile’s ID, name, environment and base URL. Tokens stay in memory in the current tab and clear on reload. For a portable copy with credentials, choose **Include tokens in an encrypted backup** and confirm a password of at least 12 characters. Keep the password separately. Encryption requires localhost or HTTPS.
-
-Review the [import preview](docs/screenshots/example-import.png) before confirming. The UI keeps existing settings and tokens, skips conflicts and lets you choose when to connect. To remove credentials while keeping profiles, use **Clear all tokens**.
-
-## Compare two deployments
-
-In **Control Plane → Configuration Diff**, choose a scope and select **Capture & keep A**. Switch to another AgentOS in the header and choose **Capture B**. Search for a component or tool, then expand its row to inspect the fields and references.
+In **Control Plane → Configuration Diff**, capture snapshot **A**, switch to a second AgentOS, capture **B**, and expand rows to inspect model, tool, and setting differences.
 
 ![Configuration Diff showing the Research Agent settings on Local A and Local B](docs/screenshots/example-diff.png)
 
-*Expand Research Agent to see which model each deployment uses. **Unknown** means there is too little information to compare a field.*
+### Search & Saved Views
 
-Only snapshot A survives a switch. Reloading clears both snapshots. They exclude prompts and credentials and describe current settings. Use run history to investigate what happened during an earlier execution.
-
-## Search and saved views
-
-Press **Ctrl+K** or **⌘K** to search names and IDs already loaded for the active connection. Use the arrow keys and **Enter** to open a result. For an exact lookup, choose **Find Run ID** or **Find Trace ID** and supply the requested scope.
+Press **`Ctrl+K`** or **`⌘K`** to search loaded resources or perform exact **Run ID / Trace ID** lookups. Save recurring filter sets in **Runs** or **Observe** using **Save view**.
 
 ![Search results for digest on Local B](docs/screenshots/example-search.png)
 
-*Searching for `digest` finds the Weekly Digest workflow. The footer lists resources the tab has yet to load.*
+### Workspace Guide
 
-For a recurring investigation, set filters in **Runs** or **Observe → Traces / Metrics**, then choose **Save view**. Open **My views** to pin, rename, update or share a view. Filters belong to a connection. A shared link asks the recipient to confirm a destination, and a restored Runs view requires a session selection.
-
-## Workflows
-
-Choose a workflow and open **Graph** or **Step list**. Select a node to see its type, reference and neighboring steps. Use **Expand canvas** for larger graphs. Choose a database, session and run to overlay recorded results on the definition.
+| Workspace | Purpose |
+| --- | --- |
+| **Overview** | Health, component counts, and recent activity |
+| **Chat** | Stream agent/team conversations and reopen saved sessions |
+| **Workflows** | Graph & step list views, launcher, and execution overlays ([workflow-explorer.md](docs/workflow-explorer.md)) |
+| **Runs** | Filter session history, inspect errors, and compare runs |
+| **Agents** | Inspect runtime settings, team members, and workflow references |
+| **Tools** | Browse tool schemas, skills, and model usage |
+| **Data** | Browse knowledge, memory, learnings, and files |
+| **Observe** | Trace waterfall, metrics, evaluations, and optional Langfuse comparisons |
+| **System** | Deployment info, capabilities, registry, approvals, schedules, queue jobs |
+| **Control Plane** | Connections, Fleet board, Operations, Configuration Diff (plus accounts/RBAC/audit/services in Managed mode) |
 
 ![Weekly Digest workflow displayed from the AgentOS runtime with three agent steps](docs/screenshots/example-workflow.png)
 
-*Weekly Digest collects sources, drafts a summary and reviews the result. The graph uses the AgentOS runtime response. The server in this example has no extended workflow definition.*
+---
 
-Use **Run workflow** to preview the request before starting an execution. See [workflow and agent details](docs/workflow-explorer.md) for the runtime endpoints and optional metadata.
+## Restricted / Offline Builds
 
-## Investigate a run
-
-1. Start in **Control Plane → Operations**. Check the deployment URL, database and refresh times. **Needs attention** samples the latest parent run from up to five recently updated sessions. Approvals, queue statistics and schedules cover the deployment.
-2. Open **Runs** for the full history available to your credential. Select a session and parent run, then choose **Compare runs**. Pick a baseline for the same component and database. Inspect status, duration, tokens, step attempts and tool errors.
-3. Follow **View traces** when available. Verify the run and session IDs before inspecting the relevant span.
-
-![Operations on Local B showing two queued jobs](docs/screenshots/example-operations.png)
-
-*Local B reports two queued jobs. Choose **View jobs** for details. A dash indicates that the server supplied no count.*
-
-### Observe
-
-Use **Traces** to follow a request through its spans. **Metrics** shows activity and usage over time. **Evaluations** lets you inspect recorded results. Read-only Langfuse comparisons require an optional backend integration.
-
-The trace waterfall shows the timing of each span. Select a span to inspect its details, then use **Metrics** to check whether the issue also appears across a longer period.
-
-## Workspace guide
-
-| Workspace | What you can do |
-| --- | --- |
-| Overview | Check deployment health, component counts and recent activity. |
-| Chat | Stream an agent or team conversation and reopen a saved session. |
-| [Workflows](#workflows) | Inspect branches, launch a workflow and review step outcomes. |
-| [Runs](#investigate-a-run) | Filter session history, inspect errors and compare executions. |
-| Agents | Inspect runtime settings, team membership and available workflow references. |
-| Tools | Explore tool schemas, skills and model usage when available. |
-| Data | Browse available knowledge, memory, learnings and files. |
-| [Observe](#observe) | Investigate traces, metrics and evaluations. |
-| System | Review deployment details, registry records, approvals, schedules and queue jobs. |
-| [Control Plane](#connecting-to-your-agentos) | Manage profiles, monitor operations and compare configuration snapshots. |
-
-### Mobile layouts
-
-At 375 px, use the connection list to check the active profile and the full-width editor to review a new destination.
-
-| Connections | Add AgentOS |
-| --- | --- |
-| ![Mobile list with two local connections](docs/screenshots/example-mobile.png) | ![Mobile Add AgentOS form](docs/screenshots/example-editor.png) |
+Requires Node.js 20+ and Yarn 4.13.0 (Node.js 22.6+ for TypeScript unit tests):
+- Set `YARN_NPM_REGISTRY_SERVER` to an approved internal npm mirror.
+- For a pre-populated offline cache, set `YARN_ENABLE_NETWORK=0` and `COREPACK_ENABLE_NETWORK=0`.
+- Override Docker build args `AGENT_UI_NODE_IMAGE` and `AGENT_UI_RUNTIME_IMAGE` to use approved base images.
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | What to Check |
 | --- | --- |
-| Unreachable | Verify the URL from the browser, the allowed CORS origin, TLS and mixed-content restrictions. The browser contacts the selected URL directly. |
-| HTTP 401 or 403 | Re-enter the token for a 401. For a 403, check access to that specific resource. |
-| Missing data or HTTP 404 | Confirm the selected deployment, database and endpoint. Check which [optional endpoints](docs/workflow-explorer.md#optional-endpoints) your server implements. |
-| Profiles remain but tokens disappear | Reloading clears in-memory credentials. Choose **Add token** or import your encrypted backup. |
+| Startup fails with `Unsupported CONTROL_PLANE_*` | Check spelling of `CONTROL_PLANE_MODE`, `CONTROL_PLANE_CONFIG_MODE`, or `CONTROL_PLANE_TENANT_RBAC_MODE`. Unknown values fail fast and never fall back. |
+| `Vault is unavailable` or `503` in Managed mode | Verify `VAULT_ADDR` reachability, AppRole `role_id`/`secret_id` validity, and confirm the token is **not** a root token. Setting `VAULT_ADDR` disables static DB fallback. |
+| Login succeeds locally but immediately loops back to login | On local HTTP (`127.0.0.1`), set `CONTROL_PLANE_INSECURE_LOCAL_COOKIE=true`. Keep `false` behind HTTPS in production. |
+| `Unreachable` in Direct mode | Verify browser reachability to the AgentOS URL, CORS headers allowing the UI origin, and no HTTPS→HTTP mixed-content block. |
+| HTTP `401` or `403` | For `401`, check the token (or Vault KV path in Managed mode; note a missing KV secret returns `404` → `null`). For `403`, verify role/scope permissions. |
+| Tokens disappear on reload | Expected in Direct mode (in-memory only). Re-enter tokens, import an encrypted backup, or switch to Managed mode + Vault. |
+| Queue / Knowledge / Metrics marked unavailable | Check **System → Capabilities** for that runtime/database. Click **Re-check** after enabling the service. |
 
-## Development
-
-Run `yarn run typecheck` and `yarn run lint`. With Node.js 22.6+ you can also run the TypeScript tests directly.
+## Development & Testing
 
 ```sh
+yarn run typecheck
+yarn run lint
 node --experimental-strip-types --test tests/*.test.mjs
 ```
 
-See the [browser testing guide](docs/testing.md) and [Provider migration & release guide](docs/providers-migration.md) for isolated scenarios (`tests/provider-browser.mjs`), mock separation checks, and release verification. Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
+See [docs/testing.md](docs/testing.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for browser tests, mock isolation checks, and release verification.
 
 ## License
 

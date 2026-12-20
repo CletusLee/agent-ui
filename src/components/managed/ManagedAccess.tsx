@@ -32,6 +32,8 @@ const ROLE_DESCRIPTIONS: Record<ManagedRole, string> = {
 }
 
 export default function ManagedAccess({ session, onSessionExpired }: Props) {
+  const noTenant = Boolean(session.multiTenantEnabled && !session.tenants?.length)
+  const directWrites = (session.configMode ?? 'legacy') === 'legacy'
   const [users, setUsers] = useState<ManagedUser[]>([])
   const [teams, setTeams] = useState<ManagedTeam[]>([])
   const [runtimes, setRuntimes] = useState<ManagedRuntime[]>([])
@@ -54,8 +56,8 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
     try {
       const [uRes, tRes, rRes] = await Promise.all([
         cpFetch<{ items: ManagedUser[] }>('/users'),
-        cpFetch<{ items: ManagedTeam[] }>('/teams'),
-        cpFetch<ManagedRuntimeListResponse>('/runtimes')
+        noTenant ? { items: [] } : cpFetch<{ items: ManagedTeam[] }>('/teams'),
+        noTenant ? { items: [] } : cpFetch<ManagedRuntimeListResponse>('/runtimes')
       ])
       setUsers(uRes.items)
       setTeams(tRes.items)
@@ -69,7 +71,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
     } finally {
       setLoading(false)
     }
-  }, [onSessionExpired])
+  }, [onSessionExpired, noTenant])
 
   useEffect(() => {
     void loadAll()
@@ -85,7 +87,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {session.isPlatformAdmin && (
+          {session.isPlatformAdmin && !noTenant && directWrites && (
             <button
               type="button"
               onClick={() => setAddTeamOpen(true)}
@@ -112,6 +114,11 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
         <div className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
           認證由企業身分提供者接管，本機帳號建立與密碼重設為唯讀停用。
         </div>
+      )}
+      {!directWrites && (
+        <p className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
+          團隊與角色由「設定管理」控管。建立本機帳號後，請另行申請授權。
+        </p>
       )}
       {!session.localAuthzManaged && (
         <div className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
@@ -178,7 +185,9 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
       )}
 
       {/* Teams Summary */}
-      <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
+      {noTenant ? (
+        <p role="status" className="p-4 text-sm">目前沒有可用的租戶，暫時無法管理團隊與 AgentOS 授權。</p>
+      ) : <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
         <div className="px-5 py-4">
           <h2 className="text-sm font-semibold">企業團隊</h2>
           <p className="text-xs text-[#5a6d82]">與 Agno Team 分開管理，決定人員可見的 AgentOS 範圍。</p>
@@ -196,7 +205,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
             </div>
           ))
         )}
-      </section>
+      </section>}
 
       {/* Fixed 5-role reference */}
       <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
@@ -227,6 +236,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
 
       {addUserOpen && (
         <AddUserModal
+          directWrites={directWrites}
           teams={teams}
           onClose={() => setAddUserOpen(false)}
           onSaved={async (msg) => {
@@ -371,10 +381,12 @@ function AddTeamModal({
 }
 
 function AddUserModal({
+  directWrites,
   teams,
   onClose,
   onSaved
 }: {
+  directWrites: boolean
   teams: ManagedTeam[]
   onClose: () => void
   onSaved: (msg: string) => Promise<void>
@@ -398,8 +410,7 @@ function AddUserModal({
           username: username.trim(),
           displayName: displayName.trim() || username.trim(),
           password,
-          teamId: role === 'platform_admin' ? teamId || null : teamId,
-          role
+          ...(directWrites ? { teamId: role === 'platform_admin' ? teamId || null : teamId, role } : {})
         })
       })
       await onSaved(`已建立帳號 ${username.trim()}`)
@@ -445,7 +456,7 @@ function AddUserModal({
             className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
           />
         </label>
-        <div className="grid grid-cols-2 gap-3">
+        {directWrites && <div className="grid grid-cols-2 gap-3">
           <label className="block space-y-1 text-sm font-semibold">
             <span>預設角色</span>
             <select
@@ -476,7 +487,7 @@ function AddUserModal({
               ))}
             </select>
           </label>
-        </div>
+        </div>}
         {error && <div role="alert" className="text-xs text-[#b22e35]">{error}</div>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-sm">
@@ -513,7 +524,8 @@ function EditUserModal({
   onSessionExpired: () => void
 }) {
   const isMe = user.id === session.user.id
-  const canEditBindings = session.localAuthzManaged && (session.isPlatformAdmin || !isMe)
+  const canEditBindings = (session.configMode ?? 'legacy') === 'legacy' &&
+    session.localAuthzManaged && (session.isPlatformAdmin || !isMe)
   const initialTeamId = user.teams[0]?.id ?? ''
   const [selectedTeamId, setSelectedTeamId] = useState(initialTeamId)
 

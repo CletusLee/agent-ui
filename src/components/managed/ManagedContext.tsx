@@ -161,6 +161,7 @@ export function ManagedProvider({
   const [runtimes, setRuntimes] = useState<ManagedRuntime[]>([])
   const [activeRuntimeId, setActiveRuntimeId] = useState<string | null>(null)
   const [pwdOpen, setPwdOpen] = useState(false)
+  const [runtimeError, setRuntimeError] = useState(false)
   const runnerRef = useRef<CheckRunner | null>(null)
   const tenantGenRef = useRef(0)
   const sessionRef = useRef<ManagedSession | null>(null)
@@ -231,6 +232,7 @@ export function ManagedProvider({
   const refreshRuntimes = useCallback(async () => {
     if (mode !== 'managed') return
     const gen = tenantGenRef.current
+    setRuntimeError(false)
     try {
       const res = await cpFetch<ManagedRuntimeListResponse>('/runtimes?page=1&pageSize=100')
       if (tenantGenRef.current !== gen) return
@@ -248,7 +250,11 @@ export function ManagedProvider({
       if (err instanceof ManagedApiError && err.status === 401 && err.source === 'platform') {
         broadcastAuthTermination()
         clearProtectedState()
+        return
       }
+      setRuntimes([])
+      await activateRuntimeInStore(null, [])
+      setRuntimeError(true)
     }
   }, [mode, activateRuntimeInStore, clearProtectedState])
 
@@ -266,6 +272,13 @@ export function ManagedProvider({
         setActiveTenantIdState(null)
       }
       setStatus('authenticated')
+      if (me.multiTenantEnabled && !me.tenants?.length) {
+        tenantGenRef.current += 1
+        setRuntimeError(false)
+        setRuntimes([])
+        await activateRuntimeInStore(null, [])
+        return
+      }
       await refreshRuntimes()
     } catch (err) {
       if (err instanceof ManagedApiError) {
@@ -282,7 +295,7 @@ export function ManagedProvider({
       }
       setStatus('unavailable')
     }
-  }, [mode, refreshRuntimes, clearProtectedState])
+  }, [mode, refreshRuntimes, clearProtectedState, activateRuntimeInStore])
 
   useEffect(() => {
     if (mode !== 'managed') return
@@ -400,6 +413,12 @@ export function ManagedProvider({
         openChangePassword: () => setPwdOpen(true)
       }}
     >
+      {runtimeError && (
+        <div role="alert" className="cp-warning">
+          無法載入 AgentOS 清單。{' '}
+          <button type="button" className="underline" onClick={() => void refreshRuntimes()}>重新載入</button>
+        </div>
+      )}
       {children}
       {pwdOpen && (
         <ChangePasswordDialog

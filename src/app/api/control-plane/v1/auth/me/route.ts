@@ -1,5 +1,6 @@
 import {
   getConfigManagementMode,
+  getTenantRbacMode,
   isMultiTenantEnabled
 } from '@/lib/server/controlPlane/config'
 import {
@@ -35,6 +36,7 @@ export async function GET(request: Request) {
     const summary = await authz.getUserSummary(principal)
     const multiTenantEnabled = isMultiTenantEnabled()
     const configMode = getConfigManagementMode()
+    const tenantRbacMode = getTenantRbacMode()
     const tenants = multiTenantEnabled ? await loadUserTenants(principal.id) : []
     return cpJson({
       user: {
@@ -54,6 +56,7 @@ export async function GET(request: Request) {
       localAuthzManaged: authz.isLocalManaged(),
       multiTenantEnabled,
       configMode,
+      tenantRbacMode,
       tenants
     })
   } catch (err) {

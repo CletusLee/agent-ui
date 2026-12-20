@@ -262,6 +262,19 @@ async function main() {
     })
     assert.equal(blockedLegacy.status, 409)
     assert.equal(blockedLegacy.json.code, 'config_managed_by_platform')
+    for (const [path, method, body] of [
+      ['/teams', 'POST', { name: 'No direct team' }],
+      ['/role-bindings', 'PUT', {}],
+      ['/users', 'POST', { username: 'identity_test', password: DEMO_PASS, role: 'viewer', teamId: teamInsId }]
+    ]) {
+      const blocked = await apiReq(alice, path, { method, body })
+      assert.equal(blocked.status, 409, path + ' ' + blocked.json.code)
+      assert.equal(blocked.json.code, 'config_managed_by_platform')
+    }
+    const identity = await apiReq(alice, '/users', {
+      method: 'POST', body: { username: 'identity_test', password: DEMO_PASS }
+    })
+    assert.ok([200, 201].includes(identity.status), identity.json.code)
     report.checks.cfg09LegacyWriteBlocked = 'PASS'
 
     // FLOW 1 (CFG-11-A): Tenant v12 (20) -> 25 direct save -> 200 applied v13 (no Git, no review!)
@@ -444,6 +457,66 @@ async function main() {
     assert.equal(preflight.json.canStart, false)
     assert.ok(preflight.json.steps.some(step => step.reasonCode === 'workflow_definition_unverified'))
     report.checks.cfg13VersionedPreflightSubscription = 'PASS'
+
+    // Exercise the real form and approval UI with two admins and no tenant memberships.
+    if (process.env.TEST_TENANT_UI === '1') {
+      const { chromium } = await import('playwright-core')
+      const browser = await chromium.launch({ channel: 'chrome' })
+      const check = new pg.Client({ connectionString: dbUrl })
+      try {
+        await check.connect()
+        await check.query('DELETE FROM cp_tenant_members WHERE user_id IN ($1,$2)', [aliceId, bobId])
+        const unexpected = []
+        async function adminPage(username) {
+          const page = await browser.newPage({ baseURL: UI_ORIGIN })
+          page.setDefaultTimeout(10000)
+          page.on('pageerror', err => unexpected.push(err.message))
+          page.on('request', req => {
+            if (req.url().includes('/api/control-plane/v1/tenants/')) unexpected.push(req.url())
+          })
+          const login = await page.request.post('/api/control-plane/v1/auth/login', {
+            headers: { Origin: UI_ORIGIN }, data: { username, password: DEMO_PASS }
+          })
+          assert.equal(login.status(), 200)
+          await page.goto('/?view=control&control_tab=tenants-services')
+          return page
+        }
+        const author = await adminPage('alice')
+        await author.getByRole('button', { name: /新增租戶/ }).click()
+        await author.getByPlaceholder('risk-unit').fill(' risk-unit ')
+        await author.getByLabel(/顯示名稱/).fill('風控部')
+        await author.getByPlaceholder('org-risk').fill('org-risk')
+        await author.getByPlaceholder(/說明此次申請/).fill('建立風控租戶')
+        const planResponse = author.waitForResponse(r => r.url().endsWith('/platform/config/plans'))
+        await author.getByRole('button', { name: /預覽差異/ }).click()
+        const plan = await (await planResponse).json()
+        assert.equal(plan.decision, 'review', JSON.stringify(plan.blockingReasons))
+        const submitted = author.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/platform/config/changes'))
+        await author.getByRole('button', { name: '確認送審' }).click()
+        const change = await (await submitted).json()
+        assert.equal(change.status, 'in_review')
+        const ownDecision = await apiReq(alice, `/platform/config/changes/${change.changeId}/decisions`, {
+          method: 'POST', headers: { 'Idempotency-Key': `tenant-self-${RUN_ID}` },
+          body: { decision: 'approve', expectedChangeRevision: 1, reason: 'self' }
+        })
+        assert.equal(ownDecision.status, 403)
+        assert.equal(ownDecision.json.code, 'self_approval_forbidden')
+        const readTenant = () => check.query("SELECT name, status, revision FROM cp_tenants WHERE id = 'risk-unit'")
+        assert.equal((await readTenant()).rowCount, 0)
+        const reviewer = await adminPage('bob')
+        await reviewer.getByRole('tab', { name: /變更中心/ }).click()
+        const approved = reviewer.waitForResponse(r => r.url().endsWith('/' + change.changeId + '/decisions'))
+        await reviewer.getByRole('button', { name: '核准', exact: true }).click()
+        assert.equal((await (await approved).json()).status, 'applied')
+        assert.deepEqual((await readTenant()).rows, [{ name: '風控部', status: 'active', revision: 1 }])
+        assert.equal((await check.query("SELECT 1 FROM cp_tenant_members WHERE tenant_id = 'risk-unit'")).rowCount, 0)
+        assert.deepEqual(unexpected, [])
+        report.checks.cfg09aTenantUI = 'PASS'
+      } finally {
+        await browser.close()
+        await check.end()
+      }
+    }
 
     console.log(JSON.stringify({ ok: true, ...report }, null, 2))
   } finally {

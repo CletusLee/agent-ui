@@ -31,6 +31,7 @@ import {
 
 type Props = {
   isPlatformAdmin: boolean
+  managedConfig: boolean
   activeRuntimeId: string | null
   onSelectRuntime: (runtime: ManagedRuntime | null) => void
   onSessionExpired: () => void
@@ -130,6 +131,7 @@ function stepStateLabel(s: string): string {
 
 export default function ManagedFleet({
   isPlatformAdmin,
+  managedConfig,
   activeRuntimeId,
   onSelectRuntime,
   onSessionExpired
@@ -704,7 +706,7 @@ export default function ManagedFleet({
             <Clock size={14} />
             <span>前景自動刷新 (30s)：{autoRefresh ? '開' : '關'}</span>
           </button>
-          {isPlatformAdmin && (
+          {isPlatformAdmin && !managedConfig && (
             <button
               type="button"
               onClick={() => setEditorDialog({ mode: 'create' })}
@@ -963,6 +965,8 @@ export default function ManagedFleet({
           <p className="mt-1.5 text-sm text-[#5a6d82]">
             {hasActiveFilters
               ? '請調整搜尋關鍵字、環境、團隊或狀態篩選條件。'
+              : isPlatformAdmin && managedConfig
+                ? '請從「設定管理」提出 AgentOS 連線變更。'
               : isPlatformAdmin
                 ? options.endpoints.length === 0
                   ? '部署端尚未設定核准的 AgentOS 目的地清單（CONTROL_PLANE_RUNTIME_OPTIONS）。你仍可先管理帳號、團隊與角色綁定。'
@@ -1238,7 +1242,7 @@ export default function ManagedFleet({
                 </div>
               </div>
 
-              {isPlatformAdmin && (
+              {isPlatformAdmin && !managedConfig && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#eaf0f5] px-5 py-3.5">
                   <button
                     type="button"

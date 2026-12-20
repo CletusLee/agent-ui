@@ -50,6 +50,7 @@ type ConfigSyncResponse = {
 }
 
 type ConfigPlanResponse = {
+  decision?: 'direct' | 'review' | 'blocked'
   planId: string
   baseCommit: string
   digest: string
@@ -102,6 +103,8 @@ export default function ManagedConfigManagement({
 
   const basePath = tenantId ? `/tenants/${encodeURIComponent(tenantId)}/config` : '/platform/config'
   const canPropose = session.isPlatformAdmin || session.managedTeamIds.length > 0
+  const versioned = session.configMode === 'versioned'
+  const directSave = versioned && planResult?.decision === 'direct'
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -140,18 +143,22 @@ export default function ManagedConfigManagement({
     setNotice(null)
     try {
       const baseCommit = syncData?.appliedCommit || 'bootstrap'
+      const environment = proposalKind === 'Team' ? undefined : proposalEnv
+      const current = resources.find(r => r.kind === proposalKind && r.id === proposalId.trim() &&
+        r.tenantId === tenantId && (r.environment ?? undefined) === environment)
       const res = await cpFetch<ConfigPlanResponse>(`${basePath}/plans`, {
         method: 'POST',
         body: JSON.stringify({
-          baseCommit,
-          environment: proposalEnv,
+          baseCommit: versioned ? undefined : baseCommit,
+          environment,
           changes: [
             {
               op: proposalOp,
               kind: proposalKind,
               id: proposalId.trim(),
               tenantId: tenantId ?? undefined,
-              environment: proposalEnv,
+              environment,
+              expectedRevision: proposalOp === 'create' ? undefined : current?.revision,
               yaml: proposalOp === 'delete' ? undefined : yamlText,
               reason: proposalReason.trim() || undefined
             }
@@ -185,13 +192,14 @@ export default function ManagedConfigManagement({
         body: JSON.stringify({
           planId: planResult.planId,
           digest: planResult.digest,
+          intent: versioned ? (directSave ? 'save' : 'submit') : undefined,
           reason: proposalReason.trim()
         })
       })
       setNotice(
         session.configMode === 'gitops'
           ? `已送出變更申請 ${res.prRef}（狀態：${res.status}），待審核合併與同步程序套用。`
-          : `已送出變更申請（狀態：${res.status}），待獨立審核後套用。`
+          : res.status === 'applied' ? '變更已儲存並生效。' : `已送出變更申請（狀態：${res.status}），待獨立審核後套用。`
       )
       setPlanResult(null)
       setSubTab('changes')
@@ -269,7 +277,9 @@ export default function ManagedConfigManagement({
           <p className="mt-1 text-xs text-[#5a6d82]">
             {session.configMode === 'gitops'
               ? 'Git 保存期望設定，PostgreSQL 保存已套用版本。所有異動皆須預覽、送審、合併並由受控同步程序套用，無直接儲存旁路。'
-              : 'PostgreSQL 保存已套用設定、不可變版本歷史與審核紀錄。核定範圍內可直接儲存，超額或敏感異動須經獨立審核後套用。'}
+              : versioned
+                ? 'PostgreSQL 保存已套用設定、不可變版本歷史與審核紀錄。核定範圍內可直接儲存，超額或敏感異動須經獨立審核後套用。'
+                : '目前使用 legacy 模式，未啟用站內版本審核。'}
           </p>
         </div>
         <button
@@ -420,7 +430,7 @@ export default function ManagedConfigManagement({
       )}
 
       {subTab === 'propose' && canPropose && (
-        <div className="space-y-3 rounded-xl border border-[#dbe3ea] bg-white p-4">
+        <div onChange={() => setPlanResult(null)} className="space-y-3 rounded-xl border border-[#dbe3ea] bg-white p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <label className="flex flex-col gap-1 text-xs">
               <span className="text-[#5a6d82]">動作</span>
@@ -452,6 +462,7 @@ export default function ManagedConfigManagement({
               <span className="text-[#5a6d82]">環境</span>
               <select
                 value={proposalEnv}
+                disabled={proposalKind === 'Team'}
                 onChange={(e) => setProposalEnv(e.target.value as typeof proposalEnv)}
                 className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs"
               >
@@ -512,7 +523,7 @@ export default function ManagedConfigManagement({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#0f62fe] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0353e9] disabled:opacity-50"
             >
               {session.configMode === 'gitops' ? <GitPullRequest size={13} /> : <FileCode2 size={13} />}
-              {session.configMode === 'gitops' ? '送出變更申請（建立 PR）' : '送出變更申請'}
+              {session.configMode === 'gitops' ? '送出變更申請（建立 PR）' : directSave ? '儲存變更（立即生效）' : '送出變更申請'}
             </button>
           </div>
 
@@ -521,7 +532,7 @@ export default function ManagedConfigManagement({
               <div className="font-semibold">
                 計畫摘要：<span className="font-mono">{planResult.digest.slice(0, 12)}</span> ·{' '}
                 <span className={planResult.ok ? 'text-[#146c43]' : 'text-[#b42318]'}>
-                  {planResult.ok ? '驗證通過，可送審' : '存在阻擋項目'}
+                  {planResult.ok ? (directSave ? '驗證通過，可直接儲存' : '驗證通過，可送審') : '存在阻擋項目'}
                 </span>
               </div>
               {planResult.blockingReasons.length > 0 && (

@@ -57,6 +57,7 @@ export type ManagedSession = {
   localAuthzManaged: boolean
   multiTenantEnabled?: boolean
   configMode?: 'legacy' | 'gitops' | 'versioned'
+  tenantRbacMode?: 'legacy_only' | 'dual_intersection' | 'tenant_rbac_only'
   tenants?: TenantOption[]
 }
 

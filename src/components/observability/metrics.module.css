@@ -24,8 +24,8 @@
 .card header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
 .card h2 { font-size:15px; font-weight:700; margin:0; }
 .plotFrame { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; margin-top:12px; }
-.axis { display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; height:170px; font-size:10px; font-variant-numeric:tabular-nums; color:#53697a; }
-.plotViewport { overflow-x:auto; min-width:0; padding-bottom:3px; }
+.axis { display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; height:170px; margin-top:20px; font-size:10px; font-variant-numeric:tabular-nums; color:#53697a; }
+.plotViewport { overflow-x:auto; min-width:0; padding-top:20px; padding-bottom:3px; }
 .plotColumns { display:flex; position:relative; background:linear-gradient(#e3ebf0 1px,transparent 1px) top / 100% 85px; background-repeat:repeat-x; }
 .plotColumns::before,.plotColumns::after { content:""; position:absolute; left:0; right:0; top:85px; border-top:1px solid #e3ebf0; pointer-events:none; }
 .plotColumns::after { top:169px; }

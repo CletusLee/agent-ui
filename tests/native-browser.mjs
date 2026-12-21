@@ -257,7 +257,7 @@ async function checkData() {
       page.getByTitle(id, { exact: true }).first().click()
     )
     await page
-      .getByLabel('Trace 詳情')
+      .getByLabel('Trace details')
       .getByText(id, { exact: true })
       .first()
       .waitFor()

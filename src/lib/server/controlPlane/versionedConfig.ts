@@ -113,8 +113,8 @@ export function classifyVersionedPlanRisk(params: {
           role: 'platform_reviewer',
           minCount: 1,
           description: item.op === 'delete'
-            ? '移除租戶須獨立平台審核並附相依清單與資料保留計畫。'
-            : '新增租戶須獨立平台審核。'
+            ? 'Removing a tenant requires independent platform review, a dependency list and a retention plan.'
+            : 'Creating a tenant requires independent platform review.'
         })
         continue
       }
@@ -129,7 +129,7 @@ export function classifyVersionedPlanRisk(params: {
           rule: 'tenant_sensitive_update',
           role: 'platform_reviewer',
           minCount: 1,
-          description: `變更租戶欄位（${nonTrivialFields.join(', ')}）須獨立平台審核。`
+          description: `Changes to tenant fields (${nonTrivialFields.join(', ')}) require independent platform review.`
         })
       }
 
@@ -140,7 +140,7 @@ export function classifyVersionedPlanRisk(params: {
           blocking.push({
             code: 'invalid_quota_value',
             path: `${item.key}.spec.quota.maxConcurrentRuns`,
-            message: '並行配額不得為空，且必須為正整數。'
+            message: 'Enter a positive integer for the concurrency quota.'
           })
           continue
         }
@@ -149,7 +149,7 @@ export function classifyVersionedPlanRisk(params: {
           blocking.push({
             code: 'invalid_quota_value',
             path: `${item.key}.spec.quota.maxConcurrentRuns`,
-            message: '並行配額必須為大於或等於 1 的正整數。'
+            message: 'The concurrency quota must be an integer of at least 1.'
           })
           continue
         }
@@ -157,7 +157,7 @@ export function classifyVersionedPlanRisk(params: {
           blocking.push({
             code: 'quota_exceeds_hard_limit',
             path: `${item.key}.spec.quota.maxConcurrentRuns`,
-            message: `並行配額 ${num} 超過系統硬上限 ${limits.hardMaxConcurrentRuns}，無法申請。`
+            message: `Concurrency quota ${num} exceeds the hard limit of ${limits.hardMaxConcurrentRuns}. Request blocked.`
           })
           continue
         }
@@ -167,7 +167,7 @@ export function classifyVersionedPlanRisk(params: {
             rule: 'quota_exceeds_approved',
             role: 'platform_reviewer',
             minCount: 1,
-            description: `並行配額 ${num} 超過核定額度 ${limits.approvedMaxConcurrentRuns}（硬上限 ${limits.hardMaxConcurrentRuns}），須獨立平台審核。`
+            description: `Concurrency quota ${num} exceeds the approved limit of ${limits.approvedMaxConcurrentRuns} (hard limit ${limits.hardMaxConcurrentRuns}). Independent platform review required.`
           })
         }
       }

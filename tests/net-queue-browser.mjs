@@ -61,10 +61,10 @@ try {
   assert.equal(requests.filter((p) => p === '/queue/jobs').length, 0)
   await nav('Control Plane').click()
   await page.getByText('Operations', { exact: true }).first().click()
-  await page.getByText('此連線尚未啟用 Durable Queue').first().waitFor()
+  await page.getByText('Durable Queue is disabled for this connection').first().waitFor()
   assert.equal(requests.filter((p) => p === '/queue/stats').length, 1)
   queueEnabled = true
-  await page.getByRole('button', { name: '重新檢查' }).first().click()
+  await page.getByRole('button', { name: 'Recheck' }).first().click()
   await page.getByText('0 queued', { exact: false }).first().waitFor()
   assert.equal(requests.filter((p) => p === '/queue/stats').length, 2)
   assert.equal(requests.filter((p) => p === '/queue/jobs').length, 0)
@@ -86,9 +86,9 @@ try {
   jobsForbidden = false
   jobsMissing = true
   await page.getByRole('button', { name: 'View jobs' }).click()
-  await page.getByText('此連線尚未啟用 Durable Queue').first().waitFor()
+  await page.getByText('Durable Queue is disabled for this connection').first().waitFor()
   jobsMissing = false
-  await page.getByRole('button', { name: '重新檢查' }).first().click()
+  await page.getByRole('button', { name: 'Recheck' }).first().click()
   await page.getByText('0 queued', { exact: false }).first().waitFor()
   assert.deepEqual(external, [])
   console.log('PASS Queue degradation, re-check, sparse counts, lazy jobs, 403 and transient 503 recovery')

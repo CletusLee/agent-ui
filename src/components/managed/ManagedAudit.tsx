@@ -41,7 +41,7 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
           return
         }
         setState('error')
-        setErrorText('稽核查詢來源暫時無法讀取，請稍後重試。')
+        setErrorText('Audit data is temporarily unavailable. Try again later.')
       }
     },
     [onSessionExpired]
@@ -55,11 +55,11 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">操作紀錄</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Audit Log</h1>
           <p className="mt-1 text-sm text-[#5a6d82]">
             {isPlatformAdmin
-              ? '平台範圍的去敏結構化事件 · 最新在前'
-              : '僅顯示你所管理團隊範圍的事件 · 最新在前'}
+              ? 'Redacted platform events · Newest first'
+              : 'Events for teams you manage · Newest first'}
           </p>
         </div>
         <button
@@ -68,21 +68,21 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
           className="inline-flex items-center gap-1.5 rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-sm font-medium hover:bg-[#f2f5f9]"
         >
           <RefreshCw size={14} />
-          重新整理
+          Refresh
         </button>
       </div>
 
       {state === 'loading' && (
         <div role="status" className="rounded-xl border border-[#dbe3ea] bg-white p-6 text-sm text-[#5a6d82]">
-          載入操作紀錄中…
+          Loading audit log…
         </div>
       )}
 
       {state === 'not_configured' && (
         <section className="rounded-xl border border-[#dbe3ea] bg-white p-6">
-          <h2 className="text-base font-semibold">稽核查詢來源未設定</h2>
+          <h2 className="text-base font-semibold">Audit queries are disabled</h2>
           <p className="mt-2 text-sm text-[#5a6d82]">
-            目前部署預設將去敏結構化稽核事件輸出至標準輸出（stdout），供既有的 ELK／Loki 等日誌平台收集，未啟用內建查詢資料庫。這不代表系統沒有稽核事件。
+            This deployment writes redacted audit events to stdout for log collectors such as ELK or Loki. The built-in query database is disabled. Events are still logged.
           </p>
         </section>
       )}
@@ -95,7 +95,7 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
             onClick={() => void load()}
             className="mt-3 rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-xs font-semibold text-[#172536]"
           >
-            重試
+            Retry
           </button>
         </section>
       )}
@@ -103,25 +103,25 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
       {state === 'ready' && (
         <section className="overflow-hidden rounded-xl border border-[#dbe3ea] bg-white">
           {items.length === 0 ? (
-            <div className="p-6 text-sm text-[#5a6d82]">目前授權範圍內尚無稽核事件紀錄。</div>
+            <div className="p-6 text-sm text-[#5a6d82]">No audit events in your scope.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#dbe3ea] bg-[#f6f8fb] text-[#5a6d82]">
-                    <th className="px-4 py-2.5 font-semibold">時間</th>
-                    <th className="px-4 py-2.5 font-semibold">操作者</th>
-                    <th className="px-4 py-2.5 font-semibold">動作</th>
-                    <th className="px-4 py-2.5 font-semibold">資源</th>
-                    <th className="px-4 py-2.5 font-semibold">結果</th>
-                    <th className="px-4 py-2.5 font-semibold">追查 ID</th>
+                    <th className="px-4 py-2.5 font-semibold">Time</th>
+                    <th className="px-4 py-2.5 font-semibold">Actor</th>
+                    <th className="px-4 py-2.5 font-semibold">Action</th>
+                    <th className="px-4 py-2.5 font-semibold">Resource</th>
+                    <th className="px-4 py-2.5 font-semibold">Result</th>
+                    <th className="px-4 py-2.5 font-semibold">Request ID</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((ev) => (
                     <tr key={ev.id} className="border-b border-[#eaf0f5] last:border-b-0">
                       <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[#36495e]">
-                        {new Date(ev.timestamp).toLocaleString('zh-TW', { hour12: false })}
+                        {new Date(ev.timestamp).toLocaleString('en-US', { hour12: false })}
                       </td>
                       <td className="px-4 py-2.5 font-medium">{ev.actorName || ev.actorId}</td>
                       <td className="px-4 py-2.5 font-mono">{ev.action}</td>
@@ -156,7 +156,7 @@ export default function ManagedAudit({ isPlatformAdmin, onSessionExpired }: Prop
                 onClick={() => void load(nextCursor, true)}
                 className="rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-xs font-semibold hover:bg-[#f2f5f9]"
               >
-                載入更多
+                Load more
               </button>
             </div>
           )}

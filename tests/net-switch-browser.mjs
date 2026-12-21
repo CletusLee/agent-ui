@@ -53,7 +53,7 @@ try {
   await nav('Control Plane').click()
   await page.getByText('Operations', { exact: true }).first().click()
   await page.getByText('7 queued', { exact: false }).first().waitFor()
-  assert.equal(await page.getByText('此連線尚未啟用 Durable Queue').count(), 0)
+  assert.equal(await page.getByText('Durable Queue is disabled for this connection').count(), 0)
   assert(oldQueueRequests >= 1)
   assert(newQueueRequests >= 1)
   console.log('PASS late Queue response cannot overwrite the new connection')

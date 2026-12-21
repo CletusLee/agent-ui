@@ -162,9 +162,9 @@ export async function runRuntimeThreeStepCheck(
       health: 'error',
       version: null,
       checks: [
-        { step: 'health', state: 'skipped', reason: '核准的目的地設定不存在。' },
-        { step: 'info', state: 'skipped', reason: '未執行。' },
-        { step: 'config', state: 'skipped', reason: '未執行。' }
+        { step: 'health', state: 'skipped', reason: 'Approved destination missing.' },
+        { step: 'info', state: 'skipped', reason: 'Skipped.' },
+        { step: 'config', state: 'skipped', reason: 'Skipped.' }
       ]
     }
   }
@@ -178,9 +178,9 @@ export async function runRuntimeThreeStepCheck(
       health: 'missing_credential',
       version: null,
       checks: [
-        { step: 'health', state: 'skipped', reason: '缺少有效的上游服務憑證，未發送上游請求。' },
-        { step: 'info', state: 'skipped', reason: '缺少憑證，已略過。' },
-        { step: 'config', state: 'skipped', reason: '缺少憑證，已略過。' }
+        { step: 'health', state: 'skipped', reason: 'No valid service credentials. No upstream request sent.' },
+        { step: 'info', state: 'skipped', reason: 'Skipped due to missing credentials.' },
+        { step: 'config', state: 'skipped', reason: 'Skipped due to missing credentials.' }
       ]
     }
   }
@@ -198,11 +198,11 @@ export async function runRuntimeThreeStepCheck(
       signal: AbortSignal.timeout(8000)
     })
     if (res.ok) {
-      checks.push({ step: 'health', state: 'ok', httpStatus: res.status, reason: '健康檢查通過。' })
+      checks.push({ step: 'health', state: 'ok', httpStatus: res.status, reason: 'Health check passed.' })
     } else {
-      checks.push({ step: 'health', state: 'failed', httpStatus: res.status, reason: `健康檢查失敗（HTTP ${res.status}）。` })
-      checks.push({ step: 'info', state: 'skipped', reason: '健康檢查未通過，已略過。' })
-      checks.push({ step: 'config', state: 'skipped', reason: '健康檢查未通過，已略過。' })
+      checks.push({ step: 'health', state: 'failed', httpStatus: res.status, reason: `Health check failed (HTTP ${res.status}).` })
+      checks.push({ step: 'info', state: 'skipped', reason: 'Skipped after failed health check.' })
+      checks.push({ step: 'config', state: 'skipped', reason: 'Skipped after failed health check.' })
       return {
         runtimeId: runtime.id,
         revision: runtime.revision,
@@ -213,9 +213,9 @@ export async function runRuntimeThreeStepCheck(
       }
     }
   } catch {
-    checks.push({ step: 'health', state: 'failed', reason: '無法連線至上游主機。' })
-    checks.push({ step: 'info', state: 'skipped', reason: '主機無法連線，已略過。' })
-    checks.push({ step: 'config', state: 'skipped', reason: '主機無法連線，已略過。' })
+    checks.push({ step: 'health', state: 'failed', reason: 'Cannot reach upstream host.' })
+    checks.push({ step: 'info', state: 'skipped', reason: 'Skipped because the host is unreachable.' })
+    checks.push({ step: 'config', state: 'skipped', reason: 'Skipped because the host is unreachable.' })
     return {
       runtimeId: runtime.id,
       revision: runtime.revision,
@@ -248,18 +248,18 @@ export async function runRuntimeThreeStepCheck(
         step: 'info',
         state: v ? 'ok' : 'unknown',
         httpStatus: res.status,
-        reason: v ? `AgentOS ${v}` : '版本未知（/info 未回傳版本欄位）。'
+        reason: v ? `AgentOS ${v}` : 'Unknown version. The /info response omitted the version.'
       })
     } else {
       checks.push({
         step: 'info',
         state: 'unknown',
         httpStatus: res.status,
-        reason: `無法讀取版本資訊（HTTP ${res.status}）。`
+        reason: `Could not read version (HTTP ${res.status}).`
       })
     }
   } catch {
-    checks.push({ step: 'info', state: 'unknown', reason: '版本資訊讀取失敗。' })
+    checks.push({ step: 'info', state: 'unknown', reason: 'Could not read version.' })
   }
 
   // Step 3: /config (requires credential if configured; ONLY /config ok counts as available!)
@@ -278,7 +278,7 @@ export async function runRuntimeThreeStepCheck(
         step: 'config',
         state: 'unauthorized',
         httpStatus: res.status,
-        reason: '上游拒絕此服務憑證（未授權）。'
+        reason: 'Upstream rejected the service credentials.'
       })
       return {
         runtimeId: runtime.id,
@@ -294,7 +294,7 @@ export async function runRuntimeThreeStepCheck(
         step: 'config',
         state: 'failed',
         httpStatus: res.status,
-        reason: `設定讀取失敗（HTTP ${res.status}）。`
+        reason: `Could not read configuration (HTTP ${res.status}).`
       })
       return {
         runtimeId: runtime.id,
@@ -305,7 +305,7 @@ export async function runRuntimeThreeStepCheck(
         checks
       }
     }
-    checks.push({ step: 'config', state: 'ok', httpStatus: res.status, reason: '設定讀取成功。' })
+    checks.push({ step: 'config', state: 'ok', httpStatus: res.status, reason: 'Configuration loaded.' })
     return {
       runtimeId: runtime.id,
       revision: runtime.revision,
@@ -315,7 +315,7 @@ export async function runRuntimeThreeStepCheck(
       checks
     }
   } catch {
-    checks.push({ step: 'config', state: 'failed', reason: '設定讀取逾時或連線中斷。' })
+    checks.push({ step: 'config', state: 'failed', reason: 'Configuration request timed out or lost connection.' })
     return {
       runtimeId: runtime.id,
       revision: runtime.revision,

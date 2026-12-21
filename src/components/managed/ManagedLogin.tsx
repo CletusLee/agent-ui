@@ -40,17 +40,17 @@ export default function ManagedLogin({
       if (err instanceof ManagedApiError) {
         if (err.status === 429) {
           setRetryAfter(err.retryAfterSec ?? 60)
-          setErrorMsg('嘗試登入次數過多，請稍後再試。')
+          setErrorMsg('Too many sign-in attempts. Try again later.')
         } else if (err.status === 503) {
-          setErrorMsg('核心認證服務暫時無法使用，請稍後重試。')
+          setErrorMsg('Authentication is temporarily unavailable. Try again later.')
         } else if (err.code === 'local_login_disabled') {
-          setErrorMsg('本機帳號登入已停用，請使用企業單一登入。')
+          setErrorMsg('Local sign-in is disabled. Use enterprise SSO.')
         } else {
           // MGD-04: Generic invalid credentials error (never reveals whether username exists).
-          setErrorMsg('帳號或密碼無效，請重新確認。')
+          setErrorMsg('Invalid username or password. Try again.')
         }
       } else {
-        setErrorMsg('無法連線至認證服務，請稍後重試。')
+        setErrorMsg('Cannot reach the authentication service. Try again later.')
       }
     } finally {
       setSubmitting(false)
@@ -72,16 +72,16 @@ export default function ManagedLogin({
           Managed Control Plane
         </p>
         <h1 id="managed-login-title" className="mt-1 text-2xl font-bold tracking-tight">
-          登入團隊工作區
+          Sign in to your workspace
         </h1>
         <p className="mt-1 text-sm text-[#5a6d82]">
-          驗證身分後只顯示你獲授權的 AgentOS 連線與管理功能。
+          Sign in to see your authorized AgentOS connections and management tools.
         </p>
 
         {serviceUnavailable ? (
           <div className="mt-5 space-y-4">
             <div role="alert" className="rounded-lg border border-[#ebb7b9] bg-[#fdeceb] p-3 text-sm text-[#8c2228]">
-              核心服務暫時無法使用，管理功能已鎖定。請待服務恢復後重試。
+              Core services are unavailable. Management is locked until they recover.
             </div>
             <button
               type="button"
@@ -89,13 +89,13 @@ export default function ManagedLogin({
               className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#224fc4] px-4 py-2 text-sm font-medium text-white hover:bg-[#1c41a8]"
             >
               <RefreshCw size={15} />
-              重新檢查服務狀態
+              Check service status again
             </button>
           </div>
         ) : localEnabled ? (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <label className="block space-y-1 text-sm font-semibold">
-              <span>帳號</span>
+              <span>Username</span>
               <input
                 type="text"
                 name="username"
@@ -104,11 +104,11 @@ export default function ManagedLogin({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="h-10 w-full rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal text-[#172536] focus:border-[#224fc4] focus:outline-none"
-                placeholder="輸入帳號名稱"
+                placeholder="Enter your username"
               />
             </label>
             <label className="block space-y-1 text-sm font-semibold">
-              <span>密碼</span>
+              <span>Password</span>
               <input
                 type="password"
                 name="password"
@@ -117,14 +117,14 @@ export default function ManagedLogin({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-10 w-full rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal text-[#172536] focus:border-[#224fc4] focus:outline-none"
-                placeholder="輸入密碼"
+                placeholder="Enter your password"
               />
             </label>
 
             {errorMsg && (
               <div role="alert" className="rounded-lg border border-[#ebb7b9] bg-[#fdeceb] p-3 text-sm text-[#8c2228]">
                 {errorMsg}
-                {retryAfter ? `（約 ${retryAfter} 秒後可重試）` : ''}
+                {retryAfter ? `(retry in about ${retryAfter} seconds)` : ''}
               </div>
             )}
 
@@ -133,23 +133,23 @@ export default function ManagedLogin({
               disabled={submitting}
               className="inline-flex h-10 w-full items-center justify-center rounded-md bg-[#224fc4] px-4 text-sm font-semibold text-white hover:bg-[#1c41a8] disabled:opacity-50"
             >
-              {submitting ? '登入中…' : '登入'}
+              {submitting ? 'Signing in…' : 'Sign in'}
             </button>
             <p className="text-xs text-[#5a6d82]">
-              {loginConfig?.label ?? 'PostgreSQL 本機認證'} · 工作階段由伺服器管理。
+              {loginConfig?.label ?? 'Local PostgreSQL authentication'} · Sessions are managed by the server.
             </p>
           </form>
         ) : (
           <div className="mt-5 space-y-4">
             <p className="text-sm text-[#36495e]">
-              此部署已設定由公司身分提供者驗證，本機帳號密碼登入已停用。
+              Your organization manages authentication. Local password sign-in is disabled.
             </p>
             {loginConfig?.ssoLoginUrl && (
               <a
                 href={loginConfig.ssoLoginUrl}
                 className="inline-flex h-10 w-full items-center justify-center rounded-md bg-[#224fc4] px-4 text-sm font-semibold text-white hover:bg-[#1c41a8]"
               >
-                以公司 SSO 登入
+                Sign in with SSO
               </a>
             )}
             <p className="text-xs text-[#5a6d82]">{loginConfig?.label}</p>

@@ -5,7 +5,7 @@ This project is a substantially extended fork of [Agno's original Agent UI](http
 Beyond chatting with agents and teams, this release functions as a **multi-instance AgentOS Control Plane and observability console**. From a single Next.js deployment you can switch across unmodified **Agno 3.2.1** and **Agno 2.9.0** runtimes, monitor a fleet of AgentOS instances, inspect workflows, diagnose failed runs, diff configurations across environments, and—when required—enable the **Managed Control Plane** backed by **PostgreSQL** and **HashiCorp Vault** (RBAC, centralized runtime allowlists, credential-isolated proxying, multi-tenancy, and versioned configuration).
 
 > **Quick Navigation**<br>
-> [Positioning vs. Upstream](#positioning-vs-upstream-agno-agiagent-ui) · [Choosing a Mode](#choosing-the-right-deployment-mode) · [Architecture Diagrams](#architecture-diagrams) · [Configuration Guide](#configuration-guide-4-layers) · [Copy-Paste Examples](#configuration-examples) · [Tenant Management](#tenant-management) · [Operations & Features](#features--screenshots) · [Troubleshooting](#troubleshooting) · [License](#license)
+> [Positioning vs. Upstream](#positioning-vs-upstream-agno-agiagent-ui) · [Choosing a Mode](#choosing-the-right-deployment-mode) · [Architecture Diagrams](#architecture-diagrams) · [Configuration Guide](#configuration-guide-4-layers) · [Copy-Paste Examples](#configuration-examples) · [Tenant Management](#tenant-management) · [Shared agent example](#department-owned-agentos-instances-and-shared-agents) · [Operations & Features](#features--screenshots) · [Troubleshooting](#troubleshooting) · [License](#license)
 
 ![Two local profiles in Control Plane with Local B active and Local A available](docs/screenshots/example-connections.png)
 
@@ -41,12 +41,12 @@ Upstream `agno-agi/agent-ui` is a **lightweight, single-endpoint chat interface*
 ```mermaid
 flowchart TD
     Start["Starting with Agent UI"] --> Q1{"Do you have a running AgentOS instance?"}
-    Q1 -->|No, just evaluating the UI| Mock["Mock Mode\nyarn dev:mock\n(no backend, synthetic data)"]
+    Q1 -->|No, just evaluating the UI| Mock["Mock Mode<br/>yarn dev:mock<br/>(no backend, synthetic data)"]
     Q1 -->|Yes| Q2{"Need multi-user login, RBAC, or centralized token custody?"}
-    Q2 -->|No - individual or local use| Direct["Direct Mode (default)\nCONTROL_PLANE_MODE=direct\n(zero DB, zero Vault)"]
+    Q2 -->|No - individual or local use| Direct["Direct Mode (default)<br/>CONTROL_PLANE_MODE=direct<br/>(zero DB, zero Vault)"]
     Q2 -->|Yes| Q3{"Is this production or subject to secret-rotation policy?"}
-    Q3 -->|No - dev / staging evaluation| ManagedDB["Managed + Static PostgreSQL\nCONTROL_PLANE_MODE=managed\n+ CONTROL_PLANE_DATABASE_URL"]
-    Q3 -->|Yes - enterprise production| ManagedVault["Managed + PostgreSQL + Vault\nCONTROL_PLANE_MODE=managed\n+ VAULT_ADDR AppRole"]
+    Q3 -->|No - dev / staging evaluation| ManagedDB["Managed + Static PostgreSQL<br/>CONTROL_PLANE_MODE=managed<br/>+ CONTROL_PLANE_DATABASE_URL"]
+    Q3 -->|Yes - enterprise production| ManagedVault["Managed + PostgreSQL + Vault<br/>CONTROL_PLANE_MODE=managed<br/>+ VAULT_ADDR AppRole"]
 ```
 
 | Profile | Best For | Required Infrastructure | Login Wall | AgentOS Token Custody |
@@ -67,24 +67,24 @@ In `direct` mode, every `/api/control-plane/v1/*` route returns `404`. The brows
 ```mermaid
 flowchart LR
     subgraph Browser["Client Browser Zone"]
-        UI["Agent UI SPA\n10 Workspaces + Control Plane\nTokens held in memory only"]
+        UI["Agent UI SPA<br/>10 Workspaces + Control Plane<br/>Tokens held in memory only"]
     end
 
     subgraph NextServer["Next.js Server (Stateless)"]
         Static["Static Assets / SSR"]
-        CP404["/api/control-plane/v1/*\nAlways returns 404"]
-        ProvAPI["Optional: /api/providers/*\nLangfuse / Git / Jira / Manifest"]
+        CP404["/api/control-plane/v1/*<br/>Always returns 404"]
+        ProvAPI["Optional: /api/providers/*<br/>Langfuse / Git / Jira / Manifest"]
     end
 
     subgraph Runtimes["Target AgentOS Runtimes (User-Managed)"]
-        A1["AgentOS A\nAgno 3.2.1"]
-        A2["AgentOS B\nAgno 2.9.0"]
+        A1["AgentOS A<br/>Agno 3.2.1"]
+        A2["AgentOS B<br/>Agno 2.9.0"]
     end
 
-    Ext["Optional External APIs\nLangfuse v3 / GitHub / GitLab / Jira"]
+    Ext["Optional External APIs<br/>Langfuse v3 / GitHub / GitLab / Jira"]
 
     UI -->|Load app| Static
-    UI -->|Direct REST / SSE\nCORS required| A1
+    UI -->|Direct REST / SSE<br/>CORS required| A1
     UI -->|Switch & connect directly| A2
     UI -.->|Optional metadata fetch| ProvAPI
     ProvAPI -.->|Server-side secrets| Ext
@@ -97,25 +97,25 @@ In `managed` mode, **browsers never receive AgentOS tokens and never connect dir
 ```mermaid
 flowchart TB
     subgraph External["External / Browser Zone"]
-        Browser["User Browser\nHttpOnly SameSite=Lax Cookie + CSRF"]
+        Browser["User Browser<br/>HttpOnly SameSite=Lax Cookie + CSRF"]
     end
 
     subgraph AppZone["Control Plane App Zone (Next.js Server, CONTROL_PLANE_MODE=managed)"]
-        Auth["Auth & Sessions\nArgon2id / Rate Limit / CSRF"]
-        RBAC["RBAC & Multi-Tenant Policy\n5 Roles / 12 Default-Deny Actions"]
-        Proxy["Managed Proxy\n/api/control-plane/v1/runtimes/:id/agentos/*\nAllowlist + Redaction"]
-        Fleet["Fleet Aggregator\nConcurrency cap 6 / 5s timeout / 20s TTL"]
-        CfgMod["Config Management\nlegacy / versioned / gitops"]
+        Auth["Auth & Sessions<br/>Argon2id / Rate Limit / CSRF"]
+        RBAC["RBAC & Multi-Tenant Policy<br/>5 Roles / 12 Default-Deny Actions"]
+        Proxy["Managed Proxy<br/>/api/control-plane/v1/runtimes/:id/agentos/*<br/>Allowlist + Redaction"]
+        Fleet["Fleet Aggregator<br/>Concurrency cap 6 / 5s timeout / 20s TTL"]
+        CfgMod["Config Management<br/>legacy / versioned / gitops"]
     end
 
     subgraph DataZone["Internal Data & Secrets Zone (cp-net)"]
         subgraph Vault["HashiCorp Vault (:8200, Non-Root)"]
-            AppRole["AppRole Auth\nrole_id / secret_id"]
-            DBEngine["Database Secrets Engine\nDynamic Short-Lived Leases"]
-            KV["KV v2 Secrets Engine\nUpstream AgentOS Tokens"]
+            AppRole["AppRole Auth<br/>role_id / secret_id"]
+            DBEngine["Database Secrets Engine<br/>Dynamic Short-Lived Leases"]
+            KV["KV v2 Secrets Engine<br/>Upstream AgentOS Tokens"]
         end
         subgraph PG["PostgreSQL (:5432, agent_control_plane)"]
-            Tables["Schema (migrations 0001-0006)\ncp_users / cp_sessions / cp_teams\nrole_bindings / runtime_registry\ntenants / versioned_config / audit_events"]
+            Tables["Schema (migrations 0001-0006)<br/>cp_users / cp_sessions / cp_teams<br/>role_bindings / runtime_registry<br/>tenants / versioned_config / audit_events"]
         end
     end
 
@@ -131,7 +131,7 @@ flowchart TB
     RBAC --> Fleet
     RBAC --> CfgMod
 
-    Auth <-->|SQL (cp_app lease)| Tables
+    Auth <-->|"SQL (cp_app lease)"| Tables
     RBAC <-->|Batch authz queries| Tables
     CfgMod <-->|Revisions & approvals| Tables
 
@@ -140,9 +140,9 @@ flowchart TB
     Proxy -->|3. On-demand KV read| KV
     DBEngine -.->|Create & revoke dynamic roles| PG
 
-    Proxy -->|Forward with Vault token| R1
-    Proxy -->|Forward with Vault token| R2
-    Proxy -->|Forward with Vault token| R3
+    Proxy -->|Forward with AgentOS token| R1
+    Proxy -->|Forward with AgentOS token| R2
+    Proxy -->|Forward with AgentOS token| R3
     Fleet -->|Bounded /health probes| R1
     Fleet -->|Bounded /health probes| R2
     Fleet -->|Bounded /health probes| R3
@@ -180,7 +180,7 @@ sequenceDiagram
         DB-->>UI: Authorized
         UI->>Vault: GET /v1/{kvMount}/data/{vaultKvPath}
         Vault-->>UI: AgentOS API token (kept server-side only)
-        UI->>AOS: Forward request with Authorization: Bearer <token>
+        UI->>AOS: Forward request with Authorization: Bearer AgentOS-token
         alt Upstream returns 401
             AOS-->>UI: 401 Unauthorized
             UI-->>User: Isolated runtime 401 (user stays logged in)
@@ -455,7 +455,7 @@ For a migration, test `dual_intersection` first. Run `GET /api/control-plane/v1/
 
 ## Tenant Management
 
-Use **[Control Plane → 租戶與服務](http://localhost:3000/?view=control&control_tab=tenants-services)** to manage tenants on a local Managed server. The walkthrough uses the built-in `versioned` review workflow. With `gitops`, use your external review and sync process. Multi-tenancy controls request scope independently of either workflow.
+Use **[Control Plane → Tenants & Services](http://localhost:3000/?view=control&control_tab=tenants-services)** to manage tenants on a local Managed server. The walkthrough uses the built-in `versioned` review workflow. With `gitops`, use your external review and sync process. Multi-tenancy controls request scope independently of either workflow.
 
 ### How access works
 
@@ -473,7 +473,7 @@ Membership puts Factory in the tenant selector. Roles determine what the user ca
 
 ### Create the first tenant
 
-Prepare two distinct Platform Admins for independent review. If you have only the bootstrap administrator and use local accounts, provision the second administrator in **帳號與權限 → 新增帳號** while still in `legacy`. Select the Platform Admin role at platform scope. Once `versioned` is active, creating a local account creates the identity only. Direct team, role and runtime writes are blocked.
+Prepare two distinct Platform Admins for independent review. If you have only the bootstrap administrator and use local accounts, provision the second administrator in **Accounts & Permissions → Add account** while still in `legacy`. Select the Platform Admin role at platform scope. Once `versioned` is active, creating a local account creates the identity only. Direct team, role and runtime writes are blocked.
 
 ```mermaid
 sequenceDiagram
@@ -490,21 +490,59 @@ sequenceDiagram
     end
 ```
 
-1. Open **租戶設定 → ＋ 新增租戶**. A Platform Admin without memberships can start at platform scope.
+1. Open **Tenant Settings → + Add tenant**. A Platform Admin without memberships can start at platform scope.
 2. Enter a unique ID such as `factory`, display name **Factory**, org unit `org-factory`, isolation mode `dedicated_schema` and concurrency limit **10**. The form includes DEV, UAT and PROD.
-3. Enter a reason, preview the changes and select **確認送審**. The applicant cannot approve their own request.
-4. The other administrator opens **變更中心 → 平台層 → 待我審核** and selects **核准**. Check for `applied`. The new tenant starts with no members or subscriptions. Arrange physical schema or database provisioning separately.
+3. Enter a reason, preview the changes and select **Submit for review**. The applicant cannot approve their own request.
+4. The other administrator opens **Change Center → Platform → Awaiting my review** and selects **Approve**. Check for `applied`. The new tenant starts with no members or subscriptions. Arrange physical schema or database provisioning separately.
 
 ### Grant access and connect an existing runtime
 
 | Task | Where to act | What to verify |
 | --- | --- | --- |
 | Make the tenant selectable | Have the deployment administrator map the account to the tenant in `cp_tenant_members`. Role proposals do not create this mapping. | Sign in again. One tenant appears as a label. Multiple tenants appear in a selector. |
-| Delegate administration | In **成員與角色**, use **單一有效租戶綁定** to select the account, Tenant Admin and all tenant environments. Enter a reason, preview and select **送出獨立審核**. | A different Platform Admin with access to the tenant selects **核准並套用** under **角色變更審核紀錄** on the same page. |
-| Map a legacy runtime | During migration, map the owning team, runtime and existing role bindings to the same tenant. Preserve endpoint and credential references. Editing the runtime name cannot change ownership. | Select **Factory → AgentOS 管理 → DEV**. Check for **TEST**, its owning team and its health. |
-| Manage the quota | Open **租戶設定** and compare the proposed limit with the approved limit and hard ceiling. | Within the approved limit, save directly. Above it, submit for review. Values above the ceiling are blocked. |
+| Delegate administration | In **Members & Roles**, select the account, Tenant Admin and all tenant environments. Enter a reason, preview and select **Submit for independent review**. | A different Platform Admin with access to the tenant selects **Approve and apply** under **Role change history** on the same page. |
+| Map a legacy runtime | During migration, map the owning team, runtime and existing role bindings to the same tenant. Preserve endpoint and credential references. Editing the runtime name cannot change ownership. | Select **Factory → AgentOS Management → DEV**. Check for **TEST**, its owning team and its health. |
+| Manage the quota | Open **Tenant Settings** and compare the proposed limit with the approved limit and hard ceiling. | Within the approved limit, save directly. Above it, submit for review. Values above the ceiling are blocked. |
 
 If a Tenant Admin cannot open the member list in `legacy_only` or `dual_intersection`, check full team delegation across the tenant. In this example, Lead-Developer keeps the original Developer binding and has an additional all-environment Team Admin binding for the owning team. A Platform Admin who needs to see Factory in the selector also needs membership. Platform administration alone does not grant permission to run workloads.
+
+### Department-owned AgentOS instances and shared agents
+
+Payments and Insurance each manage their own release workflow. Both need to know which services a code change could affect. Give **each independently managed department its own tenant**. Technology Services can then maintain one impact analysis agent and publish it to both departments. Neither consumer needs administrative access to the provider’s AgentOS instance or its credentials.
+
+This UAT example uses illustrative names and limits. Solid arrows show ownership and publication. Dashed arrows show subscriptions.
+
+```mermaid
+flowchart TB
+    subgraph Pay["Payments · payment-dev"]
+        P["Payments team"] --> PR["AgentOS · pay-uat"]
+        PR --> PS["Payments release<br/>software-delivery / impact"]
+    end
+    subgraph Ins["Insurance · insurance"]
+        I["Insurance team"] --> IR["AgentOS · ins-uat"]
+        IR --> IS["Policy system release<br/>policy-release / impact"]
+    end
+    subgraph Tech["Technology Services · technology-services"]
+        T["Platform tools team"] --> TR["AgentOS · tech-uat"]
+        TR --> A["Impact analysis agent"]
+        A -->|Publishes| S["Shared capability · impact-analysis-v1<br/>Contract v1 · UAT"]
+    end
+    PS -.->|Subscription A| S
+    IS -.->|Subscription B| S
+```
+
+1. **Delegate administration.** Create the three tenants as described above. Assign each department’s team, runtime and role bindings to its tenant. Tenant Admins manage membership. Grant runtime permissions separately under the active RBAC policy. In `legacy_only`, assign Team Admin to each department’s administrator and Developer to users who need to start runs.
+2. **Publish the agent.** Technology Services creates a `SharedService` named `impact-analysis-v1` with its owning team, runtime `tech-uat` and `component.kind: agent`. Set `visibility` to `listed` and include `payment-dev` and `insurance` in `allowedTenantIds`. Contract `v1` accepts a repository ID and changed file paths and returns a list of affected services. The provider can inspect subscriptions under **Tenants & Services → Capability Access → Provide (Publications)**.
+3. **Subscribe from each department.** Select the consumer tenant and open **Capability Access → Use (Catalog)**. Select `impact-analysis-v1` and choose **Request access**. Each `ServiceSubscription` grants `invoke` for one workflow step. Enter the settings below and an expiration date. Preview the request, submit it for review and verify that both sides have approved it and the change is applied.
+
+| Subscription | Consumer runtime | Workflow ID | Step ID | Concurrency limit | Timeout |
+| --- | --- | --- | --- | --- | --- |
+| A · Payments | `pay-uat` | `software-delivery` | `impact` | 5 | 30 seconds |
+| B · Insurance | `ins-uat` | `policy-release` | `impact` | 2 | 60 seconds |
+
+If Insurance stops using the agent, Technology Services can revoke subscription B while keeping A active. For production, publish and subscribe separately in PROD.
+
+> **Execution status** — The control plane manages publications, subscriptions and permissions. Even with an active subscription, [workflow preflight](src/lib/server/controlPlane/hybridExecution.ts) returns `workflow_definition_unverified` and `canStart: false`. Before either workflow can invoke the shared agent, the system must load a trusted workflow definition and verify cross-tenant execution and data isolation.
 
 ---
 
@@ -512,11 +550,13 @@ If a Tenant Admin cannot open the member list in `legacy_only` or `dual_intersec
 
 ### Managed Control Plane (Enterprise Mode)
 
-#### Login
+These screenshots use simulated accounts, runtimes and service responses.
+
+#### Sign in
 ![Managed Control Plane login screen](docs/screenshots/managed/managed-login.png)
 
 #### Multi-AgentOS Management (3.2.1 & 2.9.0)
-![Control Plane AgentOS Management showing Factory DEV 3.2.1 and Native UAT 2.9.0](docs/screenshots/managed/managed-fleet.png)
+![AgentOS Management showing status cards for multiple teams](docs/screenshots/managed/managed-fleet.png)
 
 *Selecting a runtime routes all 9 workspaces through the Managed RBAC proxy using Vault-managed credentials.*
 
@@ -531,7 +571,7 @@ If a Tenant Admin cannot open the member list in `legacy_only` or `dual_intersec
 ### Multi-AgentOS Fleet Monitoring (`FLT-01`–`FLT-08`)
 
 - **Searchable & pinned switcher**: Sticky search, environment pills (`ALL / PROD / UAT / DEV / LOCAL`), **Pinned** (max 5), and **Recent** (max 3).
-- **Three view modes**: **Split + Sticky Detail**, **Overview Table**, and **Status Cards** with fault-first sorting and collapsible Environment/Team grouping.
+- **Three view modes**: **Split view**, **Fleet table**, and **Status cards** with fault-first sorting and collapsible Environment/Team grouping.
 - **Managed backend aggregation**: `GET /api/control-plane/v1/fleet/summary` and `POST /api/control-plane/v1/fleet/refresh` with CSRF protection, rate limiting, bounded concurrency, 5 s timeouts, 20 s caching, and upstream `401` isolation.
 - **Direct mode**: Zero background polling on load; manual **Check visible (max 4)** / **Check pinned** with one-click **Cancel all**.
 
@@ -556,11 +596,11 @@ Native `403` restrictions are never bypassed, and third-party secrets stay on th
 
 ### Optional Services & Restricted Networks
 
-When an AgentOS instance does not configure Durable Queue, or a database lacks Knowledge/Metrics configuration, the UI omits misleading zeroes and surfaces an explicit notice with **Re-check**:
+When an AgentOS instance does not configure Durable Queue, or a database lacks Knowledge/Metrics configuration, the UI omits misleading zeroes and surfaces an explicit notice with **Recheck**:
 
 ![Overview without a Queue count while other deployment sections remain available](docs/screenshots/net/overview-without-queue.png)
 
-![Operations explains that Durable Queue is not enabled and offers Re-check](docs/screenshots/net/queue-unavailable.png)
+![Operations explains that Durable Queue is not enabled and offers Recheck](docs/screenshots/net/queue-unavailable.png)
 
 ![Overview showing the connection unavailable notice and re-check action](docs/screenshots/net/connection-offline.png)
 
@@ -631,7 +671,7 @@ Requires Node.js 20+ and Yarn 4.13.0 (Node.js 22.6+ for TypeScript unit tests):
 | `Unreachable` in Direct mode | Verify browser reachability to the AgentOS URL, CORS headers allowing the UI origin, and no HTTPS→HTTP mixed-content block. |
 | HTTP `401` or `403` | For `401`, check the token (or Vault KV path in Managed mode; note a missing KV secret returns `404` → `null`). For `403`, verify role/scope permissions. |
 | Tokens disappear on reload | Expected in Direct mode (in-memory only). Re-enter tokens, import an encrypted backup, or switch to Managed mode + Vault. |
-| Queue / Knowledge / Metrics marked unavailable | Check **System → Capabilities** for that runtime/database. Click **Re-check** after enabling the service. |
+| Queue / Knowledge / Metrics marked unavailable | Check **System → Capabilities** for that runtime/database. Click **Recheck** after enabling the service. |
 
 ## Development & Testing
 

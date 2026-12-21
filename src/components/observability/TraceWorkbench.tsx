@@ -1,5 +1,6 @@
 'use client'
 
+import { isRbac403Message } from '@/api/os'
 import {
   useEffect,
   useLayoutEffect,
@@ -194,9 +195,9 @@ function CopyButton({ data, label }: { data: unknown; label: string }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(formatValue(data))
-      toast.success('已複製')
+      toast.success('Copied')
     } catch {
-      toast.error('無法複製，請選取文字後手動複製。')
+      toast.error('Copy failed. Select the text and copy it manually.')
     }
   }
   return (
@@ -260,7 +261,7 @@ function linkedRun(summary: TraceDetail | null, dbId: string) {
 }
 
 const DETAIL_TABS = [
-  ['io', '輸入 / 輸出'],
+  ['io', 'Input / Output'],
   ['metadata', 'Metadata'],
   ['raw', 'Raw JSON']
 ] as const
@@ -298,12 +299,12 @@ function SpanDetail({
   if (!node)
     return (
       <section className={styles.spanDetail}>
-        <p className="p-4 text-xs text-muted">沒有可顯示的 Span 詳情。</p>
+        <p className="p-4 text-xs text-muted">No span details available.</p>
       </section>
     )
 
   return (
-    <section className={styles.spanDetail} aria-label="Span 詳情">
+    <section className={styles.spanDetail} aria-label="Span details">
       <div className="px-3 pt-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h3 className="min-w-0 break-words text-sm font-semibold">
@@ -312,11 +313,11 @@ function SpanDetail({
           <Badge status={node.status} />
         </div>
         <p className="mt-1 text-xs text-muted">
-          {node.type} · {node.duration || '耗時未回傳'}
+          {node.type} · {node.duration || 'Duration unavailable'}
         </p>
         <div
           role="tablist"
-          aria-label="Span 詳情分頁"
+          aria-label="Span detail tabs"
           onKeyDown={onTabKey}
           className="mt-2 flex flex-wrap gap-x-3 border-b border-border"
         >
@@ -347,7 +348,7 @@ function SpanDetail({
           <>
             {hasError(node) && (
               <div className="min-w-0 break-words rounded-md bg-destructive/10 p-3 text-xs text-destructive">
-                <p className="font-semibold">Span 錯誤</p>
+                <p className="font-semibold">Span error</p>
                 <p className="mt-1 whitespace-pre-wrap font-mono">
                   {node.error || 'ERROR · error details not returned'}
                 </p>
@@ -404,7 +405,7 @@ function SpanDetail({
             <Json data={node} />
             <details>
               <summary className="cursor-pointer text-xs font-medium">
-                完整 Trace JSON
+                Full trace JSON
               </summary>
               <Json data={detail} />
             </details>
@@ -503,7 +504,7 @@ function SpanWorkbench({
     <section
       className={card}
       data-focus={focus}
-      aria-label="Trace 詳情"
+      aria-label="Trace details"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && focus) setFocus(false)
       }}
@@ -511,7 +512,7 @@ function SpanWorkbench({
       <header className="min-w-0 space-y-3 border-b border-border p-3 sm:p-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-brand">原生 Trace</span>
+            <span className="text-xs font-semibold text-brand">Native trace</span>
             <Badge status={detail.status} />
             <span className="min-w-0 break-all font-mono text-[10px] text-muted">
               {traceId}
@@ -521,10 +522,10 @@ function SpanWorkbench({
           <div className="flex flex-wrap items-center gap-2">
             {runUrl ? (
               <a className={button} href={runUrl}>
-                關聯 Run →
+                Linked run →
               </a>
             ) : (
-              <span className="text-xs text-muted">未關聯 Run</span>
+              <span className="text-xs text-muted">No linked run</span>
             )}
             <LangfuseLink traceId={traceId} />
             <button
@@ -546,7 +547,7 @@ function SpanWorkbench({
               <time dateTime={detail.start_time}>{detail.start_time}</time>
             )}
             <span>
-              耗時{' '}
+              Duration{' '}
               <b className="text-primary">
                 {detail.duration || 'Not returned'}
               </b>
@@ -559,15 +560,15 @@ function SpanWorkbench({
         {deepestError && (
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-destructive/10 p-2 text-xs text-destructive">
             <span className="min-w-0 break-words">
-              <b>{errors.length} 個失敗 Span</b> · {deepestError.node.name}
+              <b>{errors.length} failed spans</b> · {deepestError.node.name}
             </span>
             <button type="button" className={button} onClick={locateError}>
-              定位錯誤 Span →
+              Find failed span →
             </button>
           </div>
         )}
         {timing.leafTotal > 0 && (
-          <div className={styles.breakdown} aria-label="葉節點耗時">
+          <div className={styles.breakdown} aria-label="Leaf duration">
             <div
               className="flex h-2 overflow-hidden rounded-full bg-accent"
               aria-hidden
@@ -583,7 +584,7 @@ function SpanWorkbench({
               ))}
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted">
-              <span>葉節點耗時</span>
+              <span>Leaf duration</span>
               {timing.breakdown.map(([name, ms]) => (
                 <span key={name} className="inline-flex items-center gap-1">
                   <span
@@ -601,13 +602,13 @@ function SpanWorkbench({
       <div className={styles.detailBody} data-focus={focus}>
         <section
           className={styles.spanTree}
-          aria-label="Trace Span 瀑布圖與階層"
+          aria-label="Span waterfall and hierarchy"
         >
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border p-3">
             <div
               className="flex flex-wrap gap-1.5"
               role="group"
-              aria-label="Span 檢視模式"
+              aria-label="Span view"
             >
               <button
                 type="button"
@@ -615,7 +616,7 @@ function SpanWorkbench({
                 aria-pressed={mode === 'waterfall'}
                 onClick={() => setMode('waterfall')}
               >
-                瀑布圖 Waterfall
+                Waterfall
               </button>
               <button
                 type="button"
@@ -623,7 +624,7 @@ function SpanWorkbench({
                 aria-pressed={mode === 'tree'}
                 onClick={() => setMode('tree')}
               >
-                階層樹 Tree
+                Tree
               </button>
             </div>
             <label className="inline-flex items-center gap-1.5 text-xs">
@@ -632,22 +633,22 @@ function SpanWorkbench({
                 checked={errorsOnly}
                 onChange={(event) => setErrorsOnly(event.target.checked)}
               />
-              只看錯誤
+              Errors only
             </label>
           </div>
           {mode === 'waterfall' && !waterfall && (
             <p className="px-3 pt-2 text-xs text-muted">
-              時間戳不足，以階層和文字耗時顯示。
+              Missing timestamps. Showing the hierarchy and durations instead.
             </p>
           )}
           <div
             className={styles.rows}
-            aria-label="Span 清單"
+            aria-label="Spans"
             onKeyDown={moveSpan}
           >
             {visible.length > 0 && (
               <div className={styles.ruler}>
-                <span>Span · ↑↓ 切換</span>
+                <span> spans · ↑↓ to navigate</span>
                 {waterfall ? (
                   <span className={styles.ticks}>
                     <span>0</span>
@@ -655,9 +656,9 @@ function SpanWorkbench({
                     <span>{durationLabel(timing.duration)}</span>
                   </span>
                 ) : (
-                  <span>類型</span>
+                  <span>Type</span>
                 )}
-                <span className="text-right">耗時</span>
+                <span className="text-right">Duration</span>
               </div>
             )}
             {visible.map(({ node, depth, start, end, children }) => {
@@ -726,7 +727,7 @@ function SpanWorkbench({
                     start !== null && end !== null ? (
                       <span
                         className={styles.track}
-                        title={`開始 +${durationLabel(start - timing.first)} · 耗時 ${durationLabel(end - start)}`}
+                        title={`Start +${durationLabel(start - timing.first)} · Duration ${durationLabel(end - start)}`}
                       >
                         <span
                           style={{
@@ -738,7 +739,7 @@ function SpanWorkbench({
                       </span>
                     ) : (
                       <span className="text-[10px] text-muted">
-                        時間戳未回傳
+                        Timestamp unavailable
                       </span>
                     )
                   ) : (
@@ -753,7 +754,7 @@ function SpanWorkbench({
               )
             })}
             {visible.length === 0 && (
-              <p className="p-3 text-xs text-muted">沒有符合條件的 Span。</p>
+              <p className="p-3 text-xs text-muted">No matching spans.</p>
             )}
           </div>
         </section>
@@ -824,7 +825,7 @@ export default function TraceWorkbench(p: Props) {
           value={p.statusFilter}
           onChange={(event) => p.onStatusFilterChange(event.target.value)}
         >
-          <option value="">全部狀態</option>
+          <option value="">All statuses</option>
           <option>OK</option>
           <option>ERROR</option>
           <option>UNSET</option>
@@ -832,26 +833,26 @@ export default function TraceWorkbench(p: Props) {
         <input
           aria-label="Run ID"
           className={input}
-          placeholder="精確 Run ID"
+          placeholder="Exact run ID"
           value={p.runFilter}
           onChange={(event) => p.onRunFilterChange(event.target.value)}
         />
         <input
           aria-label="Session ID"
           className={input}
-          placeholder="精確 Session ID"
+          placeholder="Exact session ID"
           value={p.sessionFilter}
           onChange={(event) => p.onSessionFilterChange(event.target.value)}
         />
         <input
           aria-label="Search trace"
           className={input}
-          placeholder="搜尋本頁名稱 / Trace ID"
+          placeholder="Search this page by name or trace ID"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         <div className="flex items-center gap-1.5">
-          <button className={button}>篩選</button>
+          <button className={button}>Filter</button>
           <button
             type="button"
             className={button}
@@ -860,7 +861,7 @@ export default function TraceWorkbench(p: Props) {
               p.onClearFilters()
             }}
           >
-            清除
+            Clear
           </button>
         </div>
       </form>
@@ -868,23 +869,23 @@ export default function TraceWorkbench(p: Props) {
         className={`${card} flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 text-xs`}
       >
         <span>
-          原生 Traces <b>{p.page?.meta.total_count ?? '—'}</b>
+          Native traces <b>{p.page?.meta.total_count ?? '—'}</b>
         </span>
         <span>
-          本頁錯誤 <b>{errors}</b>
+          Errors on page <b>{errors}</b>
         </span>
         {canReadStats && <span>
           Sessions <b>{p.sessionStats?.meta.total_count ?? '—'}</b>
         </span>}
         {!canReadStats && caps.visible('traceStats') && <span>{caps.reason('traceStats')}</span>}
         {canReadStats && p.statsError && (
-          /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(p.statsError) ? (
+          isRbac403Message(p.statsError) ? (
             <span role="status" className="min-w-0 break-words text-amber-800">
-              Session 統計權限受限（需 trace.read 敏感權限）
+              Session statistics require trace.read
             </span>
           ) : (
             <span role="status" className="min-w-0 break-words text-destructive">
-              Session 統計失敗 · {p.statsError}{' '}
+              Session statistics failed · {p.statsError}{' '}
               <button
                 type="button"
                 className="underline"
@@ -915,7 +916,7 @@ export default function TraceWorkbench(p: Props) {
           </button>
         )}
         <span className="text-muted">
-          原生 GET /traces 與外部 Langfuse OTel 分開標示
+          Native GET /traces and external Langfuse OTel data are labeled separately
         </span>
       </div>
       {p.appliedSession &&
@@ -923,30 +924,30 @@ export default function TraceWorkbench(p: Props) {
         !p.selectedTraceId &&
         (p.page?.meta.total_count ?? allTraces.length) > 1 && (
           <p className="rounded-md bg-accent p-3 text-xs">
-            此 Session 的相關 Traces，不自動推測對應 Run。請選擇 Trace。
+            Select a trace for this session. Run links are never inferred.
           </p>
         )}
       {!canReadDetail && (p.selectedTraceId || caps.visible('traceDetail')) && <SourceUnavailable source="traceDetail" />}
       <div className={styles.workbench} data-focus={focus || !canReadDetail}>
         {!focus && (
-          <section className={card} aria-label="原生 Traces">
+          <section className={card} aria-label="Native traces">
             <div className="flex items-center justify-between gap-2 border-b border-border p-3">
-              <h2 className="text-sm font-semibold">原生 Traces</h2>
+              <h2 className="text-sm font-semibold">Native traces</h2>
               <button type="button" className={button} onClick={p.onRetry}>
-                重新整理
+                Refresh
               </button>
             </div>
             {p.loading ? (
               <p role="status" className="p-4 text-xs text-muted">
-                載入中…
+                Loading…
               </p>
             ) : p.error ? (
-              /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(p.error) ? (
+              isRbac403Message(p.error) ? (
                 <div
                   role="status"
                   className="m-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
                 >
-                  目前帳號角色未獲授權讀取此連線的 Traces（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 trace.read 權限）。
+                  Ask a platform administrator to grant trace.read for this connection under Control Plane → Accounts & Permissions.
                 </div>
               ) : (
                 <div
@@ -1008,7 +1009,7 @@ export default function TraceWorkbench(p: Props) {
                             className="min-w-0 truncate"
                             title={trace.run_id || undefined}
                           >
-                            {trace.run_id || '未關聯 Run'}
+                            {trace.run_id || 'No linked run'}
                           </span>
                           {start !== null && (
                             <time
@@ -1027,10 +1028,10 @@ export default function TraceWorkbench(p: Props) {
             ) : (
               <p className="p-4 text-xs text-muted">
                 {p.appliedRun && p.page?.meta.total_count === 0
-                  ? '查無此 Run 的原生 Trace（HTTP 200／0 筆）。'
+                  ? 'No native traces for this run (HTTP 200, 0 results).'
                   : p.page?.meta.total_count === 0 && filters.length === 0
-                    ? '此資料庫沒有原生 Trace（HTTP 200／0 筆）。'
-                    : '沒有符合條件的 Traces。'}
+                    ? 'No native traces in this database (HTTP 200, 0 results).'
+                    : 'No matching traces.'}
               </p>
             )}
             {pages > 1 && (
@@ -1061,7 +1062,7 @@ export default function TraceWorkbench(p: Props) {
         {canReadDetail && <div className="min-w-0">
           {p.detailLoading ? (
             <p role="status" className={`${card} p-6 text-sm text-muted`}>
-              載入 Trace 詳情…
+              Loading trace details…
             </p>
           ) : p.detailError ? (
             <div
@@ -1088,7 +1089,7 @@ export default function TraceWorkbench(p: Props) {
             />
           ) : (
             <p className={`${card} p-8 text-center text-sm text-muted`}>
-              選擇 Trace 查看詳情。
+              Select a trace to see details.
             </p>
           )}
         </div>}

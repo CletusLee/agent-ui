@@ -7,6 +7,7 @@ import { Activity, AlertCircle, ChevronLeft, ChevronRight, Clock3, RefreshCw, Wo
 import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs'
 
 import {
+  isRbac403Message,
   getAllSessionsAPI,
   getWorkflowSessionsAPI,
   getSessionComponentsAPI,
@@ -121,9 +122,6 @@ const StatusBadge = ({ status }: { status?: string }) => (
   </span>
 )
 
-const isRbac403Message = (msg: string) =>
-  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
-
 const ErrorState = ({
   message,
   onRetry
@@ -138,7 +136,7 @@ const ErrorState = ({
         <div className="flex min-w-0 items-start gap-2 text-sm text-amber-900">
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700" />
           <span className="break-words">
-            目前帳號角色未獲授權讀取此連線的 Session／Run（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 session.read 權限）。
+            Ask a platform administrator to grant session.read for this connection under Control Plane → Accounts & Permissions.
           </span>
         </div>
       </div>

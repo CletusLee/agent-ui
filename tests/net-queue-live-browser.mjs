@@ -25,7 +25,7 @@ try {
   await page.getByText('Queued jobs', { exact: true }).waitFor({ state: 'hidden' })
   await nav('Control Plane').click()
   await page.getByText('Operations', { exact: true }).first().click()
-  await page.getByText('此連線尚未啟用 Durable Queue').first().waitFor()
+  await page.getByText('Durable Queue is disabled for this connection').first().waitFor()
   assert.equal(requests.filter((r) => r.path === '/queue/stats').length, 1)
   assert.equal(requests.filter((r) => r.path === '/queue/jobs').length, 0)
   assert(requests.every((r) => r.method === 'GET'))

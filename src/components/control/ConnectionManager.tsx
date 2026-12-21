@@ -686,7 +686,7 @@ export function Switcher({
                 }}
               >
                 <Network />
-                {mode === 'managed' ? 'AgentOS 管理' : 'Manage connections'}
+                {mode === 'managed' ? 'AgentOS Management' : 'Manage connections'}
               </Link>
             </div>
           </div>

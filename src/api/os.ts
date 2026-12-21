@@ -62,6 +62,9 @@ const AGENTOS_REQUEST_TIMEOUT_MS = 15_000
 // Only these locally authored messages may be displayed with Operations reads.
 export class AgentOSReadError extends Error {}
 
+export const isRbac403Message = (message: string) =>
+  /\b403\b|Permission denied|forbidden/i.test(message)
+
 export const readJson = async <T = unknown>(response: Response): Promise<T> => {
   try {
     return await response.json()
@@ -1588,7 +1591,7 @@ export const getSessionAPI = async (
   )
 
   if (!response.ok) {
-    const reason = response.status === 403 ? '；目前帳號無權讀取此 Session，無法恢復對話' : ''
+    const reason = response.status === 403 ? '. Your account cannot read this session or resume the conversation.' : ''
     throw new Error(`Failed to fetch session: HTTP ${response.status}${reason}`)
   }
 

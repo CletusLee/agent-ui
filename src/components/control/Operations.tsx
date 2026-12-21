@@ -432,7 +432,7 @@ export default function Operations({ row }: { row: Connection }) {
         <section key={key} className="cp-panel" role="status">
           <div className="cp-item">
             <p>{key === 'approvals' ? 'Approvals' : 'Schedules'} · {caps.reason(key)}</p>
-            <button className="cp-btn" onClick={() => recheckCapability(key)}>重新檢查</button>
+            <button className="cp-btn" onClick={() => recheckCapability(key)}>Recheck</button>
           </div>
         </section>
       ))}
@@ -493,8 +493,8 @@ export default function Operations({ row }: { row: Connection }) {
       </section>}
       {caps.status('queue') === 'notConfigured' && <section className="cp-panel" role="status">
         <div className="cp-item">
-          <p>{caps.reason('queue').startsWith('Enable a durable queue') ? '此連線尚未啟用 Durable Queue' : 'Queue 統計尚未設定'}</p>
-          <button className="cp-btn" onClick={recheckQueue}>重新檢查</button>
+          <p>{caps.reason('queue').startsWith('Enable a durable queue') ? 'Durable Queue is disabled for this connection' : 'Queue statistics are unavailable'}</p>
+          <button className="cp-btn" onClick={recheckQueue}>Recheck</button>
         </div>
       </section>}
       {(caps.allowed('queue') || caps.allowed('jobs')) && <section className="cp-panel">

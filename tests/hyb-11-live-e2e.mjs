@@ -522,11 +522,11 @@ async function main() {
       await page.click('button[type="submit"]')
       await page.waitForTimeout(1500)
 
-      // Open Control Plane -> 租戶與權限
+      // Open Control Plane -> Tenants & Services
       const cpBtn = page.getByRole('button', { name: /Control Plane/i })
       if (await cpBtn.isVisible().catch(() => false)) await cpBtn.click()
-      await page.getByRole('button', { name: /租戶與服務/i }).click()
-      await page.waitForSelector('text=租戶與權限', { timeout: 10000 })
+      await page.getByRole('button', { name: /Tenants & Services/i }).click()
+      await page.waitForSelector('section[aria-label="Tenants & Services"]', { timeout: 10000 })
 
       // Check zero overflow at 1440, 1024, 375
       for (const vp of [
@@ -540,9 +540,9 @@ async function main() {
         assert.equal(overflow, false, `Horizontal overflow detected at ${vp.width}x${vp.height}`)
       }
 
-      // Verify 我的申請 tab shows withdrawn request
-      await page.getByRole('tab', { name: '我的申請' }).click()
-      await page.waitForSelector('text=已撤回', { timeout: 10000 })
+      // Verify My requests tab shows withdrawn request
+      await page.getByRole('tab', { name: 'My requests' }).click()
+      await page.waitForSelector('text=Withdrawn', { timeout: 10000 })
 
       assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join('; ')}`)
       report.checks.playwright1440_1024_375ZeroOverflow = 'PASS'

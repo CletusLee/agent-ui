@@ -485,7 +485,7 @@ const ObservabilityExplorer = () => {
           {enabled && caps.status(selected) === 'notConfigured' && (
             <div role="status" className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm text-muted">
               <p>{caps.reason(selected)}</p>
-              <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>重新檢查</Button>
+              <Button type="button" variant="outline" size="sm" onClick={retryCurrentView}>Recheck</Button>
             </div>
           )}
           <ObserveTabPanel id="observe" value="traces" active={enabled && view === 'traces'}>

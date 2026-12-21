@@ -41,19 +41,19 @@ try {
   await page.getByRole('navigation', { name: 'Data type' }).getByRole('button', { name: 'Knowledge' }).click()
   await page.getByText('Configure Knowledge with a contents database.', { exact: false }).first().waitFor()
   mode.knowledge = 'ready'
-  await page.getByRole('button', { name: '重新檢查' }).click()
+  await page.getByRole('button', { name: 'Recheck' }).click()
   await page.getByText('Fixture Knowledge', { exact: false }).first().waitFor()
   await nav('Observe').click()
   await page.getByText(/AgentOS returned 503/).first().waitFor()
   mode.traces = 'ready'
   const tracesReady = page.waitForResponse((r) => new URL(r.url()).pathname === '/traces' && r.status() === 200)
-  await page.locator('section[aria-label="原生 Traces"]').getByRole('button', { name: 'Retry', exact: true }).click()
+  await page.locator('section[aria-label="Native traces"]').getByRole('button', { name: 'Retry', exact: true }).click()
   await tracesReady
   await page.getByRole('tab', { name: 'Metrics' }).click()
   await page.getByText('The service reports missing configuration.', { exact: false }).first().waitFor()
   mode.metrics = 'ready'
   const metricsReady = page.waitForResponse((r) => new URL(r.url()).pathname === '/metrics' && r.status() === 200)
-  await page.getByRole('button', { name: '重新檢查' }).click()
+  await page.getByRole('button', { name: 'Recheck' }).click()
   await metricsReady
   assert(calls.filter((x) => x === '/knowledge/config').length >= 2)
   assert(calls.filter((x) => x === '/traces').length >= 2)

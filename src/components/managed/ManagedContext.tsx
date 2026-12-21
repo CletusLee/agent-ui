@@ -92,31 +92,31 @@ function buildManagedRbacEvidence(rt: ManagedRuntime): EvidenceMap {
   if (!hasSessionRead) {
     restrict(
       ['sessions', 'history', 'previews', 'runDetail', 'compactions'],
-      '目前帳號角色未獲授權讀取此連線的 Session（需 session.read 敏感權限，請於 Control Plane → 帳號與權限 授權）。'
+      'Permission denied. Reading sessions requires session.read. Request access under Control Plane → Accounts & Permissions.'
     )
   }
   if (!allowed.has('trace.read')) {
     restrict(
       ['traces', 'traceStats', 'traceDetail'],
-      '目前帳號角色未獲授權讀取此連線的 Traces（需 trace.read 敏感權限）。'
+      'Permission denied. Reading traces requires trace.read.'
     )
   }
   if (!allowed.has('knowledge.read')) {
     restrict(
       ['knowledge', 'knowledgeContent', 'knowledgeSearch'],
-      '目前帳號角色未獲授權讀取此連線的 Knowledge（需 knowledge.read 敏感權限）。'
+      'Permission denied. Reading knowledge requires knowledge.read.'
     )
   }
   if (!allowed.has('memory.read')) {
     restrict(
       ['memories', 'learnings'],
-      '目前帳號角色未獲授權讀取此連線的 Memory（需 memory.read 敏感權限）。'
+      'Permission denied. Reading memory requires memory.read.'
     )
   }
   if (!allowed.has('runtime.run')) {
     restrict(
       ['agentRun', 'teamRun', 'workflowRun'],
-      '此角色（如 Platform Admin 或 Viewer）預設不含執行權限；如需執行請另授 Developer／Operator 角色。'
+      'Roles such as Platform Admin and Viewer cannot start runs by default. Request the Developer or Operator role.'
     )
   }
   return out
@@ -380,7 +380,7 @@ export function ManagedProvider({
   if (status === 'loading') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] p-6 text-sm text-[#5a6d82]">
-        <p role="status">正在驗證受控工作區身分…</p>
+        <p role="status">Verifying managed workspace access…</p>
       </main>
     )
   }
@@ -415,8 +415,8 @@ export function ManagedProvider({
     >
       {runtimeError && (
         <div role="alert" className="cp-warning">
-          無法載入 AgentOS 清單。{' '}
-          <button type="button" className="underline" onClick={() => void refreshRuntimes()}>重新載入</button>
+          Could not load AgentOS instances.{' '}
+          <button type="button" className="underline" onClick={() => void refreshRuntimes()}>Reload</button>
         </div>
       )}
       {children}
@@ -444,7 +444,7 @@ export function ManagedTenantSelector({ fleet = false }: { fleet?: boolean }) {
   }
   return (
     <select
-      aria-label="切換租戶"
+      aria-label="Switch tenant"
       value={activeTenantId ?? ''}
       onChange={(e) => selectTenant(e.target.value)}
       className={`max-w-[180px] rounded-md border border-[#c7d3dd] bg-white px-2 text-[#172536] ${fleet ? 'h-9 text-sm' : 'h-8 text-xs'}`}
@@ -469,27 +469,27 @@ export function ManagedHeaderControls({ inFleet = false }: { inFleet?: boolean }
           type="button"
           onClick={openChangePassword}
           className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]"
-          title="變更密碼"
+          title="Change password"
         >
           <KeyRound size={13} />
-          <span className="hidden xl:inline">變更密碼</span>
+          <span className="hidden xl:inline">Change password</span>
         </button>
       )}
       <Dialog open={confirmOpen} onOpenChange={(next) => !signingOut && setConfirmOpen(next)}>
         <DialogTrigger asChild>
           <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-medium text-[#172536] hover:bg-[#f2f5f9]">
             <LogOut size={13} />
-            <span className="max-w-[120px] truncate">{session.user.displayName}</span> · 登出
+            <span className="max-w-[120px] truncate">{session.user.displayName}</span> · Sign out
           </button>
         </DialogTrigger>
         <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-[#172536]">
-          <DialogTitle>確定要登出嗎？</DialogTitle>
+          <DialogTitle>Sign out?</DialogTitle>
           <DialogDescription className="my-4 break-words text-[#526276]">
-            將登出 {session.user.displayName}。尚未儲存的變更會遺失。
+            You are signed in as {session.user.displayName}. Unsaved changes will be lost.
           </DialogDescription>
           <DialogFooter className="gap-2">
             <DialogClose asChild>
-              <button type="button" disabled={signingOut} className="rounded-md border px-4 py-2 text-sm">取消</button>
+              <button type="button" disabled={signingOut} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
             </DialogClose>
             <button
               type="button"
@@ -501,7 +501,7 @@ export function ManagedHeaderControls({ inFleet = false }: { inFleet?: boolean }
                 void logout()
               }}
             >
-              {signingOut ? '登出中…' : '確認登出'}
+              {signingOut ? 'Signing out…' : 'Confirm sign-out'}
             </button>
           </DialogFooter>
         </DialogContent>
@@ -542,9 +542,9 @@ function ChangePasswordDialog({
           onSessionExpired()
           return
         }
-        setError(err.code === 'invalid_current_password' ? '目前密碼不正確。' : `變更失敗（${err.code}）`)
+        setError(err.code === 'invalid_current_password' ? 'Incorrect current password.' : `Change failed (${err.code})`)
       } else {
-        setError('變更密碼失敗。')
+        setError('Could not change password.')
       }
     } finally {
       setSubmitting(false)
@@ -555,32 +555,32 @@ function ChangePasswordDialog({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="變更密碼"
+      aria-label="Change password"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#142332]/45 p-4 text-[#172536]"
     >
       <div className="w-full max-w-md rounded-xl border border-[#dbe3ea] bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[#eaf0f5] px-5 py-3.5">
-          <h2 className="text-base font-bold">變更本機密碼</h2>
-          <button type="button" onClick={onClose} aria-label="關閉視窗" className="p-1 text-[#5a6d82]">
+          <h2 className="text-base font-bold">Change local password</h2>
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="p-1 text-[#5a6d82]">
             <X size={16} />
           </button>
         </div>
         <div className="p-5">
           {done ? (
             <div className="space-y-4 text-sm">
-              <p className="text-[#166547]">密碼已更新，其他裝置的舊工作階段均已撤銷。</p>
+              <p className="text-[#166547]">Password updated. Sessions on other devices have ended.</p>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white"
               >
-                完成
+                Done
               </button>
             </div>
           ) : (
             <form onSubmit={submit} className="space-y-4">
               <label className="block space-y-1 text-sm font-semibold">
-                <span>目前密碼</span>
+                <span>Current password</span>
                 <input
                   type="password"
                   required
@@ -590,7 +590,7 @@ function ChangePasswordDialog({
                 />
               </label>
               <label className="block space-y-1 text-sm font-semibold">
-                <span>新密碼（至少 8 碼）</span>
+                <span>New password (at least 8 characters)</span>
                 <input
                   type="password"
                   required
@@ -607,14 +607,14 @@ function ChangePasswordDialog({
                   onClick={onClose}
                   className="rounded-md border border-[#c7d3dd] px-3.5 py-2 text-sm font-medium"
                 >
-                  取消
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white"
                 >
-                  {submitting ? '更新中…' : '更新密碼'}
+                  {submitting ? 'Updating…' : 'Update password'}
                 </button>
               </div>
             </form>

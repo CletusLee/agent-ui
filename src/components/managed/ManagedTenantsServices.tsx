@@ -144,7 +144,7 @@ type PreflightResponse = {
 }
 
 const CATEGORIES = [
-  { id: '', label: '全部類別' },
+  { id: '', label: 'All categories' },
   { id: 'development', label: 'Development' },
   { id: 'knowledge', label: 'Knowledge' },
   { id: 'testing', label: 'Testing' },
@@ -154,35 +154,35 @@ const CATEGORIES = [
 ]
 
 const STATUS_STYLE: Record<string, { label: string; tone: string; tint: string; dashed: boolean }> = {
-  active: { label: '已授權', tone: '#087257', tint: '#e0f6ee', dashed: false },
-  pending: { label: '待審核', tone: '#935307', tint: '#fff1d6', dashed: true },
-  not_subscribed: { label: '未訂閱', tone: '#a32e39', tint: '#ffeaed', dashed: true },
-  expired: { label: '已過期', tone: '#a32e39', tint: '#ffeaed', dashed: true },
-  revoked: { label: '已撤銷', tone: '#a32e39', tint: '#ffeaed', dashed: true },
-  emergency_suspended: { label: '緊急封鎖', tone: '#a32e39', tint: '#ffeaed', dashed: true }
+  active: { label: 'Authorized', tone: '#087257', tint: '#e0f6ee', dashed: false },
+  pending: { label: 'Pending review', tone: '#935307', tint: '#fff1d6', dashed: true },
+  not_subscribed: { label: 'No subscription', tone: '#a32e39', tint: '#ffeaed', dashed: true },
+  expired: { label: 'Expired', tone: '#a32e39', tint: '#ffeaed', dashed: true },
+  revoked: { label: 'Revoked', tone: '#a32e39', tint: '#ffeaed', dashed: true },
+  emergency_suspended: { label: 'Emergency block', tone: '#a32e39', tint: '#ffeaed', dashed: true }
 }
 
 const CHANGE_STATUS_LABELS: Record<string, string> = {
-  draft: '草稿',
-  in_review: '審核中',
-  merged: '已核准（待套用）',
-  applying: '套用中',
-  applied: '已套用',
-  blocked: '已核准，待移轉',
-  rejected: '已退回',
-  superseded: '已取代',
-  failed: '套用失敗',
-  withdrawn: '已撤回'
+  draft: 'Draft',
+  in_review: 'In review',
+  merged: 'Approved, awaiting application',
+  applying: 'Applying',
+  applied: 'Applied',
+  blocked: 'Approved, awaiting migration',
+  rejected: 'Returned',
+  superseded: 'Superseded',
+  failed: 'Application failed',
+  withdrawn: 'Withdrawn'
 }
 
 const PERSONAL_REASON_LABELS: Record<string, string> = {
-  allowed: '可執行',
-  personal_role_read_only: '單位已授權，但本人僅唯讀（無 runtime.run）',
-  role_binding_conflict: '本人角色綁定衝突，已停用執行',
-  not_subscribed: '單位尚未訂閱',
-  expired: '單位訂閱已過期',
-  emergency_suspended: '目前緊急封鎖中',
-  revoked: '單位訂閱已撤銷'
+  allowed: 'Can run',
+  personal_role_read_only: 'Tenant authorized. Your role lacks runtime.run.',
+  role_binding_conflict: 'Conflicting role bindings block runs',
+  not_subscribed: 'Tenant has no subscription',
+  expired: 'Tenant subscription expired',
+  emergency_suspended: 'Emergency block active',
+  revoked: 'Tenant subscription revoked'
 }
 
 function getToneForCap(cap: CapabilityItem) {
@@ -275,7 +275,7 @@ export default function ManagedTenantsServices({
 
   const [proposalIntent, setProposalIntent] = useState<ProposalIntent | null>(null)
 
-  // Live pending review count badge on 變更中心 tab
+  // Live pending review count badge on Change Center tab
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0)
 
   // Change Center state
@@ -393,7 +393,7 @@ export default function ManagedTenantsServices({
         onSessionExpired()
         return
       }
-      setError(err instanceof ManagedApiError ? `讀取失敗（${err.code}）` : '無法載入能力授權資料。')
+      setError(err instanceof ManagedApiError ? `Load failed (${err.code})` : 'Could not load capability access.')
     } finally {
       if (gen === generationRef.current) setLoading(false)
     }
@@ -492,7 +492,7 @@ export default function ManagedTenantsServices({
         onSessionExpired()
         return
       }
-      setError(err instanceof ManagedApiError ? `讀取變更中心失敗（${err.code}）` : '無法載入變更中心資料。')
+      setError(err instanceof ManagedApiError ? `Could not load Change Center (${err.code})` : 'Could not load Change Center.')
     } finally {
       setRequestsLoading(false)
     }
@@ -519,7 +519,7 @@ export default function ManagedTenantsServices({
         onSessionExpired()
         return
       }
-      setError(err instanceof ManagedApiError ? `讀取成員與角色失敗（${err.code}）` : '無法載入成員與角色資料。')
+      setError(err instanceof ManagedApiError ? `Could not load members and roles (${err.code})` : 'Could not load members and roles.')
     } finally {
       setMembersLoading(false)
     }
@@ -558,7 +558,7 @@ export default function ManagedTenantsServices({
 
     if (unitNeedsReview) {
       if (!unitReasonInput.trim()) {
-        setError(`配額 ${unitQuotaInput} 超過核定額度 ${approvedLimit}，請先填寫變更說明再送審。`)
+        setError(`Quota ${unitQuotaInput} exceeds the approved limit of ${approvedLimit}. Enter a reason and submit for review.`)
         return
       }
       setUnitSaving(true)
@@ -575,7 +575,7 @@ export default function ManagedTenantsServices({
           }
         )
         if (!plan.ok) {
-          setError(plan.blockingReasons.map((b) => b.message).join('、') || '驗證未通過。')
+          setError(plan.blockingReasons.map((b) => b.message).join('、') || 'Validation failed.')
           return
         }
         const sub = await cpFetch<{ changeId: string; status: string }>('/platform/config/changes', {
@@ -583,11 +583,11 @@ export default function ManagedTenantsServices({
           headers: { 'Idempotency-Key': `unit-rev-${plan.planId.slice(0, 12)}` },
           body: JSON.stringify({ planId: plan.planId, digest: plan.digest, intent: 'submit', reason: unitReasonInput.trim() })
         })
-        setNotice(`已送出超額申請（${sub.changeId.slice(0, 8)}），狀態：審核中。原生效值 v${currentTenantRow.revision} 維持不變，請由另一位平台管理員於「變更中心 → 待我審核」核准。`)
+        setNotice(`Submitted quota increase (${sub.changeId.slice(0, 8)}) for review. Version ${currentTenantRow.revision} remains active. Another platform administrator must approve it in Change Center → Awaiting my review.`)
         setUnitReasonInput('')
         await Promise.all([loadTenantSettings(), loadPendingBadge()])
       } catch (err) {
-        setError(err instanceof ManagedApiError ? `送審失敗（${err.code}）` : '無法送出申請。')
+        setError(err instanceof ManagedApiError ? `Submission failed (${err.code})` : 'Could not submit request.')
       } finally {
         setUnitSaving(false)
       }
@@ -604,25 +604,25 @@ export default function ManagedTenantsServices({
         {
           method: 'POST',
           body: JSON.stringify({
-            changes: [{ op: 'update', kind: 'Tenant', id: currentTenantRow.id, expectedRevision: currentTenantRow.revision, document: nextDoc, reason: unitReasonInput.trim() || '直接儲存租戶設定' }]
+            changes: [{ op: 'update', kind: 'Tenant', id: currentTenantRow.id, expectedRevision: currentTenantRow.revision, document: nextDoc, reason: unitReasonInput.trim() || 'Save tenant settings directly' }]
           })
         }
       )
       if (!plan.ok || plan.decision !== 'direct') {
-        setError(plan.blockingReasons.map((b) => b.message).join('、') || '此變更無法直接儲存，請送審。')
+        setError(plan.blockingReasons.map((b) => b.message).join('、') || 'This change requires review before it can be saved.')
         return
       }
       const saved = await cpFetch<{ status: string; results?: Array<{ revision: number }> }>('/platform/config/changes', {
         method: 'POST',
         headers: { 'Idempotency-Key': `unit-save-${plan.planId.slice(0, 12)}` },
-        body: JSON.stringify({ planId: plan.planId, digest: plan.digest, intent: 'save', reason: unitReasonInput.trim() || '直接儲存租戶設定' })
+        body: JSON.stringify({ planId: plan.planId, digest: plan.digest, intent: 'save', reason: unitReasonInput.trim() || 'Save tenant settings directly' })
       })
       const newRev = saved.results?.[0]?.revision ?? currentTenantRow.revision + 1
-      setNotice(`已儲存並立即生效：v${newRev}（並行上限 ${unitQuotaInput}）。`)
+      setNotice(`Saved and applied version ${newRev} (concurrency limit ${unitQuotaInput}).`)
       setUnitReasonInput('')
       await loadTenantSettings()
     } catch (err) {
-      setError(err instanceof ManagedApiError ? `儲存失敗（${err.code}）` : '無法儲存變更。')
+      setError(err instanceof ManagedApiError ? `Save failed (${err.code})` : 'Could not save changes.')
     } finally {
       setUnitSaving(false)
     }
@@ -638,14 +638,14 @@ export default function ManagedTenantsServices({
           ? `/platform/config/changes/${encodeURIComponent(item.changeId)}/withdraw`
           : `/tenants/${encodeURIComponent(tenantId)}/config/changes/${encodeURIComponent(item.changeId)}/withdraw`
       await cpFetch(path, { method: 'POST' })
-      setNotice(`已撤回申請 ${item.prRef ?? item.changeId.slice(0, 8)}，已套用設定不受影響。`)
+      setNotice(`Withdrew request ${item.prRef ?? item.changeId.slice(0, 8)}. Active settings are unchanged.`)
       await Promise.all([loadRequests(), loadPendingBadge()])
     } catch (err) {
       if (err instanceof ManagedApiError && err.status === 409) {
-        setError('此申請狀態已變更，已為您重新載入。')
+        setError('The request changed. Loaded the latest status.')
         await loadRequests()
       } else {
-        setError(err instanceof ManagedApiError ? `撤回失敗（${err.code}）` : '無法撤回申請。')
+        setError(err instanceof ManagedApiError ? `Withdrawal failed (${err.code})` : 'Could not withdraw request.')
       }
     } finally {
       setWithdrawingId(null)
@@ -655,7 +655,7 @@ export default function ManagedTenantsServices({
   async function handleDecision(item: ChangeItem, decision: 'approve' | 'reject') {
     const rejectReason = (rejectReasonById[item.changeId] ?? '').trim()
     if (decision === 'reject' && !rejectReason) {
-      setError('退回申請時必須填寫原因。')
+      setError('Enter a reason to return this request.')
       return
     }
     setDecidingId(item.changeId)
@@ -675,21 +675,21 @@ export default function ManagedTenantsServices({
           body: JSON.stringify({
             decision,
             expectedChangeRevision: item.changeRevision ?? 1,
-            reason: decision === 'reject' ? rejectReason : '核准通過'
+            reason: decision === 'reject' ? rejectReason : 'Approved'
           })
         }
       )
-      if (res.status === 'applied') setNotice('已核准並完成套用！新版本已生效。')
-      else if (res.status === 'in_review') setNotice(`已記錄您的核准，尚待其他必要審核方確認（${res.missingApprovals?.map((m) => m.description).join('、') ?? ''}）。`)
-      else if (res.status === 'rejected') setNotice('已退回此申請，原生效值維持不變。')
-      else if (res.status === 'blocked') setNotice('已核准，但因相依條件阻擋，目前標記為「已核准，待移轉」。')
+      if (res.status === 'applied') setNotice('Approved and applied. The new version is active.')
+      else if (res.status === 'in_review') setNotice(`Approval recorded. Waiting for other reviewers (${res.missingApprovals?.map((m) => m.description).join('、') ?? ''}).`)
+      else if (res.status === 'rejected') setNotice('Request returned. Active settings are unchanged.')
+      else if (res.status === 'blocked') setNotice('Approved, awaiting migration due to unresolved dependencies.')
       await Promise.all([loadRequests(), loadCapabilities(), loadTenantSettings(), loadPendingBadge()])
     } catch (err) {
       if (err instanceof ManagedApiError && (err.status === 409 || err.status === 412)) {
-        setError(`申請狀態已更新（${err.code}），已重新載入。`)
+        setError(`Request status changed (${err.code}). Loaded the latest status.`)
         await loadRequests()
       } else {
-        setError(err instanceof ManagedApiError ? `審核失敗（${err.code}）` : '無法送出審核決定。')
+        setError(err instanceof ManagedApiError ? `Review failed (${err.code})` : 'Could not submit review.')
       }
     } finally {
       setDecidingId(null)
@@ -714,7 +714,7 @@ export default function ManagedTenantsServices({
         onSessionExpired()
         return
       }
-      setError(err instanceof ManagedApiError ? `預檢失敗（${err.code}）` : '無法執行流程預檢。')
+      setError(err instanceof ManagedApiError ? `Preflight failed (${err.code})` : 'Could not run workflow preflight.')
     } finally {
       if (generation === preflightGeneration.current) setPreflightLoading(false)
     }
@@ -725,8 +725,8 @@ export default function ManagedTenantsServices({
     const matchingRuntimes = runtimes.filter((r) => r.environment === cap.environment)
     const defaultRt = matchingRuntimes[0]?.id ?? runtimes[0]?.id ?? ''
     setProposalIntent({
-      title: `申請訂閱：${cap.publicationId}`,
-      subtitle: `使用方 ${tenantName} → 提供方 ${cap.providerTenantName}（${cap.environment} · ${cap.contractVersion}）`,
+      title: `Request subscription to ${cap.publicationId}`,
+      subtitle: `Consumer ${tenantName} → Provider ${cap.providerTenantName} (${cap.environment} · ${cap.contractVersion})`,
       scopeType: 'tenant',
       tenantId,
       environment: cap.environment,
@@ -734,12 +734,12 @@ export default function ManagedTenantsServices({
       kind: 'ServiceSubscription',
       resourceId: `sub-${cap.publicationId}`,
       fields: [
-        { name: 'consumerRuntimeId', label: '使用方 Runtime', type: 'select', required: true, options: matchingRuntimes.map((r) => ({ value: r.id, label: `${r.name} (${r.environment})` })) },
-        { name: 'workflowId', label: '綁定流程 ID', type: 'text', required: true },
-        { name: 'stepId', label: '綁定步驟 ID', type: 'text', required: true },
-        { name: 'maxConcurrentRuns', label: '並行上限', type: 'number', required: true, min: 1, max: 100 },
-        { name: 'timeoutSeconds', label: '逾時秒數', type: 'number', required: true, min: 1, max: 3600 },
-        { name: 'expiresAt', label: '到期日', type: 'date', required: true }
+        { name: 'consumerRuntimeId', label: 'Consumer runtime', type: 'select', required: true, options: matchingRuntimes.map((r) => ({ value: r.id, label: `${r.name} (${r.environment})` })) },
+        { name: 'workflowId', label: 'Workflow ID', type: 'text', required: true },
+        { name: 'stepId', label: 'Step ID', type: 'text', required: true },
+        { name: 'maxConcurrentRuns', label: 'Concurrency limit', type: 'number', required: true, min: 1, max: 100 },
+        { name: 'timeoutSeconds', label: 'Timeout (seconds)', type: 'number', required: true, min: 1, max: 3600 },
+        { name: 'expiresAt', label: 'Expiration date', type: 'date', required: true }
       ],
       initialValues: {
         consumerRuntimeId: defaultRt,
@@ -772,8 +772,8 @@ export default function ManagedTenantsServices({
   function openUpdateSubscriptionProposal(cap: CapabilityItem) {
     if (!cap.bindingId) return
     setProposalIntent({
-      title: `修改授權：${cap.bindingId}`,
-      subtitle: `${cap.publicationId}（${cap.environment}）· 審核期間維持原有效值`,
+      title: `Edit access for ${cap.bindingId}`,
+      subtitle: `${cap.publicationId} (${cap.environment}) · Current access remains active during review`,
       scopeType: 'tenant',
       tenantId,
       environment: cap.environment,
@@ -782,14 +782,14 @@ export default function ManagedTenantsServices({
       resourceId: cap.bindingId,
       expectedRevision: cap.bindingRevision ?? undefined,
       currentDisplay: [
-        { label: '並行上限', value: String(cap.maxConcurrentRuns ?? '-') },
-        { label: '逾時秒數', value: `${cap.timeoutSeconds ?? '-'}s` },
-        { label: '到期日', value: cap.expiresAt ? cap.expiresAt.slice(0, 10) : '-' }
+        { label: 'Concurrency limit', value: String(cap.maxConcurrentRuns ?? '-') },
+        { label: 'Timeout (seconds)', value: `${cap.timeoutSeconds ?? '-'}s` },
+        { label: 'Expiration date', value: cap.expiresAt ? cap.expiresAt.slice(0, 10) : '-' }
       ],
       fields: [
-        { name: 'maxConcurrentRuns', label: '新並行上限', type: 'number', required: true, min: 1, max: 100 },
-        { name: 'timeoutSeconds', label: '新逾時秒數', type: 'number', required: true, min: 1, max: 3600 },
-        { name: 'expiresAt', label: '新到期日', type: 'date', required: true }
+        { name: 'maxConcurrentRuns', label: 'New concurrency limit', type: 'number', required: true, min: 1, max: 100 },
+        { name: 'timeoutSeconds', label: 'New timeout (seconds)', type: 'number', required: true, min: 1, max: 3600 },
+        { name: 'expiresAt', label: 'New expiration date', type: 'date', required: true }
       ],
       initialValues: {
         maxConcurrentRuns: cap.maxConcurrentRuns ?? 5,
@@ -819,8 +819,8 @@ export default function ManagedTenantsServices({
   function openRevokeSubscriptionProposal(cap: CapabilityItem) {
     if (!cap.bindingId) return
     setProposalIntent({
-      title: `撤銷授權：${cap.bindingId}`,
-      subtitle: `影響流程：${cap.workflowId ?? '-'} / ${cap.stepId ?? '-'}`,
+      title: `Revoke access to ${cap.bindingId}`,
+      subtitle: `Affected workflow · ${cap.workflowId ?? '-'} / ${cap.stepId ?? '-'}`,
       scopeType: 'tenant',
       tenantId,
       environment: cap.environment,
@@ -828,7 +828,7 @@ export default function ManagedTenantsServices({
       kind: 'ServiceSubscription',
       resourceId: cap.bindingId,
       expectedRevision: cap.bindingRevision ?? undefined,
-      destructiveNotice: '撤銷後該流程步驟將無法呼叫此服務。送審期間原授權仍有效。',
+      destructiveNotice: 'Revocation prevents this step from calling the service. Access remains active during review.',
       fields: [],
       initialValues: {},
       buildDocument: () => ({})
@@ -837,8 +837,8 @@ export default function ManagedTenantsServices({
 
   function openUpdatePublicationProposal(cap: CapabilityItem) {
     setProposalIntent({
-      title: `修改可見範圍：${cap.publicationId}`,
-      subtitle: `契約版本 ${cap.contractVersion} 不可原地變更，縮小範圍須先處理相依訂閱。`,
+      title: `Edit visibility for ${cap.publicationId}`,
+      subtitle: `Contract version ${cap.contractVersion} is immutable. Resolve dependent subscriptions before narrowing access.`,
       scopeType: 'tenant',
       tenantId,
       environment: cap.environment,
@@ -847,12 +847,12 @@ export default function ManagedTenantsServices({
       resourceId: cap.publicationId,
       expectedRevision: cap.revision,
       currentDisplay: [
-        { label: '可見範圍', value: cap.visibility },
-        { label: '允許租戶', value: (cap.allowedTenantIds ?? []).join(', ') || '（無）' }
+        { label: 'Visibility', value: cap.visibility },
+        { label: 'Allowed tenants', value: (cap.allowedTenantIds ?? []).join(', ') || '(none)' }
       ],
       fields: [
-        { name: 'visibility', label: '可見範圍', type: 'select', required: true, options: [{ value: 'listed', label: 'listed（僅名單內租戶可探索）' }, { value: 'private', label: 'private（僅本單位私有）' }] },
-        { name: 'allowedTenantIds', label: '允許探索的租戶 ID（逗號分隔）', type: 'text', placeholder: 'payment-dev, insurance' }
+        { name: 'visibility', label: 'Visibility', type: 'select', required: true, options: [{ value: 'listed', label: 'Listed (selected tenants only)' }, { value: 'private', label: 'Private (this tenant only)' }] },
+        { name: 'allowedTenantIds', label: 'Allowed tenant IDs (comma-separated)', type: 'text', placeholder: 'payment-dev, insurance' }
       ],
       initialValues: { visibility: cap.visibility, allowedTenantIds: (cap.allowedTenantIds ?? []).join(', ') },
       buildDocument: (v) => ({
@@ -878,8 +878,8 @@ export default function ManagedTenantsServices({
 
   function openUnpublishProposal(cap: CapabilityItem) {
     setProposalIntent({
-      title: `下架共用能力：${cap.publicationId}`,
-      subtitle: `${cap.environment} · 若仍有使用單位訂閱，系統將阻擋下架。`,
+      title: `Unpublish ${cap.publicationId}`,
+      subtitle: `${cap.environment} · Active subscriptions prevent removal.`,
       scopeType: 'tenant',
       tenantId,
       environment: cap.environment,
@@ -887,7 +887,7 @@ export default function ManagedTenantsServices({
       kind: 'SharedService',
       resourceId: cap.publicationId,
       expectedRevision: cap.revision,
-      destructiveNotice: '下架前必須確認所有相依訂閱已移轉或撤銷。',
+      destructiveNotice: 'Migrate or revoke all dependent subscriptions before unpublishing.',
       fields: [],
       initialValues: {},
       buildDocument: () => ({})
@@ -896,8 +896,8 @@ export default function ManagedTenantsServices({
 
   function openProviderRevokeConsumerProposal(cap: CapabilityItem, row: ConsumerBindingRow) {
     setProposalIntent({
-      title: `提供方撤銷授權：${row.consumerTenantName}`,
-      subtitle: `發布 ${cap.publicationId} · 綁定 ${row.bindingId}`,
+      title: `Revoke consumer access to ${row.consumerTenantName}`,
+      subtitle: `Publication ${cap.publicationId} · Binding ${row.bindingId}`,
       scopeType: 'tenant',
       tenantId,
       environment: row.environment,
@@ -905,7 +905,7 @@ export default function ManagedTenantsServices({
       kind: 'ServiceSubscription',
       resourceId: row.bindingId,
       expectedRevision: row.revision,
-      destructiveNotice: '僅撤銷指定使用單位對本項發布的訂閱。',
+      destructiveNotice: 'Only this consumer’s subscription to this publication will be revoked.',
       fields: [],
       initialValues: { __targetTenantId: row.consumerTenantId },
       buildDocument: () => ({})
@@ -915,20 +915,20 @@ export default function ManagedTenantsServices({
   function openCreateRoleBindingProposal() {
     const allowedRoles = session.isPlatformAdmin
       ? [
-          { value: 'viewer', label: 'Viewer（唯讀）' },
-          { value: 'developer', label: 'Developer（開發）' },
-          { value: 'operator', label: 'Operator（營運）' },
-          { value: 'team_admin', label: 'Team Admin（團隊管理）' }
+          { value: 'viewer', label: 'Viewer' },
+          { value: 'developer', label: 'Developer' },
+          { value: 'operator', label: 'Operator' },
+          { value: 'team_admin', label: 'Team Admin' }
         ]
       : [
-          { value: 'viewer', label: 'Viewer（唯讀）' },
-          { value: 'developer', label: 'Developer（開發）' },
-          { value: 'operator', label: 'Operator（營運）' }
+          { value: 'viewer', label: 'Viewer' },
+          { value: 'developer', label: 'Developer' },
+          { value: 'operator', label: 'Operator' }
         ]
     const defaultId = `rb-${Date.now().toString(36)}`
     setProposalIntent({
-      title: '新增角色綁定（僅選既有成員）',
-      subtitle: '不建立新帳號；Team Admin 僅能委派一般角色且不可自授。',
+      title: 'Add role binding for an existing member',
+      subtitle: 'This does not create an account. Team Admins can assign standard roles to other members only.',
       scopeType: 'tenant',
       tenantId,
       environment: 'UAT',
@@ -936,10 +936,10 @@ export default function ManagedTenantsServices({
       kind: 'RoleBinding',
       resourceId: defaultId,
       fields: [
-        { name: 'subjectId', label: '既有成員', type: 'select', required: true, options: users.filter((u) => u.id !== session.user.id).map((u) => ({ value: u.id, label: `${u.displayName} (${u.username})` })) },
-        { name: 'teamId', label: '所屬團隊', type: 'select', required: true, options: teams.map((t) => ({ value: t.id, label: String(t.applied.spec.name ?? t.id) })) },
-        { name: 'environment', label: '環境', type: 'select', required: true, options: [{ value: 'DEV', label: 'DEV' }, { value: 'UAT', label: 'UAT' }, { value: 'PROD', label: 'PROD' }] },
-        { name: 'role', label: '角色', type: 'select', required: true, options: allowedRoles }
+        { name: 'subjectId', label: 'Existing member', type: 'select', required: true, options: users.filter((u) => u.id !== session.user.id).map((u) => ({ value: u.id, label: `${u.displayName} (${u.username})` })) },
+        { name: 'teamId', label: 'Owning team', type: 'select', required: true, options: teams.map((t) => ({ value: t.id, label: String(t.applied.spec.name ?? t.id) })) },
+        { name: 'environment', label: 'Environment', type: 'select', required: true, options: [{ value: 'DEV', label: 'DEV' }, { value: 'UAT', label: 'UAT' }, { value: 'PROD', label: 'PROD' }] },
+        { name: 'role', label: 'Role', type: 'select', required: true, options: allowedRoles }
       ],
       initialValues: { subjectId: users.find((u) => u.id !== session.user.id)?.id ?? '', teamId: teams[0]?.id ?? '', environment: 'UAT', role: 'developer' },
       buildDocument: (v) => ({
@@ -953,19 +953,19 @@ export default function ManagedTenantsServices({
 
   function openCreateTenantProposal() {
     setProposalIntent({
-      title: '新增租戶（Tenant）',
-      subtitle: '新租戶預設零訂閱、獨立資料邊界。',
+      title: 'Add tenant',
+      subtitle: 'New tenants start with no subscriptions and a separate data boundary.',
       scopeType: 'platform',
       op: 'create',
       kind: 'Tenant',
       resourceId: (values) => String(values.id).trim(),
       tenantWideImpact: true,
       fields: [
-        { name: 'id', label: '租戶 ID（穩定識別碼）', type: 'text', required: true, placeholder: 'risk-unit' },
-        { name: 'name', label: '顯示名稱', type: 'text', required: true },
-        { name: 'orgUnitId', label: '組織單位代碼', type: 'text', required: true, placeholder: 'org-risk' },
-        { name: 'isolationMode', label: '隔離方式', type: 'select', required: true, options: [{ value: 'dedicated_schema', label: 'dedicated_schema' }, { value: 'dedicated_db', label: 'dedicated_db' }, { value: 'dedicated_deployment', label: 'dedicated_deployment' }] },
-        { name: 'maxConcurrentRuns', label: '並行配額上限', type: 'number', required: true, min: 1, max: 1000 }
+        { name: 'id', label: 'Tenant ID (stable identifier)', type: 'text', required: true, placeholder: 'risk-unit' },
+        { name: 'name', label: 'Display name', type: 'text', required: true },
+        { name: 'orgUnitId', label: 'Org unit code', type: 'text', required: true, placeholder: 'org-risk' },
+        { name: 'isolationMode', label: 'Isolation mode', type: 'select', required: true, options: [{ value: 'dedicated_schema', label: 'dedicated_schema' }, { value: 'dedicated_db', label: 'dedicated_db' }, { value: 'dedicated_deployment', label: 'dedicated_deployment' }] },
+        { name: 'maxConcurrentRuns', label: 'Concurrency quota', type: 'number', required: true, min: 1, max: 1000 }
       ],
       initialValues: { id: '', name: '', orgUnitId: '', isolationMode: 'dedicated_schema', maxConcurrentRuns: 10 },
       buildDocument: (v) => ({
@@ -979,8 +979,8 @@ export default function ManagedTenantsServices({
 
   function openRollbackProposal(rev: RevisionItem) {
     setProposalIntent({
-      title: `比較與回復：${rev.resourceId} → v${rev.revision}`,
-      subtitle: '回復會建立新版本並保留既有歷史，依現行政策重新驗權與判斷風險。',
+      title: `Compare and restore ${rev.resourceId} → v${rev.revision}`,
+      subtitle: 'Restoring creates a new version and preserves history. Current permission and risk policies apply.',
       scopeType: 'platform',
       op: 'update',
       kind: 'Tenant',
@@ -989,10 +989,10 @@ export default function ManagedTenantsServices({
       sourceRevision: rev.revision,
       tenantWideImpact: true,
       currentDisplay: [
-        { label: '目前版本', value: `v${currentTenantRow?.revision ?? '-'}` },
-        { label: '目前並行上限', value: `${currentQuotaVal} 次` },
-        { label: '目標版本', value: `v${rev.revision}` },
-        { label: '目標並行上限', value: `${rev.snapshot?.spec?.quota?.maxConcurrentRuns ?? '-'} 次` }
+        { label: 'Current version', value: `v${currentTenantRow?.revision ?? '-'}` },
+        { label: 'Current concurrency limit', value: `${currentQuotaVal} runs` },
+        { label: 'Target version', value: `v${rev.revision}` },
+        { label: 'Target concurrency limit', value: `${rev.snapshot?.spec?.quota?.maxConcurrentRuns ?? '-'} runs` }
       ],
       fields: [],
       initialValues: {},
@@ -1001,18 +1001,18 @@ export default function ManagedTenantsServices({
   }
 
   return (
-    <section className="grid gap-4 text-[#172536] min-w-0" aria-label="租戶與權限">
+    <section className="grid gap-4 text-[#172536] min-w-0" aria-label="Tenants & Services">
       {/* PROTOTYPE-MATCHED SCOPE HEADER & 4 TABS */}
       <div className="rounded-xl border border-[#dbe3ea] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h2 className="text-base font-bold text-[#172536]">租戶與權限</h2>
+            <h2 className="text-base font-bold text-[#172536]">Tenants & Services</h2>
             <span className="rounded-md bg-[#eef4ff] px-2.5 py-0.5 text-xs font-semibold text-[#0f62fe]">
               {tenantName}
             </span>
             {isVersioned && (
               <span className="rounded-md bg-[#e0f6ee] px-2 py-0.5 text-[11px] font-semibold text-[#087257]">
-                Versioned · DB 版本管理
+                Versioned · Database revisions
               </span>
             )}
           </div>
@@ -1028,17 +1028,17 @@ export default function ManagedTenantsServices({
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#c7d3dd] bg-white px-3 text-xs font-medium hover:bg-[#f2f5f9]"
           >
             <RefreshCw size={13} />
-            重新整理
+            Refresh
           </button>
         </div>
 
-        <nav className="mt-3 flex flex-wrap gap-1.5 border-t border-[#eaf0f5] pt-3" role="tablist" aria-label="租戶工作區">
+        <nav className="mt-3 flex flex-wrap gap-1.5 border-t border-[#eaf0f5] pt-3" role="tablist" aria-label="Tenant workspace">
           {(
             [
-              ['capabilities', '能力授權'],
-              ['members', '成員與角色'],
-              ['tenant', '租戶設定'],
-              ['requests', `變更中心${pendingBadgeCount > 0 ? ` · ${pendingBadgeCount} 待審` : ''}`]
+              ['capabilities', 'Capability Access'],
+              ['members', 'Members & Roles'],
+              ['tenant', 'Tenant Settings'],
+              ['requests', `Change Center${pendingBadgeCount > 0 ? ` · ${pendingBadgeCount} Pending review` : ''}`]
             ] as Array<[typeof subTab, string]>
           ).filter(([key]) => tenantId || key === 'tenant' || key === 'requests').map(([key, label]) => (
             <button
@@ -1081,34 +1081,34 @@ export default function ManagedTenantsServices({
             {/* Toolbar */}
             <div className="flex flex-wrap items-center gap-2 px-4 py-3">
               <div className="inline-flex rounded-md border border-[#c7d3dd] p-0.5 text-xs" role="tablist">
-                <button type="button" role="tab" aria-selected={view === 'shared'} onClick={() => { setView('shared'); setPage(1) }} className={`rounded px-2.5 py-1 font-medium ${view === 'shared' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>使用（目錄）</button>
-                <button type="button" role="tab" aria-selected={view === 'owned'} onClick={() => { setView('owned'); setPage(1) }} className={`rounded px-2.5 py-1 font-medium ${view === 'owned' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>提供（發布）</button>
+                <button type="button" role="tab" aria-selected={view === 'shared'} onClick={() => { setView('shared'); setPage(1) }} className={`rounded px-2.5 py-1 font-medium ${view === 'shared' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>Use (Catalog)</button>
+                <button type="button" role="tab" aria-selected={view === 'owned'} onClick={() => { setView('owned'); setPage(1) }} className={`rounded px-2.5 py-1 font-medium ${view === 'owned' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>Provide (Publications)</button>
               </div>
               <input
                 type="search"
-                aria-label="搜尋能力或提供單位"
+                aria-label="Search capabilities or providers"
                 value={searchQuery}
                 onChange={(e) => { setSearchQuery(e.target.value); setPage(1) }}
-                placeholder="搜尋能力、元件或提供單位…"
+                placeholder="Search capabilities, components or providers…"
                 className="h-8 min-w-[165px] flex-1 rounded-md border border-[#c7d3dd] px-2.5 text-xs"
               />
-              <select aria-label="環境篩選" value={envFilter} onChange={(e) => { setEnvFilter(e.target.value); setPage(1) }} className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
-                <option value="">全部環境</option>
+              <select aria-label="Filter by environment" value={envFilter} onChange={(e) => { setEnvFilter(e.target.value); setPage(1) }} className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
+                <option value="">All environments</option>
                 <option value="DEV">DEV</option>
                 <option value="UAT">UAT</option>
                 <option value="PROD">PROD</option>
               </select>
-              <select aria-label="服務類別篩選" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1) }} className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
+              <select aria-label="Filter by service category" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1) }} className="h-8 rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
                 {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
               <div className="inline-flex rounded-md border border-[#c7d3dd] p-0.5 text-xs">
-                <button type="button" aria-label="關係圖視圖" onClick={() => { setDisplayMode('graph'); setPage(1) }} className={`inline-flex items-center gap-1 rounded px-2 py-1 ${displayMode === 'graph' ? 'bg-[#edf2ff] font-semibold text-[#224fc4]' : 'text-[#5a6d82]'}`}>
+                <button type="button" aria-label="Graph view" onClick={() => { setDisplayMode('graph'); setPage(1) }} className={`inline-flex items-center gap-1 rounded px-2 py-1 ${displayMode === 'graph' ? 'bg-[#edf2ff] font-semibold text-[#224fc4]' : 'text-[#5a6d82]'}`}>
                   <LayoutGrid size={13} />
-                  關係圖
+                  Graph
                 </button>
-                <button type="button" aria-label="表格視圖" onClick={() => { setDisplayMode('table'); setPage(1) }} className={`inline-flex items-center gap-1 rounded px-2 py-1 ${displayMode === 'table' ? 'bg-[#edf2ff] font-semibold text-[#224fc4]' : 'text-[#5a6d82]'}`}>
+                <button type="button" aria-label="Table view" onClick={() => { setDisplayMode('table'); setPage(1) }} className={`inline-flex items-center gap-1 rounded px-2 py-1 ${displayMode === 'table' ? 'bg-[#edf2ff] font-semibold text-[#224fc4]' : 'text-[#5a6d82]'}`}>
                   <Table2 size={13} />
-                  表格
+                  Table
                 </button>
               </div>
             </div>
@@ -1116,10 +1116,10 @@ export default function ManagedTenantsServices({
             {/* Legend & clickable counts (.rel-counts) */}
             <div className="flex flex-wrap items-center gap-2 px-4 pb-2.5 text-xs">
               {[
-                { key: '', label: '全部', count: summary.total, tone: '#334155', tint: '#f1f5f9', dashed: false },
-                { key: 'active', label: '已授權', count: summary.active, tone: '#087257', tint: '#e0f6ee', dashed: false },
-                { key: 'pending', label: '待審核', count: summary.pending, tone: '#935307', tint: '#fff1d6', dashed: true },
-                { key: 'not_subscribed', label: '未訂閱', count: summary.notSubscribed, tone: '#a32e39', tint: '#ffeaed', dashed: true }
+                { key: '', label: 'All', count: summary.total, tone: '#334155', tint: '#f1f5f9', dashed: false },
+                { key: 'active', label: 'Authorized', count: summary.active, tone: '#087257', tint: '#e0f6ee', dashed: false },
+                { key: 'pending', label: 'Pending review', count: summary.pending, tone: '#935307', tint: '#fff1d6', dashed: true },
+                { key: 'not_subscribed', label: 'No subscription', count: summary.notSubscribed, tone: '#a32e39', tint: '#ffeaed', dashed: true }
               ].map((c) => (
                 <button
                   key={c.key}
@@ -1138,9 +1138,9 @@ export default function ManagedTenantsServices({
 
             {/* Relationship Graph Board (.rel-board) OR Table (.rel-table) */}
             {loading ? (
-              <p className="border-y border-[#dbe3ea] p-6 text-center text-xs text-[#5a6d82]">載入能力關係中…</p>
+              <p className="border-y border-[#dbe3ea] p-6 text-center text-xs text-[#5a6d82]">Loading capability relationships…</p>
             ) : capabilities.length === 0 ? (
-              <p className="border-y border-[#dbe3ea] p-6 text-center text-xs text-[#5a6d82]">目前篩選條件下尚無相符能力。</p>
+              <p className="border-y border-[#dbe3ea] p-6 text-center text-xs text-[#5a6d82]">No capabilities match these filters.</p>
             ) : displayMode === 'graph' ? (
               <div
                 className="grid grid-cols-1 items-center gap-3 border-y border-[#dbe3ea] p-4 lg:grid-cols-[minmax(0,1fr)_9%_minmax(0,1.65fr)_9%_minmax(0,1fr)] lg:p-5"
@@ -1153,7 +1153,7 @@ export default function ManagedTenantsServices({
                   </div>
                   <div className="text-sm font-bold">{tenantName}</div>
                   <small className="block text-[11px] text-[#d4e4ee]">
-                    {view === 'shared' ? '使用單位（Consumer）' : '提供單位（Provider）'}
+                    {view === 'shared' ? 'Consumer' : 'Provider'}
                   </small>
                 </div>
 
@@ -1191,7 +1191,7 @@ export default function ManagedTenantsServices({
                           className="shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap"
                           style={{ color: tone.tone, background: tone.tint }}
                         >
-                          {cap.pendingChange ? '審核中' : tone.label}
+                          {cap.pendingChange ? 'In review' : tone.label}
                         </span>
                       </button>
                     )
@@ -1207,7 +1207,7 @@ export default function ManagedTenantsServices({
                     <Building2 size={18} />
                   </div>
                   <div className="text-sm font-bold text-[#172536]">
-                    {selectedCap ? (view === 'shared' ? selectedCap.providerTenantName : `${consumerBindings.length} 個使用單位`) : '請選取節點'}
+                    {selectedCap ? (view === 'shared' ? selectedCap.providerTenantName : `${consumerBindings.length} consumers`) : 'Select a node'}
                   </div>
                   <small className="block text-[11px] text-[#5a6d82]">
                     {selectedCap ? `${selectedCap.environment} · ${selectedCap.ownerTeamName}` : '—'}
@@ -1219,11 +1219,11 @@ export default function ManagedTenantsServices({
                 <table className="w-full min-w-[600px] text-left text-xs">
                   <thead className="bg-[#f8fafc] text-[#5a6d82]">
                     <tr>
-                      <th className="px-4 py-2.5 font-medium">發布 ID / 版本</th>
-                      <th className="px-3 py-2.5 font-medium">環境 / 類別</th>
-                      <th className="px-3 py-2.5 font-medium">提供單位</th>
-                      <th className="px-3 py-2.5 font-medium">單位授權</th>
-                      <th className="px-4 py-2.5 font-medium">本人執行權</th>
+                      <th className="px-4 py-2.5 font-medium">Publication ID / Version</th>
+                      <th className="px-3 py-2.5 font-medium">Environment / Category</th>
+                      <th className="px-3 py-2.5 font-medium">Provider</th>
+                      <th className="px-3 py-2.5 font-medium">Tenant access</th>
+                      <th className="px-4 py-2.5 font-medium">My run access</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#eaf0f5]">
@@ -1238,10 +1238,10 @@ export default function ManagedTenantsServices({
                           <td className="px-3 py-2.5">{cap.providerTenantName}</td>
                           <td className="px-3 py-2.5">
                             <span className="rounded px-2 py-0.5 text-[11px] font-semibold" style={{ color: tone.tone, background: tone.tint }}>
-                              {cap.pendingChange ? '審核中' : tone.label}
+                              {cap.pendingChange ? 'In review' : tone.label}
                             </span>
                           </td>
-                          <td className="px-4 py-2.5 text-[11px]">{cap.personalPermission.canRun ? '可執行' : '唯讀／受限'}</td>
+                          <td className="px-4 py-2.5 text-[11px]">{cap.personalPermission.canRun ? 'Can run' : 'Read-only / Restricted'}</td>
                         </tr>
                       )
                     })}
@@ -1252,10 +1252,10 @@ export default function ManagedTenantsServices({
 
             {/* Pager (.rel-pager) */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-[#5a6d82]">
-              <span>共 {totalItems} 筆 · 第 {page} / {totalPages} 頁（關係圖每頁最多 5 筆）</span>
+              <span>Total {totalItems} results · Page {page} / {totalPages} (up to 5 per graph page)</span>
               <div className="flex gap-1.5">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded border border-[#c7d3dd] px-2.5 py-0.5 disabled:opacity-40">上一頁</button>
-                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded border border-[#c7d3dd] px-2.5 py-0.5 disabled:opacity-40">下一頁</button>
+                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded border border-[#c7d3dd] px-2.5 py-0.5 disabled:opacity-40">Previous</button>
+                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded border border-[#c7d3dd] px-2.5 py-0.5 disabled:opacity-40">Next</button>
               </div>
             </div>
 
@@ -1267,36 +1267,36 @@ export default function ManagedTenantsServices({
                     <b className="text-sm text-[#172536]">{tenantName} → {selectedCap.publicationId}</b>
                     <small className="block text-[11px] text-[#5a6d82]">
                       {selectedCap.pendingChange
-                        ? '有一筆審核中申請；核准套用前維持原有效權限。'
+                        ? 'One request is under review. Existing permissions remain active until approval and application.'
                         : selectedCap.subscriptionStatus === 'active'
-                          ? '已授權使用；調整或撤銷須經獨立審核。'
-                          : '尚未取得呼叫權；跨租戶申請須經雙方核准。'}
+                          ? 'Access granted. Changes and revocation require independent review.'
+                          : 'No permission to invoke. Both tenants must approve cross-tenant requests.'}
                     </small>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {selectedCap.availableActions.includes('propose_subscribe') && (
                       <button type="button" onClick={() => openSubscribeProposal(selectedCap)} className="rounded-md bg-[#0f62fe] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0353e9]">
-                        ＋ 申請授權
+                        + Request access
                       </button>
                     )}
                     {selectedCap.availableActions.includes('propose_update_subscription') && (
                       <button type="button" onClick={() => openUpdateSubscriptionProposal(selectedCap)} className="rounded-md bg-[#0f62fe] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0353e9]">
-                        修改授權
+                        Edit access
                       </button>
                     )}
                     {selectedCap.availableActions.includes('propose_revoke_subscription') && (
                       <button type="button" onClick={() => openRevokeSubscriptionProposal(selectedCap)} className="rounded-md border border-[#b42318] bg-white px-3 py-1.5 text-xs font-semibold text-[#b42318] hover:bg-[#fff5f5]">
-                        撤銷授權
+                        Revoke access
                       </button>
                     )}
                     {selectedCap.availableActions.includes('propose_update_publication') && (
                       <button type="button" onClick={() => openUpdatePublicationProposal(selectedCap)} className="rounded-md border border-[#0f62fe] bg-white px-3 py-1.5 text-xs font-semibold text-[#0f62fe] hover:bg-[#eef4ff]">
-                        修改可見範圍
+                        Edit visibility
                       </button>
                     )}
                     {selectedCap.availableActions.includes('propose_unpublish') && (
                       <button type="button" onClick={() => openUnpublishProposal(selectedCap)} className="rounded-md border border-[#b42318] bg-white px-3 py-1.5 text-xs font-semibold text-[#b42318] hover:bg-[#fff5f5]">
-                        下架共用能力
+                        Unpublish
                       </button>
                     )}
                   </div>
@@ -1304,28 +1304,28 @@ export default function ManagedTenantsServices({
 
                 <div className="grid grid-cols-1 gap-3 px-4 py-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
                   <div className="border-l-2 border-[#dbe3ea] pl-3">
-                    <b className="block text-[#5a6d82]">單位訂閱狀態</b>
+                    <b className="block text-[#5a6d82]">Tenant subscription</b>
                     <span className="font-semibold text-[#172536]">
                       {(STATUS_STYLE[selectedCap.subscriptionStatus]?.label ?? selectedCap.subscriptionStatus)}
-                      {selectedCap.maxConcurrentRuns ? ` · 並行 ${selectedCap.maxConcurrentRuns}` : ''}
+                      {selectedCap.maxConcurrentRuns ? ` · Concurrency ${selectedCap.maxConcurrentRuns}` : ''}
                     </span>
                   </div>
                   <div className="border-l-2 border-[#dbe3ea] pl-3">
-                    <b className="block text-[#5a6d82]">本人執行權</b>
+                    <b className="block text-[#5a6d82]">My run access</b>
                     <span className={selectedCap.personalPermission.canRun ? 'font-semibold text-[#087257]' : 'font-medium text-[#935307]'}>
                       {PERSONAL_REASON_LABELS[selectedCap.personalPermission.reasonCode] ?? selectedCap.personalPermission.reasonCode}
                     </span>
                   </div>
                   <div className="border-l-2 border-[#dbe3ea] pl-3">
-                    <b className="block text-[#5a6d82]">資料範圍與隔離</b>
-                    <span>{selectedCap.isolation} · {(selectedCap.dataClasses ?? []).join(', ') || '未標註'}</span>
+                    <b className="block text-[#5a6d82]">Data scope and isolation</b>
+                    <span>{selectedCap.isolation} · {(selectedCap.dataClasses ?? []).join(', ') || 'Unspecified'}</span>
                   </div>
                   <div className="border-l-2 border-[#dbe3ea] pl-3">
-                    <b className="block text-[#5a6d82]">申請狀態（獨立於生效值）</b>
+                    <b className="block text-[#5a6d82]">Request status (separate from active settings)</b>
                     <span>
                       {selectedCap.pendingChange
                         ? `${selectedCap.pendingChange.prRef ?? ''} · ${CHANGE_STATUS_LABELS[selectedCap.pendingChange.status] ?? selectedCap.pendingChange.status}`
-                        : '無待審變更'}
+                        : 'No pending changes'}
                     </span>
                   </div>
                 </div>
@@ -1334,22 +1334,22 @@ export default function ManagedTenantsServices({
                 {view === 'owned' && selectedCap.availableActions.includes('view_consumer_bindings') && (
                   <div className="border-t border-[#eaf0f5] px-4 py-3 text-xs space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <b>使用單位授權比較（{consumerBindings.length}）</b>
-                      <input type="search" value={consumerSearch} onChange={(e) => { setConsumerSearch(e.target.value); setConsumerPage(1) }} placeholder="搜尋使用單位…" className="h-7 rounded border border-[#c7d3dd] px-2 text-xs" />
+                      <b>Compare consumer access ({consumerBindings.length})</b>
+                      <input type="search" value={consumerSearch} onChange={(e) => { setConsumerSearch(e.target.value); setConsumerPage(1) }} placeholder="Search consumers…" className="h-7 rounded border border-[#c7d3dd] px-2 text-xs" />
                     </div>
                     {consumerBindings.length === 0 ? (
-                      <p className="text-[#5a6d82]">尚無已授權的使用單位。</p>
+                      <p className="text-[#5a6d82]">No authorized consumers yet.</p>
                     ) : (
                       <div className="divide-y divide-[#eaf0f5]">
                         {consumerBindings.map((row) => (
                           <div key={row.bindingId} className="flex flex-wrap items-center justify-between gap-2 py-2">
                             <div>
                               <b>{row.consumerTenantName}</b>
-                              <small className="block text-[11px] text-[#5a6d82]">{row.status} · 並行 {row.maxConcurrentRuns} · {row.environment}</small>
+                              <small className="block text-[11px] text-[#5a6d82]">{row.status} · Concurrency {row.maxConcurrentRuns} · {row.environment}</small>
                             </div>
                             {row.status === 'active' && (
                               <button type="button" onClick={() => openProviderRevokeConsumerProposal(selectedCap, row)} className="rounded border border-[#b42318] px-2.5 py-1 text-[11px] font-medium text-[#b42318] hover:bg-[#fff5f5]">
-                                撤銷授權
+                                Revoke access
                               </button>
                             )}
                           </div>
@@ -1358,10 +1358,10 @@ export default function ManagedTenantsServices({
                     )}
                     {consumerTotalPages > 1 && (
                       <div className="flex items-center justify-between text-[11px] text-[#5a6d82]">
-                        <span>第 {consumerPage} / {consumerTotalPages} 頁</span>
+                        <span>Page {consumerPage} / {consumerTotalPages}</span>
                         <div className="flex gap-1">
-                          <button type="button" disabled={consumerPage <= 1} onClick={() => setConsumerPage((p) => p - 1)} className="rounded border px-2 py-0.5 disabled:opacity-40">上頁</button>
-                          <button type="button" disabled={consumerPage >= consumerTotalPages} onClick={() => setConsumerPage((p) => p + 1)} className="rounded border px-2 py-0.5 disabled:opacity-40">下頁</button>
+                          <button type="button" disabled={consumerPage <= 1} onClick={() => setConsumerPage((p) => p - 1)} className="rounded border px-2 py-0.5 disabled:opacity-40">Previous</button>
+                          <button type="button" disabled={consumerPage >= consumerTotalPages} onClick={() => setConsumerPage((p) => p + 1)} className="rounded border px-2 py-0.5 disabled:opacity-40">Next</button>
                         </div>
                       </div>
                     )}
@@ -1373,8 +1373,8 @@ export default function ManagedTenantsServices({
 
           {/* HYB-03 Workflow Preflight */}
           <div className="rounded-xl border border-[#dbe3ea] bg-white p-4">
-            <h3 className="text-sm font-semibold">交付流程預檢（HYB-03 Preflight）</h3>
-            <p className="mt-0.5 text-xs text-[#5a6d82]">啟動前核對所有遠端步驟的已套用授權、契約版本、到期日、配額與緊急封鎖狀態（不啟動 Run）。</p>
+            <h3 className="text-sm font-semibold">Delivery workflow preflight</h3>
+            <p className="mt-0.5 text-xs text-[#5a6d82]">Check active permissions, contract versions, expiry dates, quotas and emergency blocks for remote steps without starting a run.</p>
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label className="flex flex-col gap-1 text-xs">
                 <span className="text-[#5a6d82]">Workflow ID</span>
@@ -1383,20 +1383,20 @@ export default function ManagedTenantsServices({
               <label className="flex flex-col gap-1 text-xs">
                 <span className="text-[#5a6d82]">Consumer Runtime</span>
                 <select value={preflightRuntimeId} onChange={(e) => { invalidatePreflight(); setPreflightRuntimeId(e.target.value); const f = runtimes.find((r) => r.id === e.target.value); if (f) setPreflightEnv(f.environment) }} className="h-8 max-w-[220px] rounded-md border border-[#c7d3dd] bg-white px-2 text-xs">
-                  {runtimes.length === 0 && <option value="">無可用 Runtime</option>}
+                  {runtimes.length === 0 && <option value="">No runtime available</option>}
                   {runtimes.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.environment})</option>)}
                 </select>
               </label>
               <button type="button" disabled={preflightLoading || !preflightRuntimeId} onClick={() => void runPreflight()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0f62fe] px-3 text-xs font-medium text-white hover:bg-[#0353e9] disabled:opacity-50">
                 <PlayCircle size={13} />
-                {preflightLoading ? '預檢中…' : '執行預檢'}
+                {preflightLoading ? 'Checking…' : 'Run preflight'}
               </button>
             </div>
             {preflightResult && (
               <div className="mt-3 rounded-lg border border-[#dbe3ea] bg-[#f8fafc] p-3 text-xs">
-                <div>Workflow：{preflightResult.workflowId}；Runtime：{preflightResult.consumerRuntimeId}；環境：{preflightResult.environment}</div>
+                <div>Workflow {preflightResult.workflowId} · Runtime {preflightResult.consumerRuntimeId} · Environment {preflightResult.environment}</div>
                 <div className="font-semibold">
-                  預檢結果：<span className={preflightResult.canStart ? 'text-[#087257]' : 'text-[#b42318]'}>{preflightResult.canStart ? '可啟動（canStart = true）' : '已阻擋（canStart = false）'}</span>
+                  Preflight result · <span className={preflightResult.canStart ? 'text-[#087257]' : 'text-[#b42318]'}>{preflightResult.canStart ? 'Ready (canStart = true)' : 'Blocked (canStart = false)'}</span>
                 </div>
                 <ul className="mt-2 space-y-1">
                   {preflightResult.steps.map((s) => (
@@ -1422,26 +1422,26 @@ export default function ManagedTenantsServices({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Users size={16} className="text-[#224fc4]" />
-              <h3 className="text-sm font-bold">{tenantName} · 成員與角色</h3>
+              <h3 className="text-sm font-bold">{tenantName} · Members & Roles</h3>
             </div>
             {isAdmin && users.length > 0 && teams.length > 0 && (
               <button type="button" onClick={openCreateRoleBindingProposal} className="inline-flex items-center gap-1 rounded-md bg-[#0f62fe] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0353e9]">
                 <Plus size={13} />
-                新增角色綁定
+                Add role binding
               </button>
             )}
           </div>
           <div className="rounded border-l-3 border-[#224fc4] bg-[#f0f5ff] px-3 py-2">
-            <b>我 · {session.user.displayName}</b>
+            <b>You · {session.user.displayName}</b>
             <span className="ml-2 rounded bg-[#edf2ff] px-2 py-0.5 font-semibold text-[#244d9d]">
-              {session.isPlatformAdmin ? 'Platform Admin' : session.managedTeamIds.length > 0 ? 'Team Admin' : '成員'}
+              {session.isPlatformAdmin ? 'Platform Admin' : session.managedTeamIds.length > 0 ? 'Team Admin' : 'Member'}
             </span>
             <small className="mt-0.5 block text-[11px] text-[#5a6d82]">
-              {session.isPlatformAdmin ? '可管理設定，未另授執行角色。' : isAdmin ? '僅可委派本組一般角色（Viewer / Developer / Operator），不能自授。' : '其他成員的角色僅限獲委派的管理員查看。'}
+              {session.isPlatformAdmin ? 'Can manage settings. No run role assigned.' : isAdmin ? 'Assign Viewer, Developer or Operator only to other members of your team.' : 'Only delegated administrators can see other members’ roles.'}
             </small>
           </div>
           {membersLoading ? (
-            <p className="text-[#5a6d82]">載入中…</p>
+            <p className="text-[#5a6d82]">Loading…</p>
           ) : (
             <div className="divide-y divide-[#eaf0f5]">
               {roleBindings
@@ -1454,15 +1454,15 @@ export default function ManagedTenantsServices({
                       <div>
                         <b className="font-mono">{r.id}</b>
                         <span className="ml-2 rounded bg-[#edf2ff] px-2 py-0.5 text-[11px] font-semibold text-[#244d9d]">{ROLE_LABELS[role] ?? role}</span>
-                        <small className="block text-[11px] text-[#5a6d82]">{String(r.applied.spec.subjectType)}: {String(r.applied.spec.subjectId).slice(0, 12)} · {r.environment ?? '全域'}</small>
+                        <small className="block text-[11px] text-[#5a6d82]">{String(r.applied.spec.subjectType)}: {String(r.applied.spec.subjectId).slice(0, 12)} · {r.environment ?? 'Global'}</small>
                       </div>
                       {canDelete ? (
                         <button
                           type="button"
                           onClick={() =>
                             setProposalIntent({
-                              title: `移除角色綁定：${r.id}`,
-                              subtitle: '僅移除此範圍角色，保留帳號。',
+                              title: `Remove role binding for ${r.id}`,
+                              subtitle: 'Remove this role in this scope and keep the account.',
                               scopeType: 'tenant',
                               tenantId,
                               environment: (r.environment as 'DEV' | 'UAT' | 'PROD') ?? undefined,
@@ -1470,7 +1470,7 @@ export default function ManagedTenantsServices({
                               kind: 'RoleBinding',
                               resourceId: r.id,
                               expectedRevision: r.revision,
-                              destructiveNotice: '移除綁定不會刪除使用者帳號。',
+                              destructiveNotice: 'Removing this binding preserves the user account.',
                               fields: [],
                               initialValues: {},
                               buildDocument: () => ({})
@@ -1478,10 +1478,10 @@ export default function ManagedTenantsServices({
                           }
                           className="rounded border border-[#b42318] px-2.5 py-1 text-[11px] font-medium text-[#b42318] hover:bg-[#fff5f5]"
                         >
-                          移除綁定
+                          Remove binding
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#8a99ad]">管理角色受保護</span>
+                        <span className="text-[11px] text-[#8a99ad]">Protected admin role</span>
                       )}
                     </div>
                   )
@@ -1505,33 +1505,33 @@ export default function ManagedTenantsServices({
           {/* LEFT: Dark Navy Banner + Inline Direct-Save Form */}
           <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold">租戶設定</h3>
-              <span className="text-[11px] text-[#5a6d82]">影響全租戶</span>
+              <h3 className="text-sm font-bold">Tenant Settings</h3>
+              <span className="text-[11px] text-[#5a6d82]">Tenant-wide impact</span>
             </div>
 
             {!tenantId ? (
-              <p>目前未加入任何租戶。可在平台層提出建立申請，核准後須另行指派成員。</p>
+              <p>You have no tenant memberships. Request a tenant at platform scope and assign members after approval.</p>
             ) : tenantLoading ? (
-              <p className="text-[#5a6d82]">載入中…</p>
+              <p className="text-[#5a6d82]">Loading…</p>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#173349] p-4 text-white">
                   <div>
                     <div className="text-base font-bold">{currentNameVal}</div>
                     <small className="block text-[12px] text-[#c8e1ee]">
-                      生效中 · v{currentTenantRow?.revision ?? 1} · {String(currentTenantRow?.applied.spec.isolationMode ?? 'dedicated_schema')}
+                      Active · v{currentTenantRow?.revision ?? 1} · {String(currentTenantRow?.applied.spec.isolationMode ?? 'dedicated_schema')}
                     </small>
                   </div>
                   <div className="text-right">
                     <strong className="text-3xl font-bold leading-none text-[#5eead4]">{currentQuotaVal}</strong>
-                    <span className="ml-1.5 text-xs text-[#c8e1ee]">次並行</span>
+                    <span className="ml-1.5 text-xs text-[#c8e1ee]"> concurrent runs</span>
                   </div>
                 </div>
 
                 {isVersioned && session.isPlatformAdmin && currentTenantRow ? (
                   <form className="space-y-3" onSubmit={(e) => void handleInlineUnitSubmit(e)}>
                     <label className="grid gap-1 font-semibold">
-                      顯示名稱
+                      Display name
                       <input
                         type="text"
                         value={unitNameInput}
@@ -1542,7 +1542,7 @@ export default function ManagedTenantsServices({
                       />
                     </label>
                     <label className="grid gap-1 font-semibold">
-                      同時執行上限
+                      Max concurrent runs
                       <input
                         type="number"
                         value={unitQuotaInput}
@@ -1553,17 +1553,17 @@ export default function ManagedTenantsServices({
                         className="h-9 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal"
                       />
                       <small className="font-normal text-[11px] text-[#5a6d82]">
-                        核定額度為 {approvedLimit} 次（硬上限 {hardLimit} 次）。超過核定額度會自動改為送審。
+                        Approved limit {approvedLimit} (hard limit {hardLimit}). Higher requests automatically go to review.
                       </small>
                     </label>
                     <label className="grid gap-1 font-semibold">
-                      變更說明（{unitNeedsReview ? '送審必填' : '選填'}）
+                      Reason ({unitNeedsReview ? 'required for review' : 'optional'})
                       <input
                         type="text"
                         value={unitReasonInput}
                         onChange={(e) => setUnitReasonInput(e.target.value)}
                         maxLength={120}
-                        placeholder="例如：增加整合測試容量"
+                        placeholder="e.g. Increase integration test capacity"
                         className="h-9 rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal"
                       />
                     </label>
@@ -1579,47 +1579,47 @@ export default function ManagedTenantsServices({
                         }`}
                       >
                         {unitInvalid
-                          ? `須為 1～${hardLimit} 的正整數`
+                          ? `Enter an integer from 1 to ${hardLimit}.`
                           : unitNeedsReview
-                            ? '超過核定額度，將送交獨立審核'
-                            : '儲存後立即生效'}
+                            ? 'Above the approved limit. Independent review required.'
+                            : 'Effective immediately after saving'}
                       </span>
                       <button
                         type="submit"
                         disabled={!unitDirty || unitInvalid || unitSaving}
                         className="rounded-md bg-[#0f62fe] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0353e9] disabled:opacity-45"
                       >
-                        {unitSaving ? '處理中…' : unitNeedsReview ? '送出審核' : '儲存變更'}
+                        {unitSaving ? 'Processing…' : unitNeedsReview ? 'Submit for review' : 'Save changes'}
                       </button>
                     </div>
                   </form>
                 ) : (
-                  <p className="text-[#5a6d82]">{!session.isPlatformAdmin ? '調整配額請聯絡平台管理員。' : session.configMode === 'gitops' ? '請透過 GitOps 變更租戶設定。' : '目前使用 legacy 模式。新增租戶與站內審核需啟用 versioned 模式。'}</p>
+                  <p className="text-[#5a6d82]">{!session.isPlatformAdmin ? 'Contact a platform administrator to adjust quotas.' : session.configMode === 'gitops' ? 'Use GitOps to change tenant settings.' : 'Legacy mode is active. Enable versioned mode to create tenants and review requests here.'}</p>
                 )}
               </>
             )}
                 {canProposeTenant && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eaf0f5] pt-3">
                     <button type="button" onClick={openCreateTenantProposal} className="rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]">
-                      ＋ 新增租戶
+                      + Add tenant
                     </button>
                     {currentTenantRow && (
                       <button
                         type="button"
                         onClick={() =>
                           setProposalIntent({
-                            title: `提出租戶移除計畫：${currentTenantRow.id}`,
-                            subtitle: '移除前須核對相依與保留計畫，不連帶刪除主機或業務資料。',
+                            title: `Propose removal of ${currentTenantRow.id}`,
+                            subtitle: 'Review dependencies and retention before removal. Hosts and business data are preserved.',
                             scopeType: 'platform',
                             op: 'delete',
                             kind: 'Tenant',
                             resourceId: currentTenantRow.id,
                             expectedRevision: currentTenantRow.revision,
                             tenantWideImpact: true,
-                            destructiveNotice: '不會自動級聯刪除業務資料。',
+                            destructiveNotice: 'Removing a tenant does not automatically delete business data.',
                             fields: [
-                              { name: 'dependencyList', label: '相依資源核對清單', type: 'textarea', required: true },
-                              { name: 'retentionPlan', label: '資料保留計畫', type: 'textarea', required: true }
+                              { name: 'dependencyList', label: 'Dependency checklist', type: 'textarea', required: true },
+                              { name: 'retentionPlan', label: 'Data retention plan', type: 'textarea', required: true }
                             ],
                             initialValues: { dependencyList: '', retentionPlan: '' },
                             buildDocument: () => ({})
@@ -1627,7 +1627,7 @@ export default function ManagedTenantsServices({
                         }
                         className="rounded-md border border-[#b42318] bg-white px-3 py-1.5 text-xs font-medium text-[#b42318] hover:bg-[#fff5f5]"
                       >
-                        移除租戶
+                        Remove tenant
                       </button>
                     )}
                   </div>
@@ -1637,13 +1637,13 @@ export default function ManagedTenantsServices({
           {/* RIGHT: Version History Card */}
           {isVersioned && tenantId && <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold">版本歷史</h3>
+              <h3 className="text-sm font-bold">Version history</h3>
               <History size={16} className="text-[#5a6d82]" />
             </div>
-            <p className="text-[11px] text-[#5a6d82]">每次儲存都會留下紀錄。回復時會建立新版本，保留原有歷史。</p>
+            <p className="text-[11px] text-[#5a6d82]">Every save is recorded. Restoring creates a new version and preserves previous revisions.</p>
             <div className="divide-y divide-[#eaf0f5]">
               {tenantRevisions.length === 0 ? (
-                <p className="py-3 text-[#5a6d82]">尚無歷史版本紀錄。</p>
+                <p className="py-3 text-[#5a6d82]">No previous versions.</p>
               ) : (
                 tenantRevisions.slice(0, 5).map((rev) => {
                   const isCurrent = rev.revision === currentTenantRow?.revision
@@ -1651,21 +1651,21 @@ export default function ManagedTenantsServices({
                     <div key={rev.id} className="flex items-center justify-between gap-2 py-2.5">
                       <div className="min-w-0">
                         <b className="font-mono text-[#172536]">
-                          v{rev.revision}　並行 {rev.snapshot?.spec?.quota?.maxConcurrentRuns ?? '-'}
+                          v{rev.revision} · Concurrency {rev.snapshot?.spec?.quota?.maxConcurrentRuns ?? '-'}
                         </b>
                         <small className="block truncate text-[11px] text-[#5a6d82]">
                           {rev.actorName || 'system'} · {rev.createdAt.slice(0, 16).replace('T', ' ')} · {rev.reason}
                         </small>
                       </div>
                       {isCurrent ? (
-                        <span className="shrink-0 rounded-md bg-[#e1f5eb] px-2 py-0.5 text-[11px] font-semibold text-[#146245]">目前版本</span>
+                        <span className="shrink-0 rounded-md bg-[#e1f5eb] px-2 py-0.5 text-[11px] font-semibold text-[#146245]">Current version</span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => openRollbackProposal(rev)}
                           className="shrink-0 rounded border border-[#c7d3dd] bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-[#f2f5f9]"
                         >
-                          比較與回復
+                          Compare and restore
                         </button>
                       )}
                     </div>
@@ -1682,7 +1682,7 @@ export default function ManagedTenantsServices({
               }}
               className="w-full rounded-md border border-[#c7d3dd] bg-white py-1.5 text-xs font-medium hover:bg-[#f2f5f9]"
             >
-              查看完整歷史
+              View full history
             </button>
           </section>}
         </div>
@@ -1692,11 +1692,11 @@ export default function ManagedTenantsServices({
       {subTab === 'requests' && (
         <section className="rounded-xl border border-[#dbe3ea] bg-white p-5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold">{isVersioned ? '變更中心' : '我的申請'}</h3>
+            <h3 className="text-sm font-bold">{isVersioned ? 'Change Center' : 'My requests'}</h3>
             {session.isPlatformAdmin && tenantId && (
               <div className="inline-flex rounded-md border border-[#c7d3dd] p-0.5">
-                <button type="button" onClick={() => setRequestsScope('tenant')} className={`rounded px-2.5 py-1 ${requestsScope === 'tenant' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>本租戶</button>
-                <button type="button" onClick={() => setRequestsScope('platform')} className={`rounded px-2.5 py-1 ${requestsScope === 'platform' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>平台層</button>
+                <button type="button" onClick={() => setRequestsScope('tenant')} className={`rounded px-2.5 py-1 ${requestsScope === 'tenant' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>This tenant</button>
+                <button type="button" onClick={() => setRequestsScope('platform')} className={`rounded px-2.5 py-1 ${requestsScope === 'platform' ? 'bg-[#19354b] text-white' : 'text-[#3b4f66]'}`}>Platform</button>
               </div>
             )}
           </div>
@@ -1705,9 +1705,9 @@ export default function ManagedTenantsServices({
             <div className="flex flex-wrap gap-1.5" role="tablist">
               {(
                 [
-                  ['reviewable', '待我審核'],
-                  ['mine', '我的申請'],
-                  ['history', '變更歷史']
+                  ['reviewable', 'Awaiting my review'],
+                  ['mine', 'My requests'],
+                  ['history', 'Change history']
                 ] as Array<[typeof changeCenterView, string]>
               ).map(([k, lbl]) => (
                 <button
@@ -1729,23 +1729,23 @@ export default function ManagedTenantsServices({
           )}
 
           {requestsLoading ? (
-            <p className="py-4 text-[#5a6d82]">載入中…</p>
+            <p className="py-4 text-[#5a6d82]">Loading…</p>
           ) : changeCenterView === 'history' ? (
             revisions.length === 0 ? (
-              <div className="rounded border-l-3 border-[#224fc4] bg-[#f0f5ff] p-3">此範圍尚無已提交版本歷史。</div>
+              <div className="rounded border-l-3 border-[#224fc4] bg-[#f0f5ff] p-3">No committed versions in this scope.</div>
             ) : (
               <div className="divide-y divide-[#eaf0f5]">
                 {revisions.map((rev) => (
                   <div key={rev.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <div className="min-w-0">
-                      <b className="font-mono">v{rev.revision}　{rev.kind}:{rev.resourceId}</b>
+                      <b className="font-mono">v{rev.revision} · {rev.kind}:{rev.resourceId}</b>
                       <small className="block text-[11px] text-[#5a6d82]">
-                        {rev.actorName || 'system'} · {rev.source}{rev.restoredFromRevision ? ` (回復自 v${rev.restoredFromRevision})` : ''} · {rev.reason}
+                        {rev.actorName || 'system'} · {rev.source}{rev.restoredFromRevision ? ` (restored from v${rev.restoredFromRevision})` : ''} · {rev.reason}
                       </small>
                     </div>
                     {rev.kind === 'Tenant' && rev.resourceId === tenantId && currentTenantRow && session.isPlatformAdmin && (
                       <button type="button" onClick={() => openRollbackProposal(rev)} className="rounded border border-[#c7d3dd] bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-[#f2f5f9]">
-                        比較與回復
+                        Compare and restore
                       </button>
                     )}
                   </div>
@@ -1754,16 +1754,16 @@ export default function ManagedTenantsServices({
             )
           ) : requests.length === 0 ? (
             <div className="rounded border-l-3 border-[#224fc4] bg-[#f0f5ff] p-3">
-              {changeCenterView === 'reviewable' ? '目前沒有待您審核的申請。' : '目前沒有紀錄。可從「能力授權」或「租戶設定」開始。'}
+              {changeCenterView === 'reviewable' ? 'No requests awaiting your review.' : 'No records yet. Start in Capability Access or Tenant Settings.'}
             </div>
           ) : (
             <div className="divide-y divide-[#eaf0f5]">
               {requests.map((item) => (
                 <div key={item.changeId} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <b>#{item.prRef ?? item.changeId.slice(0, 8)}　{item.reason}</b>
+                    <b>#{item.prRef ?? item.changeId.slice(0, 8)} · {item.reason}</b>
                     <small className="block text-[11px] text-[#5a6d82]">
-                      {item.environment ?? '全域'} · r{item.changeRevision ?? 1} · {item.decisions?.length ?? 0} 票 · {item.createdAt.slice(0, 16).replace('T', ' ')}
+                      {item.environment ?? 'Global'} · r{item.changeRevision ?? 1} · {item.decisions?.length ?? 0} votes · {item.createdAt.slice(0, 16).replace('T', ' ')}
                     </small>
                   </div>
                   <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
@@ -1781,18 +1781,18 @@ export default function ManagedTenantsServices({
                     {item.canReview && (
                       <>
                         <button type="button" disabled={decidingId === item.changeId} onClick={() => void handleDecision(item, 'approve')} className="rounded bg-[#087257] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065f46] disabled:opacity-50">
-                          核准
+                          Approve
                         </button>
-                        <input type="text" aria-label="退回原因" placeholder="退回原因" value={rejectReasonById[item.changeId] ?? ''} onChange={(e) => setRejectReasonById((p) => ({ ...p, [item.changeId]: e.target.value }))} className="h-7 w-24 rounded border border-[#c7d3dd] px-2 text-[11px]" />
+                        <input type="text" aria-label="Reason for return" placeholder="Reason for return" value={rejectReasonById[item.changeId] ?? ''} onChange={(e) => setRejectReasonById((p) => ({ ...p, [item.changeId]: e.target.value }))} className="h-7 w-24 rounded border border-[#c7d3dd] px-2 text-[11px]" />
                         <button type="button" disabled={decidingId === item.changeId} onClick={() => void handleDecision(item, 'reject')} className="rounded border border-[#b42318] px-2.5 py-1 text-[11px] font-semibold text-[#b42318] hover:bg-[#fff5f5] disabled:opacity-50">
-                          退回
+                          Return
                         </button>
                       </>
                     )}
                     {item.canWithdraw && (
                       <button type="button" disabled={withdrawingId === item.changeId} onClick={() => void handleWithdraw(item)} className="inline-flex items-center gap-1 rounded border border-[#b42318] px-2.5 py-1 text-[11px] font-semibold text-[#b42318] hover:bg-[#fff5f5] disabled:opacity-50">
                         <Undo2 size={11} />
-                        {withdrawingId === item.changeId ? '撤回中…' : '撤回申請'}
+                        {withdrawingId === item.changeId ? 'Withdrawing…' : 'Withdraw request'}
                       </button>
                     )}
                   </div>
@@ -1810,8 +1810,8 @@ export default function ManagedTenantsServices({
           onSubmitted={(res) => {
             setNotice(
               res.status === 'applied'
-                ? `已直接儲存並生效（編號 ${res.prRef}）。`
-                : `已送出申請 ${res.prRef}（狀態：${CHANGE_STATUS_LABELS[res.status] ?? res.status}）。`
+                ? `Saved and applied (ID ${res.prRef}).`
+                : `Request submitted ${res.prRef} (status ${CHANGE_STATUS_LABELS[res.status] ?? res.status}).`
             )
             void Promise.all([loadCapabilities(), loadTenantSettings(), loadPendingBadge()])
             if (subTab === 'requests') void loadRequests()

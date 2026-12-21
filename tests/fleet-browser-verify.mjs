@@ -395,13 +395,13 @@ async function runManagedVerification(browser) {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'fleet-managed-split-1440.png') })
 
     // Switch to Multi-Runtime Overview Table view and capture screenshot
-    await page.getByRole('button', { name: '多機總覽表' }).click()
+    await page.getByRole('button', { name: 'Fleet table' }).click()
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'fleet-managed-table-1440.png') })
 
     // Switch back to Split + collapsible grouping by environment + 375px mobile check
-    await page.getByRole('button', { name: '雙欄＋Sticky 詳情' }).click()
-    await page.getByRole('button', { name: '依環境折疊' }).click()
+    await page.getByRole('button', { name: 'Split view' }).click()
+    await page.getByRole('button', { name: 'Environment', exact: true }).click()
     await page.setViewportSize({ width: 375, height: 844 })
     await page.waitForTimeout(250)
     const overflowManaged = await page.evaluate(

@@ -18,7 +18,7 @@ export default function Home() {
           role="alert"
           className="max-w-lg rounded-xl border border-[#ebb7b9] bg-white p-6 shadow-sm"
         >
-          <h1 className="text-lg font-bold text-[#8c2228]">啟動設定錯誤</h1>
+          <h1 className="text-lg font-bold text-[#8c2228]">Startup configuration error</h1>
           <p className="mt-2 text-sm text-[#36495e]">{message}</p>
         </section>
       </main>

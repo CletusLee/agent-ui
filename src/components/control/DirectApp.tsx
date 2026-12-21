@@ -133,8 +133,8 @@ function Workspace() {
           <ManagedHeaderControls inFleet={activeView === 'control' && !searchParams.get('control_tab')} />
         </header>
         {agentOSOffline && <p role="status" className="cp-warning">
-          AgentOS 無法連線。請檢查連線後重新檢查。{' '}
-          <button type="button" className="underline" onClick={recheckAgentOSConnectivity}>重新檢查連線</button>
+          Cannot reach AgentOS. Check your connection and try again.{' '}
+          <button type="button" className="underline" onClick={recheckAgentOSConnectivity}>Check connection again</button>
         </p>}
         {storageError && (
           <p role="alert" className="cp-warning">

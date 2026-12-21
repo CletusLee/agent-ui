@@ -40,18 +40,18 @@ type PreviewState = {
 }
 
 const ROLE_OPTIONS: Array<{ value: TenantMember['role']; label: string }> = [
-  { value: 'viewer', label: 'Viewer（唯讀摘要）' },
-  { value: 'developer', label: 'Developer（執行／取消本人 Run）' },
-  { value: 'operator', label: 'Operator（排程／佇列操作）' },
-  { value: 'tenant_admin', label: 'Tenant Admin（租戶管理，需平台審核）' }
+  { value: 'viewer', label: 'Viewer (read summaries)' },
+  { value: 'developer', label: 'Developer (start and cancel own runs)' },
+  { value: 'operator', label: 'Operator (schedules and queues)' },
+  { value: 'tenant_admin', label: 'Tenant Admin (requires platform review)' }
 ]
 
 const ENV_OPTIONS = ['DEV', 'UAT', 'PROD'] as const
 
 function formatRuntimeScope(value: { runtimeIds?: string[] } | null): string {
-  if (!value) return '無'
-  if (value.runtimeIds === undefined) return '全部'
-  return value.runtimeIds.length ? value.runtimeIds.join(', ') : '範圍異常'
+  if (!value) return 'None'
+  if (value.runtimeIds === undefined) return 'All'
+  return value.runtimeIds.length ? value.runtimeIds.join(', ') : 'Invalid scope'
 }
 
 function getCsrfToken(): string {
@@ -117,7 +117,7 @@ export function ManagedTenantMembersPanel({
           setError(null)
         } else {
           setForbidden(false)
-          setError(body?.code ?? `無法載入成員清單（HTTP ${mRes.status}）`)
+          setError(body?.code ?? `Could not load members (HTTP ${mRes.status})`)
         }
         setMembers([])
         setCandidates([])
@@ -133,12 +133,12 @@ export function ManagedTenantMembersPanel({
       setCandidates(cData.items ?? [])
       setChanges(chData.items ?? [])
       setHistoryAvailable(chRes.ok)
-      const failures = [!cRes.ok && '無法載入候選帳號', !chRes.ok && '無法載入角色變更紀錄'].filter(Boolean)
-      if (failures.length) setError(failures.join('；'))
+      const failures = [!cRes.ok && 'Could not load eligible accounts', !chRes.ok && 'Could not load role change history'].filter(Boolean)
+      if (failures.length) setError(failures.join(';'))
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return
       setHistoryAvailable(false)
-      setError('載入租戶成員資料失敗，請稍後重試。')
+      setError('Could not load tenant members. Try again later.')
     } finally {
       setLoading(false)
     }
@@ -190,7 +190,7 @@ export function ManagedTenantMembersPanel({
 
   const handlePreview = async () => {
     if (!selectedUserId) {
-      setError('請先選擇成員或候選帳號。')
+      setError('Select a member or eligible account first.')
       return
     }
     setSubmitting(true)
@@ -208,9 +208,9 @@ export function ManagedTenantMembersPanel({
       })
       const data = (await res.json()) as PreviewState
       setPreview(data)
-      if (!res.ok) setError('預覽未通過驗證，請確認下方錯誤項目。')
+      if (!res.ok) setError('Preview validation failed. Review the issues below.')
     } catch {
-      setError('預覽請求失敗。')
+      setError('Preview request failed.')
     } finally {
       setSubmitting(false)
     }
@@ -218,7 +218,7 @@ export function ManagedTenantMembersPanel({
 
   const handleSubmitProposal = async () => {
     if (!selectedUserId || !reason.trim()) {
-      setError('送審前請選擇目標帳號並填寫變更原因。')
+      setError('Select an account and enter a reason before submitting.')
       return
     }
     setSubmitting(true)
@@ -237,15 +237,15 @@ export function ManagedTenantMembersPanel({
       })
       const data = (await res.json()) as { changeId?: string; code?: string }
       if (!res.ok) {
-        setError(data.code ?? `送審失敗（HTTP ${res.status}）`)
+        setError(data.code ?? `Submission failed (HTTP ${res.status})`)
         return
       }
-      setNotice(`已送出角色變更申請（待獨立審核）：${data.changeId}`)
+      setNotice(`Role change submitted for independent review · ${data.changeId}`)
       setPreview(null)
       setReason('')
       await loadAll()
     } catch {
-      setError('送審請求失敗。')
+      setError('Submission request failed.')
     } finally {
       setSubmitting(false)
     }
@@ -254,7 +254,7 @@ export function ManagedTenantMembersPanel({
   const handleDecision = async (item: RoleChangeItem, decision: 'approve' | 'reject') => {
     const note = (decisionReason[item.changeId] ?? '').trim()
     if (decision === 'reject' && !note) {
-      setError('退回時必須填寫原因。')
+      setError('Enter a reason for returning this request.')
       return
     }
     setSubmitting(true)
@@ -273,20 +273,20 @@ export function ManagedTenantMembersPanel({
           },
           body: JSON.stringify({
             decision,
-            reason: note || '核准角色變更',
+            reason: note || 'Approve role change',
             expectedChangeRevision: item.changeRevision
           })
         }
       )
       const data = (await res.json()) as { status?: string; code?: string }
       if (!res.ok) {
-        setError(data.code ?? `審核操作失敗（HTTP ${res.status}）`)
+        setError(data.code ?? `Review failed (HTTP ${res.status})`)
         return
       }
-      setNotice(`變更單狀態已更新為：${data.status}`)
+      setNotice(`Change status updated to ${data.status}`)
       await loadAll()
     } catch {
-      setError('審核請求失敗。')
+      setError('Review request failed.')
     } finally {
       setSubmitting(false)
     }
@@ -309,12 +309,12 @@ export function ManagedTenantMembersPanel({
   }
 
   return (
-    <section className="space-y-4 rounded-xl border border-border/60 bg-background/60 p-4" aria-label="租戶成員與角色（v1alpha2）">
+    <section className="space-y-4 rounded-xl border border-border/60 bg-background/60 p-4" aria-label="Tenant members and roles (v1alpha2)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">成員與角色（單一有效租戶綁定）</h3>
+          <h3 className="text-sm font-semibold">Members & Roles (one active binding per tenant)</h3>
           <p className="text-xs text-muted-foreground">
-            租戶：{tenantName}（{tenantId}）。每個帳號在此租戶最多一筆角色綁定，所有變更皆須經獨立審核。
+            Tenant {tenantName} ({tenantId}). Each account can have one role binding in this tenant. All changes require independent review.
           </p>
         </div>
         <button
@@ -323,7 +323,7 @@ export function ManagedTenantMembersPanel({
           onClick={() => void loadAll()}
           disabled={loading}
         >
-          {loading ? '載入中…' : '重新整理'}
+          {loading ? 'Loading…' : 'Refresh'}
         </button>
       </div>
 
@@ -340,7 +340,7 @@ export function ManagedTenantMembersPanel({
 
       {forbidden ? (
         <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-3 text-xs text-muted-foreground">
-          僅限 Platform Admin 或獲完整委派的 Tenant Admin 查看與管理本租戶成員與角色。
+          Only Platform Admins and fully delegated Tenant Admins can view and manage members and roles.
         </div>
       ) : (
         <>
@@ -348,19 +348,19 @@ export function ManagedTenantMembersPanel({
         <table className="w-full min-w-[560px] text-left text-xs">
           <thead className="bg-muted/40 text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 font-medium">帳號</th>
-              <th className="px-3 py-2 font-medium">角色</th>
-              <th className="px-3 py-2 font-medium">作用環境</th>
-              <th className="px-3 py-2 font-medium">修訂號</th>
-              <th className="px-3 py-2 font-medium">狀態</th>
-              <th className="px-3 py-2 text-right font-medium">操作</th>
+              <th className="px-3 py-2 font-medium">Username</th>
+              <th className="px-3 py-2 font-medium">Role</th>
+              <th className="px-3 py-2 font-medium">Environments</th>
+              <th className="px-3 py-2 font-medium">Revision</th>
+              <th className="px-3 py-2 font-medium">Status</th>
+              <th className="px-3 py-2 text-right font-medium">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
             {members.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">
-                  {loading ? '載入成員中…' : '目前尚無可顯示的成員綁定。'}
+                  {loading ? 'Loading members…' : 'No member bindings to display.'}
                 </td>
               </tr>
             ) : (
@@ -370,7 +370,7 @@ export function ManagedTenantMembersPanel({
                   <td className="px-3 py-2">{member.role}</td>
                   <td className="px-3 py-2">{member.environments.join(', ')}</td>
                   <td className="px-3 py-2">v{member.revision}</td>
-                  <td className="px-3 py-2">{member.scopeValid ? member.status : '範圍異常'}</td>
+                  <td className="px-3 py-2">{member.scopeValid ? member.status : 'Invalid scope'}</td>
                   <td className="space-x-2 px-3 py-2 text-right">
                     <button
                       type="button"
@@ -378,7 +378,7 @@ export function ManagedTenantMembersPanel({
                       disabled={member.userId === currentUserId}
                       onClick={() => selectMemberForEdit(member, 'update')}
                     >
-                      編輯
+                      Edit
                     </button>
                     <button
                       type="button"
@@ -386,7 +386,7 @@ export function ManagedTenantMembersPanel({
                       disabled={member.userId === currentUserId}
                       onClick={() => selectMemberForEdit(member, 'delete')}
                     >
-                      移除
+                      Remove
                     </button>
                   </td>
                 </tr>
@@ -398,11 +398,11 @@ export function ManagedTenantMembersPanel({
 
       <div className="space-y-3 rounded-lg border border-border/60 p-3">
         <div className="text-xs font-medium">
-          提出角色變更申請（{op === 'create' ? '新增成員' : op === 'update' ? '調整角色／環境' : '移除成員'}）
+          Request role change ({op === 'create' ? 'Add member' : op === 'update' ? 'Change role or environments' : 'Remove member'})
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
-            <span className="text-muted-foreground">目標帳號</span>
+            <span className="text-muted-foreground">Target account</span>
             <select
               className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
               value={selectedUserId}
@@ -415,17 +415,17 @@ export function ManagedTenantMembersPanel({
                 setPreview(null)
               }}
             >
-              <option value="">請選擇既有帳號…</option>
+              <option value="">Select an existing account…</option>
               {candidates.map(c => (
                 <option key={c.userId} value={c.userId}>
-                  {c.displayName}（候選）
+                  {c.displayName} (eligible)
                 </option>
               ))}
               {members
                 .filter(m => m.userId !== currentUserId)
                 .map(m => (
                   <option key={m.userId} value={m.userId}>
-                    {m.displayName}（現有：{m.role}）
+                    {m.displayName} (current role {m.role})
                   </option>
                 ))}
             </select>
@@ -433,7 +433,7 @@ export function ManagedTenantMembersPanel({
 
           {op !== 'delete' && (
             <label className="space-y-1 text-xs">
-              <span className="text-muted-foreground">目標角色</span>
+              <span className="text-muted-foreground">Target role</span>
               <select
                 className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
                 value={role}
@@ -454,7 +454,7 @@ export function ManagedTenantMembersPanel({
 
         {op !== 'delete' && (
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="text-muted-foreground">作用環境：</span>
+            <span className="text-muted-foreground">Environments</span>
             {ENV_OPTIONS.map(env => (
               <label key={env} className="flex items-center gap-1.5">
                 <input type="checkbox" checked={environments.includes(env)} onChange={() => toggleEnv(env)} />
@@ -466,28 +466,28 @@ export function ManagedTenantMembersPanel({
 
         {op === 'update' && (
           <div className="text-xs text-muted-foreground">
-            Runtime 範圍：{runtimeIds === null ? '所有符合環境的 Runtime' : runtimeIds.join(', ') || '範圍異常'}
+            Runtime scope {runtimeIds === null ? 'All runtimes in selected environments' : runtimeIds.join(', ') || 'Invalid scope'}
           </div>
         )}
 
         <label className="block space-y-1 text-xs">
-          <span className="text-muted-foreground">變更原因（送審必填）</span>
+          <span className="text-muted-foreground">Reason (required for review)</span>
           <input
             type="text"
             className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
             value={reason}
             onChange={e => setReason(e.target.value)}
-            placeholder="例如：配合 UAT 專案加入開發者權限"
+            placeholder="e.g. Grant Developer access for the UAT project"
           />
         </label>
 
         {preview && (
           <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs">
             <div>
-              預覽結果：{preview.ok ? '通過驗證，可送審' : '驗證未通過'}
-              {preview.requiresPlatformApproval ? '（涉及 Tenant Admin，需平台管理員獨立審核）' : ''}
+              Preview {preview.ok ? 'Validated, ready for review' : 'Validation failed'}
+              {preview.requiresPlatformApproval ? '(Tenant Admin changes require independent platform review)' : ''}
             </div>
-            <div className="mt-1">Runtime 範圍：{formatRuntimeScope(preview.current)} → {formatRuntimeScope(preview.next)}{preview.diff.runtimesChanged ? '（範圍變更）' : ''}</div>
+            <div className="mt-1">Runtime scope {formatRuntimeScope(preview.current)} → {formatRuntimeScope(preview.next)}{preview.diff.runtimesChanged ? '(scope change)' : ''}</div>
             {preview.errors.length > 0 && (
               <ul className="mt-1 list-inside list-disc text-destructive">
                 {preview.errors.map((err, idx) => (
@@ -507,7 +507,7 @@ export function ManagedTenantMembersPanel({
             disabled={submitting || !selectedUserId}
             onClick={() => void handlePreview()}
           >
-            預覽差異
+            Preview changes
           </button>
           <button
             type="button"
@@ -515,17 +515,17 @@ export function ManagedTenantMembersPanel({
             disabled={submitting || !selectedUserId || !reason.trim()}
             onClick={() => void handleSubmitProposal()}
           >
-            送出獨立審核
+            Submit for independent review
           </button>
         </div>
       </div>
 
       <div className="space-y-2">
-        <h4 className="text-xs font-semibold">角色變更審核紀錄</h4>
+        <h4 className="text-xs font-semibold">Role change history</h4>
         {!historyAvailable ? (
-          <p className="text-xs text-muted-foreground">角色變更紀錄尚未載入。</p>
+          <p className="text-xs text-muted-foreground">Role history has not loaded yet.</p>
         ) : changes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">目前沒有待審或歷史角色變更單。</p>
+          <p className="text-xs text-muted-foreground">No pending or previous role changes.</p>
         ) : (
           <ul className="space-y-2">
             {changes.map(item => {
@@ -543,7 +543,7 @@ export function ManagedTenantMembersPanel({
                       <input
                         type="text"
                         className="min-w-[180px] flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
-                        placeholder="審核意見（退回必填）"
+                        placeholder="Review comment (required to return)"
                         value={decisionReason[item.changeId] ?? ''}
                         onChange={e => setDecisionReason(prev => ({ ...prev, [item.changeId]: e.target.value }))}
                       />
@@ -553,7 +553,7 @@ export function ManagedTenantMembersPanel({
                         disabled={submitting}
                         onClick={() => void handleDecision(item, 'approve')}
                       >
-                        核准並套用
+                        Approve and apply
                       </button>
                       <button
                         type="button"
@@ -561,7 +561,7 @@ export function ManagedTenantMembersPanel({
                         disabled={submitting}
                         onClick={() => void handleDecision(item, 'reject')}
                       >
-                        退回
+                        Return
                       </button>
                     </div>
                   )}

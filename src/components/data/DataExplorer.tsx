@@ -22,6 +22,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { SourceUnavailable, useDatabaseOptions } from '../control/WorkspaceSource'
 import FileSystemExplorer from './FileSystemExplorer'
 import {
+  isRbac403Message,
   getKnowledgeConfigAPI,
   getKnowledgeContentAPI,
   getLearningsAPI,
@@ -113,9 +114,6 @@ const JsonDetails = ({ label, value }: { label: string; value: unknown }) => (
   </details>
 )
 
-const isRbac403Message = (msg: string) =>
-  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
-
 const ErrorPanel = ({
   message,
   onRetry
@@ -127,7 +125,7 @@ const ErrorPanel = ({
     return (
       <div className="rounded-xl border border-amber-300 bg-amber-50 p-5">
         <p className="break-words text-sm text-amber-900">
-          目前帳號角色未獲授權存取此連線的資料集（預設拒絕敏感權限；請由平台管理員至 Control Plane → 帳號與權限 另授 knowledge.read / memory.read 權限）。
+          Your role cannot access these datasets. Sensitive permissions are denied by default. Ask a platform administrator to grant knowledge.read or memory.read under Control Plane → Accounts & Permissions.
         </p>
       </div>
     )

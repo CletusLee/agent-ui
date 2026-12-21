@@ -32,7 +32,7 @@ try {
   await page.getByText(/does not have permission/i).first().waitFor()
   await page.getByText(/endpoint is unavailable/i).first().waitFor()
   assert(await page.getByText('4', { exact: true }).count())
-  assert.equal(await page.getByText('此連線尚未啟用 Durable Queue').count(), 0)
+  assert.equal(await page.getByText('Durable Queue is disabled for this connection').count(), 0)
   authRejected = true
   await page.getByRole('button', { name: 'Retry Pending approvals' }).click()
   await page.getByText(/Token required|Token rejected|Connect to AgentOS/i).first().waitFor()

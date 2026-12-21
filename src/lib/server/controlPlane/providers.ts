@@ -109,7 +109,7 @@ export class PostgresAuthProvider implements AuthProvider {
     return {
       provider: 'postgres',
       localLoginEnabled: true,
-      label: 'PostgreSQL 本機認證'
+      label: 'Local PostgreSQL authentication'
     }
   }
 
@@ -182,7 +182,7 @@ export class EnterpriseStubAuthProvider implements AuthProvider {
       provider: 'enterprise_stub',
       localLoginEnabled: false,
       ssoLoginUrl: process.env.CONTROL_PLANE_ENTERPRISE_LOGIN_URL?.trim() || '/api/control-plane/v1/auth/sso',
-      label: '企業 SSO（可替換介面）'
+      label: 'Enterprise SSO (pluggable)'
     }
   }
 

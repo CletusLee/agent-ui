@@ -11,18 +11,18 @@ export const ROLE_LABELS: Record<ManagedRole, string> = {
 }
 
 export const SENSITIVE_ACTION_LABELS: { key: string; label: string }[] = [
-  { key: 'agent.instructions.read', label: '完整 Prompt' },
-  { key: 'session.read.own', label: '本人 Session' },
-  { key: 'session.read.team', label: '團隊 Session' },
-  { key: 'session.read.all', label: '範圍內所有 Session' },
-  { key: 'trace.read', label: 'Trace 摘要' },
-  { key: 'trace.payload.read', label: 'Trace 內容' },
-  { key: 'knowledge.read', label: '讀取 Knowledge' },
-  { key: 'knowledge.write', label: '寫入 Knowledge' },
-  { key: 'memory.read', label: '讀取 Memory' },
-  { key: 'memory.delete', label: '刪除 Memory' },
-  { key: 'data.export', label: '匯出資料' },
-  { key: 'approval.decide', label: '審批決策' }
+  { key: 'agent.instructions.read', label: 'Full prompts' },
+  { key: 'session.read.own', label: 'Own sessions' },
+  { key: 'session.read.team', label: 'Team sessions' },
+  { key: 'session.read.all', label: 'All sessions in scope' },
+  { key: 'trace.read', label: 'Trace summaries' },
+  { key: 'trace.payload.read', label: 'Trace content' },
+  { key: 'knowledge.read', label: 'Read knowledge' },
+  { key: 'knowledge.write', label: 'Write knowledge' },
+  { key: 'memory.read', label: 'Read memory' },
+  { key: 'memory.delete', label: 'Delete memory' },
+  { key: 'data.export', label: 'Export data' },
+  { key: 'approval.decide', label: 'Review decisions' }
 ]
 
 export type LoginConfig = {

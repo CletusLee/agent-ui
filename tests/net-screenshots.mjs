@@ -42,7 +42,7 @@ try {
   await page.screenshot({ path: `${out}/overview-without-queue.png` })
   await nav('Control Plane').click()
   await page.getByText('Operations', { exact: true }).first().click()
-  const queue = page.getByText('此連線尚未啟用 Durable Queue').first()
+  const queue = page.getByText('Durable Queue is disabled for this connection').first()
   await queue.waitFor()
   await queue.locator('..').evaluate((node) => node.scrollIntoView({ block: 'center' }))
   await page.screenshot({ path: `${out}/queue-unavailable.png` })
@@ -57,7 +57,7 @@ try {
     history.pushState(history.state, '', url)
     dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
   })
-  const systemQueue = page.locator('#queue').getByText('此連線尚未啟用 Durable Queue')
+  const systemQueue = page.locator('#queue').getByText('Durable Queue is disabled for this connection')
   await systemQueue.waitFor()
   assert.equal(paths.filter((path) => path === '/queue/stats').length, 1)
   assert.equal(paths.filter((path) => path === '/queue/jobs').length, 0)
@@ -66,7 +66,7 @@ try {
   await nav('Overview').click()
   offline = true
   await page.getByRole('button', { name: 'Refresh all' }).click()
-  await page.getByText('AgentOS 無法連線。', { exact: false }).waitFor()
+  await page.getByText('Cannot reach AgentOS.', { exact: false }).waitFor()
   await page.screenshot({ path: `${out}/connection-offline.png` })
   offline = false
   await page.reload()

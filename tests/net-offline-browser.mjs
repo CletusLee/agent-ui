@@ -37,23 +37,23 @@ try {
   await page.locator('nav[aria-label=Workspace]:visible').getByText('Overview', { exact: true }).click()
   await page.getByRole('button', { name: 'Retry Queued jobs' }).waitFor()
   await page.waitForTimeout(300)
-  assert.equal(await page.getByText('AgentOS 無法連線。', { exact: false }).count(), 0)
+  assert.equal(await page.getByText('Cannot reach AgentOS.', { exact: false }).count(), 0)
   mode = 'queue-timeout'
   await page.getByRole('button', { name: 'Retry Queued jobs' }).click()
   await page.getByText(/timed out/i).first().waitFor()
-  assert.equal(await page.getByText('AgentOS 無法連線。', { exact: false }).count(), 0)
+  assert.equal(await page.getByText('Cannot reach AgentOS.', { exact: false }).count(), 0)
   releaseTimeout()
   mode = 'offline'
   const before = probes
   await page.getByRole('button', { name: 'Refresh all' }).click()
-  await page.getByText('AgentOS 無法連線。', { exact: false }).waitFor()
+  await page.getByText('Cannot reach AgentOS.', { exact: false }).waitFor()
   await page.getByRole('button', { name: /Direct · Unreachable/ }).waitFor()
   await page.waitForTimeout(300)
   assert(probes - before <= 2, 'one shared probe plus the normal health refresh')
   assert.equal(await page.getByRole('button', { name: 'Retry Queued jobs' }).count(), 0)
   mode = 'online'
-  await page.getByRole('button', { name: '重新檢查連線' }).click()
-  await page.getByText('AgentOS 無法連線。', { exact: false }).waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Check connection again' }).click()
+  await page.getByText('Cannot reach AgentOS.', { exact: false }).waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: /Direct · Connected/ }).waitFor()
   await page.getByRole('button', { name: 'Refresh all' }).click()
   await page.getByText('Queued jobs', { exact: true }).waitFor()

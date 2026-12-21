@@ -361,7 +361,7 @@ try {
     assert(trace?.trace_id)
     await page.getByTitle(trace.trace_id, { exact: true }).first().click()
     await page
-      .getByLabel('Trace 詳情')
+      .getByLabel('Trace details')
       .getByText(trace.trace_id, { exact: true })
       .first()
       .waitFor()

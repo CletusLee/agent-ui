@@ -24,11 +24,11 @@ const ALL_ROLES: ManagedRole[] = ['platform_admin', 'team_admin', 'developer', '
 const DELEGABLE_ROLES: ManagedRole[] = ['developer', 'operator', 'viewer']
 
 const ROLE_DESCRIPTIONS: Record<ManagedRole, string> = {
-  platform_admin: '帳號、團隊、Registry 及憑證參照。執行需另授權。',
-  team_admin: '團隊成員、委派、執行、取消團隊 Run 及排程',
-  developer: '測試、執行、取消本人的 Run',
-  operator: '測試、執行、取消範圍內 Run、排程與 Queue',
-  viewer: '僅可讀取授權範圍內的去敏摘要'
+  platform_admin: 'Manage accounts, teams, registry entries and credential references. Runs require separate permission.',
+  team_admin: 'Manage team members and delegation, start and cancel team runs, and manage schedules',
+  developer: 'Test, start and cancel your own runs',
+  operator: 'Test, start and cancel runs within scope, and manage schedules and queues',
+  viewer: 'View redacted summaries within scope'
 }
 
 export default function ManagedAccess({ session, onSessionExpired }: Props) {
@@ -67,7 +67,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
         onSessionExpired()
         return
       }
-      setError('無法載入帳號與權限資料。')
+      setError('Could not load accounts and permissions.')
     } finally {
       setLoading(false)
     }
@@ -81,9 +81,9 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">帳號與權限</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Accounts & Permissions</h1>
           <p className="mt-1 text-sm text-[#5a6d82]">
-            團隊決定可見範圍，角色決定可執行的操作，敏感權限預設全拒。
+            Teams determine visibility. Roles determine actions. Sensitive permissions are denied by default.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -94,7 +94,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c7d3dd] bg-white px-3 py-2 text-sm font-medium hover:bg-[#f2f5f9]"
             >
               <Plus size={14} />
-              新增團隊
+              Add team
             </button>
           )}
           {session.isPlatformAdmin && session.localAuthManaged && (
@@ -104,7 +104,7 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
               className="inline-flex items-center gap-1.5 rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#1c41a8]"
             >
               <Plus size={15} />
-              新增帳號
+              Add account
             </button>
           )}
         </div>
@@ -112,17 +112,17 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
 
       {!session.localAuthManaged && (
         <div className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
-          認證由企業身分提供者接管，本機帳號建立與密碼重設為唯讀停用。
+          Your identity provider manages authentication. Local account creation and password resets are disabled.
         </div>
       )}
       {!directWrites && (
         <p className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
-          團隊與角色由「設定管理」控管。建立本機帳號後，請另行申請授權。
+          Manage teams and roles in Configuration. Request access separately after creating a local account.
         </p>
       )}
       {!session.localAuthzManaged && (
         <div className="rounded-lg bg-[#eff4fa] p-3 text-xs text-[#36495e]">
-          授權由企業授權模組管理，本機角色綁定為唯讀。
+          Your enterprise authorization provider manages roles. Local bindings are read-only.
         </div>
       )}
 
@@ -134,29 +134,29 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
 
       {loading ? (
         <div role="status" className="rounded-xl border border-[#dbe3ea] bg-white p-6 text-sm text-[#5a6d82]">
-          載入帳號清單中…
+          Loading accounts…
         </div>
       ) : (
         <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
           {users.length === 0 ? (
-            <div className="p-5 text-sm text-[#5a6d82]">目前授權範圍內尚無帳號。</div>
+            <div className="p-5 text-sm text-[#5a6d82]">No accounts in your scope.</div>
           ) : (
             users.map((u) => {
               const isMe = u.id === session.user.id
               const roleSummary = u.bindings.length
                 ? [...new Set(u.bindings.map((b) => ROLE_LABELS[b.role]))].join(' / ')
-                : '尚無角色綁定'
-              const teamSummary = u.teams.map((t) => t.name).join(', ') || '未歸屬團隊'
+                : 'No role bindings'
+              const teamSummary = u.teams.map((t) => t.name).join(', ') || 'No team'
               return (
                 <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                   <div className="min-w-0">
                     <div className="font-semibold">
                       {u.displayName} <span className="font-mono text-xs text-[#5a6d82]">({u.username})</span>
-                      {isMe ? ' · 我' : ''}
+                      {isMe ? ' · You' : ''}
                     </div>
                     <p className="mt-0.5 text-xs text-[#5a6d82]">
                       {teamSummary} · {roleSummary}
-                      {u.bindings.some((b) => b.runtimeId) ? ' · 含指定連線覆寫' : ''}
+                      {u.bindings.some((b) => b.runtimeId) ? ' · Connection overrides' : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -167,14 +167,14 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
                           : 'bg-[#ecf1f5] text-[#5a6d82]'
                       }`}
                     >
-                      {u.status === 'active' ? '啟用' : '停用'}
+                      {u.status === 'active' ? 'Enabled' : 'Disabled'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setEditingUser(u)}
                       className="rounded-md border border-[#c7d3dd] bg-white px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]"
                     >
-                      管理
+                      Manage
                     </button>
                   </div>
                 </div>
@@ -186,14 +186,14 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
 
       {/* Teams Summary */}
       {noTenant ? (
-        <p role="status" className="p-4 text-sm">目前沒有可用的租戶，暫時無法管理團隊與 AgentOS 授權。</p>
+        <p role="status" className="p-4 text-sm">Team and AgentOS permissions require an available tenant.</p>
       ) : <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
         <div className="px-5 py-4">
-          <h2 className="text-sm font-semibold">企業團隊</h2>
-          <p className="text-xs text-[#5a6d82]">與 Agno Team 分開管理，決定人員可見的 AgentOS 範圍。</p>
+          <h2 className="text-sm font-semibold">Enterprise teams</h2>
+          <p className="text-xs text-[#5a6d82]">Enterprise teams determine which AgentOS instances users can see. They are separate from Agno teams.</p>
         </div>
         {teams.length === 0 ? (
-          <div className="px-5 py-4 text-xs text-[#5a6d82]">尚無團隊。</div>
+          <div className="px-5 py-4 text-xs text-[#5a6d82]">No teams yet.</div>
         ) : (
           teams.map((t) => (
             <div key={t.id} className="flex items-center justify-between px-5 py-3 text-sm">
@@ -210,9 +210,9 @@ export default function ManagedAccess({ session, onSessionExpired }: Props) {
       {/* Fixed 5-role reference */}
       <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
         <div className="px-5 py-4">
-          <h2 className="text-sm font-semibold">固定角色</h2>
+          <h2 className="text-sm font-semibold">Built-in roles</h2>
           <p className="text-xs text-[#5a6d82]">
-            所有角色預設無權讀取完整 Prompt、私人 Session、Trace 內容及服務憑證。
+            By default, all roles lack access to full prompts, private sessions, trace content and service credentials.
           </p>
         </div>
         {ALL_ROLES.map((role) => (
@@ -298,7 +298,7 @@ function Modal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="關閉視窗"
+            aria-label="Close dialog"
             className="rounded-md p-1 text-[#5a6d82] hover:bg-[#ecf1f5]"
           >
             <X size={16} />
@@ -331,30 +331,30 @@ function AddTeamModal({
         method: 'POST',
         body: JSON.stringify({ name: name.trim(), description: description.trim() })
       })
-      await onSaved(`已建立團隊 ${name.trim()}`)
+      await onSaved(`Created team ${name.trim()}`)
     } catch (err) {
-      setError(err instanceof ManagedApiError ? `建立失敗（${err.code}）` : '建立失敗')
+      setError(err instanceof ManagedApiError ? `Creation failed (${err.code})` : 'Creation failed')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <Modal title="新增團隊" onClose={onClose}>
+    <Modal title="Add team" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <label className="block space-y-1 text-sm font-semibold">
-          <span>團隊名稱</span>
+          <span>Team name</span>
           <input
             type="text"
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="例如 Engineering"
+            placeholder="e.g. Engineering"
             className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
           />
         </label>
         <label className="block space-y-1 text-sm font-semibold">
-          <span>說明（選填）</span>
+          <span>Description (optional)</span>
           <input
             type="text"
             value={description}
@@ -365,14 +365,14 @@ function AddTeamModal({
         {error && <div role="alert" className="text-xs text-[#b22e35]">{error}</div>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-sm">
-            取消
+            Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
             className="rounded-md bg-[#224fc4] px-3.5 py-1.5 text-sm font-semibold text-white"
           >
-            建立
+            Create
           </button>
         </div>
       </form>
@@ -413,40 +413,40 @@ function AddUserModal({
           ...(directWrites ? { teamId: role === 'platform_admin' ? teamId || null : teamId, role } : {})
         })
       })
-      await onSaved(`已建立帳號 ${username.trim()}`)
+      await onSaved(`Created account ${username.trim()}`)
     } catch (err) {
-      setError(err instanceof ManagedApiError ? `建立失敗（${err.code}）` : '建立失敗')
+      setError(err instanceof ManagedApiError ? `Creation failed (${err.code})` : 'Creation failed')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <Modal title="新增本機帳號" onClose={onClose}>
+    <Modal title="Add local account" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <label className="block space-y-1 text-sm font-semibold">
-          <span>帳號名稱</span>
+          <span>Username</span>
           <input
             type="text"
             required
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="例如 cletus"
+            placeholder="e.g. cletus"
             className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
           />
         </label>
         <label className="block space-y-1 text-sm font-semibold">
-          <span>顯示名稱</span>
+          <span>Display name</span>
           <input
             type="text"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="例如 Cletus"
+            placeholder="e.g. Cletus"
             className="h-9 w-full rounded-md border border-[#c7d3dd] px-3 text-sm font-normal"
           />
         </label>
         <label className="block space-y-1 text-sm font-semibold">
-          <span>初始密碼（至少 8 碼）</span>
+          <span>Initial password (at least 8 characters)</span>
           <input
             type="password"
             required
@@ -458,7 +458,7 @@ function AddUserModal({
         </label>
         {directWrites && <div className="grid grid-cols-2 gap-3">
           <label className="block space-y-1 text-sm font-semibold">
-            <span>預設角色</span>
+            <span>Default role</span>
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as ManagedRole)}
@@ -472,14 +472,14 @@ function AddUserModal({
             </select>
           </label>
           <label className="block space-y-1 text-sm font-semibold">
-            <span>所屬團隊</span>
+            <span>Owning team</span>
             <select
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
               required={role !== 'platform_admin'}
               className="h-9 w-full rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal"
             >
-              {role === 'platform_admin' && <option value="">（平台範圍）</option>}
+              {role === 'platform_admin' && <option value="">(Platform scope)</option>}
               {teams.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -491,14 +491,14 @@ function AddUserModal({
         {error && <div role="alert" className="text-xs text-[#b22e35]">{error}</div>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-sm">
-            取消
+            Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
             className="rounded-md bg-[#224fc4] px-3.5 py-1.5 text-sm font-semibold text-white"
           >
-            建立
+            Create
           </button>
         </div>
       </form>
@@ -653,16 +653,16 @@ function EditUserModal({
         })
       }
 
-      await onSaved(`已更新 ${user.displayName} 的權限設定`)
+      await onSaved(`Updated permissions for ${user.displayName}`)
     } catch (err) {
       if (err instanceof ManagedApiError) {
         if (err.status === 401 && err.source === 'platform') {
           onSessionExpired()
           return
         }
-        setError(`儲存失敗（${err.code}）`)
+        setError(`Save failed (${err.code})`)
       } else {
-        setError('儲存失敗，請稍後重試。')
+        setError('Could not save. Try again later.')
       }
     } finally {
       setSubmitting(false)
@@ -680,13 +680,13 @@ function EditUserModal({
           method: 'PATCH',
           body: JSON.stringify({ status: nextStatus, expectedRevision: user.revision })
         })
-        await onSaved(nextStatus === 'disabled' ? `已停用 ${user.displayName} 並撤銷所有工作階段` : `已啟用 ${user.displayName}`)
+        await onSaved(nextStatus === 'disabled' ? `Disabled ${user.displayName} and revoked all sessions` : `Enabled ${user.displayName}`)
       } else if (actionConfirm === 'revoke') {
         await cpFetch(`/users/${user.id}/revoke-sessions`, { method: 'POST' })
-        await onSaved(`已強制登出 ${user.displayName} 的所有工作階段`)
+        await onSaved(`Signed out ${user.displayName} on all devices`)
       } else if (actionConfirm === 'reset_pwd') {
         if (newPassword.length < 8) {
-          setError('新密碼至少需要 8 碼。')
+          setError('Use at least 8 characters for the new password.')
           setSubmitting(false)
           return
         }
@@ -694,30 +694,30 @@ function EditUserModal({
           method: 'POST',
           body: JSON.stringify({ newPassword })
         })
-        await onSaved(`已重設 ${user.displayName} 的密碼並撤銷舊工作階段`)
+        await onSaved(`Reset the password for ${user.displayName} and revoked previous sessions`)
       }
     } catch (err) {
-      setError(err instanceof ManagedApiError ? `操作失敗（${err.code}）` : '操作失敗')
+      setError(err instanceof ManagedApiError ? `Action failed (${err.code})` : 'Action failed')
       setSubmitting(false)
     }
   }
 
   return (
-    <Modal title={`管理 ${user.displayName}`} onClose={onClose}>
+    <Modal title={`Manage ${user.displayName}`} onClose={onClose}>
       {actionConfirm ? (
         <div className="space-y-4 text-sm">
           <div className="rounded-lg bg-[#fcf4e7] p-3 text-[#7c4a0d]">
             {actionConfirm === 'toggle_status'
               ? user.status === 'active'
-                ? `確定要停用帳號 ${user.username}？這將立即撤銷該使用者的所有工作階段。`
-                : `確定要重新啟用帳號 ${user.username}？`
+                ? `Disable account ${user.username}? All sessions for this user will end immediately.`
+                : `Reactivate account ${user.username}?`
               : actionConfirm === 'revoke'
-                ? `確定要強制登出 ${user.username} 的所有工作階段？`
-                : `確定要重設 ${user.username} 的密碼？重設後所有既有工作階段將立即失效。`}
+                ? `Sign out ${user.username} on all devices?`
+                : `Reset the password for ${user.username}? All existing sessions will end immediately.`}
           </div>
           {actionConfirm === 'reset_pwd' && (
             <label className="block space-y-1 text-sm font-semibold">
-              <span>新密碼（至少 8 碼）</span>
+              <span>New password (at least 8 characters)</span>
               <input
                 type="password"
                 minLength={8}
@@ -737,7 +737,7 @@ function EditUserModal({
               }}
               className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-sm"
             >
-              取消
+              Cancel
             </button>
             <button
               type="button"
@@ -745,28 +745,27 @@ function EditUserModal({
               onClick={() => void executeLifecycleAction()}
               className="rounded-md bg-[#b22e35] px-3.5 py-1.5 text-sm font-semibold text-white"
             >
-              確認執行
+              Confirm
             </button>
           </div>
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-4">
           <div className="text-xs text-[#5a6d82]">
-            帳號：<strong className="font-mono text-[#172536]">{user.username}</strong> · 狀態：
-            {user.status === 'active' ? '啟用' : '停用'} · rev {user.revision}
+            Account <strong className="font-mono text-[#172536]">{user.username}</strong> · {user.status === 'active' ? 'Enabled' : 'Disabled'} · rev {user.revision}
           </div>
 
           {canEditBindings ? (
             <>
               {session.isPlatformAdmin && (
                 <label className="block space-y-1 text-sm font-semibold">
-                  <span>所屬團隊</span>
+                  <span>Owning team</span>
                   <select
                     value={selectedTeamId}
                     onChange={(e) => setSelectedTeamId(e.target.value)}
                     className="h-9 w-full rounded-md border border-[#c7d3dd] bg-white px-3 text-sm font-normal"
                   >
-                    <option value="">（無團隊 / 平台範圍）</option>
+                    <option value="">(No team / platform scope)</option>
                     {teams.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
@@ -778,12 +777,12 @@ function EditUserModal({
 
               {teamChanged && (
                 <div className="rounded-lg bg-[#fcf4e7] p-3 text-xs text-[#7c4a0d]">
-                  變更團隊後，原團隊的指定連線覆寫與敏感權限將立即清除，不會帶入新團隊。
+                  Changing teams immediately clears connection overrides and sensitive permissions from the previous team.
                 </div>
               )}
 
               <label className="block space-y-1 text-sm font-semibold">
-                <span>範圍內預設角色</span>
+                <span>Default role in scope</span>
                 <select
                   value={defaultRole}
                   onChange={(e) => setDefaultRole(e.target.value as ManagedRole)}
@@ -799,7 +798,7 @@ function EditUserModal({
 
               {!teamChanged && teamRuntimes.length > 0 && (
                 <details className="rounded-lg border border-[#dbe3ea] p-3">
-                  <summary className="cursor-pointer text-sm font-semibold">指定連線角色覆寫</summary>
+                  <summary className="cursor-pointer text-sm font-semibold">Connection role overrides</summary>
                   <div className="mt-3 space-y-3">
                     {teamRuntimes.map((rt) => (
                       <label key={rt.id} className="block space-y-1 text-xs font-semibold">
@@ -816,7 +815,7 @@ function EditUserModal({
                           }
                           className="h-8 w-full rounded-md border border-[#c7d3dd] bg-white px-2.5 text-xs font-normal"
                         >
-                          <option value="">沿用預設</option>
+                          <option value="">Use default</option>
                           {DELEGABLE_ROLES.map((r) => (
                             <option key={r} value={r}>
                               {ROLE_LABELS[r]}
@@ -831,9 +830,9 @@ function EditUserModal({
 
               {!teamChanged && session.isPlatformAdmin && teamRuntimes.length > 0 && (
                 <details className="rounded-lg border border-[#dbe3ea] p-3">
-                  <summary className="cursor-pointer text-sm font-semibold">敏感權限 · 依連線另授</summary>
+                  <summary className="cursor-pointer text-sm font-semibold">Sensitive permissions by connection</summary>
                   <p className="mt-1 text-xs text-[#5a6d82]">
-                    預設全拒。即使獲授，仍須上游支援資料隔離。
+                    Denied by default. Granted permissions still require upstream data isolation.
                   </p>
                   <div className="mt-3 space-y-3">
                     {teamRuntimes.map((rt) => (
@@ -860,7 +859,7 @@ function EditUserModal({
               )}
             </>
           ) : (
-            <p className="text-sm text-[#5a6d82]">此身分的角色無法在此變更。</p>
+            <p className="text-sm text-[#5a6d82]">You cannot change this account’s role here.</p>
           )}
 
           {session.isPlatformAdmin && !isMe && (
@@ -870,14 +869,14 @@ function EditUserModal({
                 onClick={() => setActionConfirm('toggle_status')}
                 className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]"
               >
-                {user.status === 'active' ? '停用帳號' : '啟用帳號'}
+                {user.status === 'active' ? 'Disable account' : 'Enable account'}
               </button>
               <button
                 type="button"
                 onClick={() => setActionConfirm('revoke')}
                 className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]"
               >
-                強制登出
+                Force sign-out
               </button>
               {session.localAuthManaged && (
                 <button
@@ -885,7 +884,7 @@ function EditUserModal({
                   onClick={() => setActionConfirm('reset_pwd')}
                   className="rounded-md border border-[#c7d3dd] px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f9]"
                 >
-                  重設密碼
+                  Reset password
                 </button>
               )}
             </div>
@@ -899,7 +898,7 @@ function EditUserModal({
               onClick={onClose}
               className="rounded-md border border-[#c7d3dd] px-3.5 py-2 text-sm font-medium"
             >
-              取消
+              Cancel
             </button>
             {canEditBindings && (
               <button
@@ -907,7 +906,7 @@ function EditUserModal({
                 disabled={submitting}
                 className="rounded-md bg-[#224fc4] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#1c41a8] disabled:opacity-40"
               >
-                {submitting ? '儲存中…' : '儲存'}
+                {submitting ? 'Saving…' : 'Save'}
               </button>
             )}
           </div>

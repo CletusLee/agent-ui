@@ -44,29 +44,29 @@ export async function GET(request: Request) {
       mode: getControlPlaneMode(),
       authSource: {
         kind: getAuthProviderKind(),
-        label: getAuthProviderKind() === 'postgres' ? 'PostgreSQL 本機認證' : '企業 SSO（可替換介面）',
+        label: getAuthProviderKind() === 'postgres' ? 'Local PostgreSQL authentication' : 'Enterprise SSO (pluggable)',
         readOnly: true
       },
       authzSource: {
         kind: getAuthzProviderKind(),
-        label: getAuthzProviderKind() === 'postgres' ? 'PostgreSQL RBAC' : '企業授權模組（可替換介面）',
+        label: getAuthzProviderKind() === 'postgres' ? 'PostgreSQL RBAC' : 'Enterprise authorization (pluggable)',
         readOnly: true
       },
       auditStore: {
         kind: getAuditStoreKind(),
-        label: getAuditStoreKind() === 'postgres' ? 'stdout + PostgreSQL 查詢表' : 'stdout 去敏結構化輸出（查詢未設定）'
+        label: getAuditStoreKind() === 'postgres' ? 'stdout + PostgreSQL audit table' : 'Redacted structured logs on stdout (queries disabled)'
       },
       core: [
         {
           id: 'postgres',
           label: 'PostgreSQL',
-          description: '帳號雜湊、工作階段、團隊與連線參照',
+          description: 'Password hashes, sessions, teams and connection references',
           ...cpDb.getStatus()
         },
         {
           id: 'vault',
           label: 'HashiCorp Vault',
-          description: '短效 DB 憑證 · 按需取得 AgentOS Token',
+          description: 'Short-lived DB credentials · AgentOS tokens on demand',
           ...vaultClient.getStatus()
         }
       ],

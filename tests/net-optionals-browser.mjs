@@ -48,7 +48,7 @@ try {
   assert.equal(paths.filter((x) => x === '/approvals').length, 1)
   assert.equal(paths.filter((x) => x === '/schedules').length, 1)
   approvalsEnabled = true
-  await approvals.getByRole('button', { name: '重新檢查' }).click()
+  await approvals.getByRole('button', { name: 'Recheck' }).click()
   await page.getByText('No visible pending approvals.').waitFor()
   assert.equal(paths.filter((x) => x === '/approvals').length, 2)
   assert.equal(paths.filter((x) => x === '/schedules').length, 1)

@@ -82,8 +82,8 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-primary/10 bg-card p-4">
       {caps.status('queue') === 'notConfigured' && <div role="status" className="space-y-2 text-sm">
-        <p>{caps.reason('queue').startsWith('Enable a durable queue') ? '此連線尚未啟用 Durable Queue' : 'Queue 統計尚未設定'}</p>
-        <Button type="button" variant="outline" size="sm" onClick={recheckQueue}>重新檢查</Button>
+        <p>{caps.reason('queue').startsWith('Enable a durable queue') ? 'Durable Queue is disabled for this connection' : 'Queue statistics are unavailable'}</p>
+        <Button type="button" variant="outline" size="sm" onClick={recheckQueue}>Recheck</Button>
       </div>}
       {!statsEnabled && caps.status('queue') !== 'notConfigured' && (caps.visible('queue') || !jobsEnabled) && <p>{caps.reason('queue')}</p>}
       {statsEnabled && <>
@@ -130,7 +130,7 @@ const QueuePanel = ({ refreshKey }: { refreshKey: number }) => {
       </>}
 
       {!jobsEnabled && caps.visible('jobs') && <p>{caps.reason('jobs')}</p>}
-      {!jobsEnabled && caps.status('jobs') === 'notConfigured' && caps.status('queue') !== 'notConfigured' && <div role="status" className="space-y-2 text-sm"><p>Queue jobs · {caps.reason('jobs')}</p><Button type="button" variant="outline" size="sm" onClick={() => recheckCapability('jobs')}>重新檢查</Button></div>}
+      {!jobsEnabled && caps.status('jobs') === 'notConfigured' && caps.status('queue') !== 'notConfigured' && <div role="status" className="space-y-2 text-sm"><p>Queue jobs · {caps.reason('jobs')}</p><Button type="button" variant="outline" size="sm" onClick={() => recheckCapability('jobs')}>Recheck</Button></div>}
       {jobsEnabled && <div className="space-y-3 border-t border-primary/10 pt-4">
         <Button type="button" variant="outline" size="sm" aria-expanded={showJobs} onClick={() => setShowJobs((current) => !current)}>{showJobs ? 'Hide jobs' : 'View jobs'}</Button>
         {showJobs && <>

@@ -9,15 +9,15 @@ type Props = {
 
 function stateBadge(state: string) {
   if (state === 'connected') {
-    return <span className="rounded-md bg-[#e8f5f3] px-2.5 py-1 text-xs font-semibold text-[#0f766e]">已連接</span>
+    return <span className="rounded-md bg-[#e8f5f3] px-2.5 py-1 text-xs font-semibold text-[#0f766e]">Connected</span>
   }
   if (state === 'unavailable') {
-    return <span className="rounded-md bg-[#fdeceb] px-2.5 py-1 text-xs font-semibold text-[#b22e35]">無法連線</span>
+    return <span className="rounded-md bg-[#fdeceb] px-2.5 py-1 text-xs font-semibold text-[#b22e35]">Unreachable</span>
   }
   if (state === 'unknown') {
-    return <span className="rounded-md bg-[#fcf4e7] px-2.5 py-1 text-xs font-semibold text-[#92500a]">已設定 · 未檢查</span>
+    return <span className="rounded-md bg-[#fcf4e7] px-2.5 py-1 text-xs font-semibold text-[#92500a]">Configured · Unchecked</span>
   }
-  return <span className="rounded-md bg-[#ecf1f5] px-2.5 py-1 text-xs font-semibold text-[#5a6d82]">未設定</span>
+  return <span className="rounded-md bg-[#ecf1f5] px-2.5 py-1 text-xs font-semibold text-[#5a6d82]">Unconfigured</span>
 }
 
 export default function ManagedServices({ onSessionExpired }: Props) {
@@ -34,7 +34,7 @@ export default function ManagedServices({ onSessionExpired }: Props) {
         onSessionExpired()
         return
       }
-      setError('無法讀取服務設定摘要。')
+      setError('Could not load service settings.')
     }
   }, [onSessionExpired])
 
@@ -45,9 +45,9 @@ export default function ManagedServices({ onSessionExpired }: Props) {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">服務設定</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Service Settings</h1>
         <p className="mt-1 text-sm text-[#5a6d82]">
-          核心依賴與認證、授權來源由部署端唯讀指定；開頁不會主動探測外部選配服務。
+          Deployment settings control core services and access providers. Opening this page does not probe optional integrations.
         </p>
       </div>
 
@@ -69,7 +69,7 @@ export default function ManagedServices({ onSessionExpired }: Props) {
                 <div className="flex items-center gap-2">
                   {c.checkedAt && (
                     <span className="font-mono text-xs text-[#5a6d82]">
-                      {new Date(c.checkedAt).toLocaleTimeString('zh-TW', { hour12: false })}
+                      {new Date(c.checkedAt).toLocaleTimeString('en-US', { hour12: false })}
                     </span>
                   )}
                   {stateBadge(c.state)}
@@ -78,25 +78,25 @@ export default function ManagedServices({ onSessionExpired }: Props) {
             ))}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
-                <div className="font-semibold">認證來源</div>
+                <div className="font-semibold">Authentication provider</div>
                 <p className="text-xs text-[#5a6d82]">{data.authSource.label}</p>
               </div>
               <span className="rounded-md bg-[#edf2ff] px-2.5 py-1 text-xs font-semibold text-[#224fc4]">
-                部署唯讀
+                Read-only
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
-                <div className="font-semibold">授權來源</div>
+                <div className="font-semibold">Authorization provider</div>
                 <p className="text-xs text-[#5a6d82]">{data.authzSource.label}</p>
               </div>
               <span className="rounded-md bg-[#edf2ff] px-2.5 py-1 text-xs font-semibold text-[#224fc4]">
-                部署唯讀
+                Read-only
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
-                <div className="font-semibold">稽核輸出</div>
+                <div className="font-semibold">Audit output</div>
                 <p className="text-xs text-[#5a6d82]">{data.auditStore.label}</p>
               </div>
               <span className="rounded-md bg-[#ecf1f5] px-2.5 py-1 text-xs font-semibold text-[#5a6d82]">
@@ -107,9 +107,9 @@ export default function ManagedServices({ onSessionExpired }: Props) {
 
           <section className="divide-y divide-[#eaf0f5] rounded-xl border border-[#dbe3ea] bg-white">
             <div className="px-5 py-4">
-              <div className="font-semibold">選配整合</div>
+              <div className="font-semibold">Optional integrations</div>
               <p className="text-xs text-[#5a6d82]">
-                未啟用時不查詢 Vault、不發送探測請求，也不影響登入或 AgentOS 連線。
+                Disabled integrations skip Vault lookups and probes. Sign-in and AgentOS connections remain available.
               </p>
             </div>
             {data.optionalIntegrations.map((opt) => (

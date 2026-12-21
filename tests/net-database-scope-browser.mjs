@@ -53,7 +53,7 @@ try {
   await page.getByText('The service reports missing configuration.', { exact: false }).first().waitFor()
   assert.equal(count('/knowledge/config', 'db-a'), first)
   enabled.add('/knowledge/config')
-  await page.getByRole('button', { name: '重新檢查' }).click()
+  await page.getByRole('button', { name: 'Recheck' }).click()
   await page.getByText('Knowledge db-a', { exact: false }).first().waitFor()
 
   for (const [label, path] of [['Metrics', '/metrics'], ['Traces', '/traces']]) {
@@ -71,7 +71,7 @@ try {
     await page.getByText('The service reports missing configuration.', { exact: false }).first().waitFor()
     assert.equal(count(path, 'db-a'), initial)
     enabled.add(path)
-    await page.getByRole('button', { name: '重新檢查' }).click()
+    await page.getByRole('button', { name: 'Recheck' }).click()
     await page.waitForFunction(() => !document.body.innerText.includes('The service reports missing configuration.'))
     assert.equal(count(path, 'db-a'), initial + 1)
   }

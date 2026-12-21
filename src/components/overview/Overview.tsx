@@ -10,6 +10,7 @@ import {
 import { useQueryState } from 'nuqs'
 
 import {
+  isRbac403Message,
   getAgentOSConfigSummaryAPI,
   getAgentOSHealthAPI,
   getAgentOSInfoAPI,
@@ -91,7 +92,7 @@ function sourceError(message: string, isManaged = false) {
   if (status === '401') return 'Authentication required (HTTP 401).'
   if (status === '403') {
     return isManaged
-      ? '目前帳號角色未獲授權存取此來源（需於 Control Plane → 帳號與權限 另授敏感權限）。'
+      ? 'Request access to this source under Control Plane → Accounts & Permissions.'
       : 'The current token cannot read this source (HTTP 403).'
   }
   if (status === '404') return 'Source unavailable on this AgentOS (HTTP 404).'
@@ -106,7 +107,7 @@ function SourceNotice({ source, label }: { source: Source<unknown>; label: strin
   if (source.loading) return <p role="status" className="text-sm text-muted">Loading {label}…</p>
   if (!source.error) return null
   if (offline && !/\b(?:401|403|404|5\d{2})\b/.test(source.error)) return null
-  const isRbacRestricted = isManaged && /\b403\b|未獲授權|敏感權限/.test(source.error)
+  const isRbacRestricted = isManaged && isRbac403Message(source.error)
   return (
     <div
       role="status"

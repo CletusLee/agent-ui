@@ -1377,7 +1377,7 @@ export function evaluateConfigPlan(params: {
           rule: 'tenant_removal',
           role: 'platform_reviewer',
           minCount: 1,
-          description: '移除租戶須獨立平台審核並附相依清單與資料保留計畫。'
+          description: 'Removing a tenant requires independent platform review, a dependency list and a retention plan.'
         })
       }
 
@@ -1506,7 +1506,7 @@ export function evaluateConfigPlan(params: {
         rule: 'prod_or_platform_policy',
         role: 'platform_reviewer',
         minCount: 1,
-        description: 'PROD 變更或平台授權政策須獨立平台審核。'
+        description: 'Production and platform authorization changes require independent platform review.'
       })
     }
     if ((nextDoc.kind === 'Runtime' || nextDoc.kind === 'Team') && ch.op === 'create') {
@@ -1514,7 +1514,7 @@ export function evaluateConfigPlan(params: {
         rule: 'runtime_or_team_create',
         role: 'platform_reviewer',
         minCount: 1,
-        description: '建立 Runtime 或 Team 須平台核准。'
+        description: 'Creating runtimes or teams requires platform approval.'
       })
     }
     if (nextDoc.kind === 'ServiceSubscription') {
@@ -1527,7 +1527,7 @@ export function evaluateConfigPlan(params: {
           role: 'tenant_reviewer',
           tenantId: consumerTid,
           minCount: 1,
-          description: `使用方（${consumerTid}）授權審核人核准。`
+          description: `An authorized reviewer for the consumer (${consumerTid}) must approve.`
         })
         if (providerTid !== consumerTid) {
           approvalReqMap.set(`provider:${providerTid}`, {
@@ -1535,7 +1535,7 @@ export function evaluateConfigPlan(params: {
             role: 'provider_reviewer',
             tenantId: providerTid,
             minCount: 1,
-            description: `提供方（${providerTid}）授權審核人核准。`
+            description: `An authorized reviewer for the provider (${providerTid}) must approve.`
           })
         }
       }
@@ -1545,7 +1545,7 @@ export function evaluateConfigPlan(params: {
         role: 'tenant_reviewer',
         tenantId: nextDoc.metadata.tenantId,
         minCount: 1,
-        description: `單位（${nextDoc.metadata.tenantId}）授權審核人核准。`
+        description: `An authorized reviewer for the tenant (${nextDoc.metadata.tenantId}) must approve.`
       })
     }
 

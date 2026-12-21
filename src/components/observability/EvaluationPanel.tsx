@@ -16,7 +16,7 @@ import {
   useQueryState
 } from 'nuqs'
 
-import { getEvaluationRunAPI, getEvaluationRunsAPI } from '@/api/os'
+import { isRbac403Message, getEvaluationRunAPI, getEvaluationRunsAPI } from '@/api/os'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 import { EvaluationRun, EvaluationRunsPage } from '@/types/os'
@@ -46,14 +46,11 @@ const formatValue = (value: unknown) => {
   return JSON.stringify(value, null, 2) ?? 'Not returned'
 }
 
-const isRbac403Message = (msg: string) =>
-  /\b403\b|Permission denied|forbidden|未獲授權|敏感權限/i.test(msg)
-
 const ErrorPanel = ({ message, onRetry }: { message: string; onRetry: () => void }) =>
   isRbac403Message(message) ? (
     <div className="min-w-0 rounded-xl border border-amber-300 bg-amber-50 p-4">
       <p className="break-words text-sm text-amber-900">
-        目前帳號角色未獲授權讀取此連線的評測紀錄（HTTP 403 權限受限）。
+        You cannot read evaluations on this connection (HTTP 403).
       </p>
     </div>
   ) : (

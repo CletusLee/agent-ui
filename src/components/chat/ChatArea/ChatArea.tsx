@@ -84,7 +84,7 @@ const ChatArea = () => {
           {directoryFailed ? caps.reason(directory) : 'This component is no longer listed.'} Choose an available Agent or Team in the sidebar.
         </p>
       ) : component && !canRun ? (
-        <p className="p-3 text-sm" role="status">{!managedRunAllowed ? '目前角色無執行權限，請聯絡管理員。' : restriction || caps.reason(run)}</p>
+        <p className="p-3 text-sm" role="status">{!managedRunAllowed ? 'Your role cannot start runs. Contact an administrator.' : restriction || caps.reason(run)}</p>
       ) : !isEndpointLoading && (component || session) && !hasHistory ? (
         <p className="p-3 text-xs text-muted" role="status">
           {historyIssue || 'No session database is selected.'}{' '}

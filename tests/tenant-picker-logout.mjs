@@ -32,12 +32,12 @@ try {
     })
     try {
       await page.goto(origin + '/?view=control', { timeout: 90000 })
-      const env = page.getByLabel('環境篩選', { exact: true })
-      const tenant = page.getByLabel('切換租戶', { exact: true })
+      const env = page.getByLabel('Filter by environment', { exact: true })
+      const tenant = page.getByLabel('Switch tenant', { exact: true })
       await env.waitFor({ timeout: 12000 })
       assert.equal(await tenant.count(), count === 1 ? 0 : 1)
       if (count === 2) {
-        assert.equal(await page.locator('select[aria-label="切換租戶"] + select[aria-label="環境篩選"]').count(), 1)
+        assert.equal(await page.locator('select[aria-label="Switch tenant"] + select[aria-label="Filter by environment"]').count(), 1)
         const refreshed = page.waitForRequest(r => r.url().includes('/fleet/summary') && r.headers()['x-tenant-id'] === 'ins', { timeout: 5000 })
         await tenant.selectOption('ins')
         await refreshed
@@ -45,15 +45,15 @@ try {
       } else {
         await page.getByText('支付開發課', { exact: true }).first().waitFor()
       }
-      const logout = page.getByRole('button', { name: /Sample.*登出/ })
+      const logout = page.getByRole('button', { name: /Sample.*Sign out/ })
       await logout.click()
-      await page.getByRole('button', { name: '取消', exact: true }).click()
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
       await logout.click()
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
       assert.equal(logouts, 0)
       await logout.click()
-      await page.getByRole('button', { name: '確認登出' }).click()
+      await page.getByRole('button', { name: 'Confirm sign-out' }).click()
       await logout.waitFor({ state: 'hidden' })
       assert.equal(logouts, 1)
       assert.deepEqual(errors, [])

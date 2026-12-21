@@ -62,11 +62,11 @@ function ControlPlaneModeBar({
     return (
       <div
         role="status"
-        aria-label="目前運行模式"
+        aria-label="Current deployment mode"
         className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#d6dfe8] bg-[#f6f8fb] px-3.5 py-2 text-xs text-[#4a5d73]"
       >
-        <ModeBadge label="運行模式" value="Direct" />
-        <span>直接連線管理，不啟用 Managed 帳號、團隊與租戶權限控制。</span>
+        <ModeBadge label="Deployment mode" value="Direct" />
+        <span>Direct connections. Managed accounts, teams and tenant permissions are disabled.</span>
       </div>
     )
   }
@@ -90,28 +90,28 @@ function ControlPlaneModeBar({
 
   const hint =
     rbacMode === 'tenant_rbac_only'
-      ? '依單一有效 Tenant RoleBinding 授權，支援跨租戶能力發布與訂閱。'
+      ? 'A single active tenant role binding governs access. Tenants can publish and subscribe to capabilities.'
       : rbacMode === 'dual_intersection'
-        ? '過渡驗證中：同時取舊 Team 與新 Tenant RBAC 的交集（不會取聯集）。'
+        ? 'Migration check. Both team and tenant policies must grant access.'
         : multiTenant
-          ? '已開啟多租戶介面（「租戶與服務」），但授權仍暫以舊 Team 規則為準。'
-          : '依單一企業團隊（Team）隔離；人員須與 AgentOS 屬於同一團隊才能使用。'
+          ? 'Tenants & Services is enabled. Legacy team roles still govern access.'
+          : 'Users and AgentOS instances must belong to the same enterprise team.'
 
   return (
     <div
       role="status"
-      aria-label="目前運行模式"
+      aria-label="Current deployment mode"
       className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#d6dfe8] bg-[#f6f8fb] px-3.5 py-2 text-xs text-[#4a5d73]"
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <ModeBadge label="運行模式" value="Managed" tone="blue" />
+        <ModeBadge label="Deployment mode" value="Managed" tone="blue" />
         <ModeBadge
-          label="多租戶"
-          value={multiTenant ? '開啟' : '關閉'}
+          label="Multi-tenancy"
+          value={multiTenant ? 'On' : 'Off'}
           tone={multiTenant ? 'green' : 'neutral'}
         />
-        <ModeBadge label="授權" value={rbacLabel} tone={rbacTone} />
-        <ModeBadge label="設定" value={configMode} />
+        <ModeBadge label="Authorization" value={rbacLabel} tone={rbacTone} />
+        <ModeBadge label="Settings" value={configMode} />
       </div>
       <span className="text-[#5a6d82]">{hint}</span>
     </div>
@@ -169,7 +169,7 @@ export default function ControlPlane() {
           onClick={() => void setTab(null)}
         >
           <Server />
-          {isManaged ? 'AgentOS 管理' : 'Connections'} <span>{count}</span>
+          {isManaged ? 'AgentOS Management' : 'Connections'} <span>{count}</span>
         </button>
         <button
           aria-current={operations ? 'page' : undefined}
@@ -191,7 +191,7 @@ export default function ControlPlane() {
             onClick={() => void setTab('access')}
           >
             <Users />
-            帳號與權限
+            Accounts & Permissions
           </button>
         )}
         {isManaged && allowedNav.includes('audit') && (
@@ -200,7 +200,7 @@ export default function ControlPlane() {
             onClick={() => void setTab('audit')}
           >
             <History />
-            操作紀錄
+            Audit Log
           </button>
         )}
         {isManaged && allowedNav.includes('services') && (
@@ -209,7 +209,7 @@ export default function ControlPlane() {
             onClick={() => void setTab('services')}
           >
             <Layers />
-            服務設定
+            Service Settings
           </button>
         )}
         {showMultiTenant && (
@@ -218,7 +218,7 @@ export default function ControlPlane() {
             onClick={() => void setTab('tenants-services')}
           >
             <Building2 />
-            租戶與服務
+            Tenants & Services
           </button>
         )}
         {showConfigMgmt && (
@@ -227,7 +227,7 @@ export default function ControlPlane() {
             onClick={() => void setTab('config')}
           >
             <FileCode2 />
-            設定管理
+            Configuration
           </button>
         )}
       </nav>
@@ -261,7 +261,7 @@ export default function ControlPlane() {
         <ManagedTenantsServices
           key={activeTenantId}
           tenantId={activeTenantId ?? ''}
-          tenantName={activeTenant?.name ?? activeTenantId ?? '平台層'}
+          tenantName={activeTenant?.name ?? activeTenantId ?? 'Platform'}
           session={session}
           runtimes={runtimes}
           onSessionExpired={onSessionExpired}
@@ -293,14 +293,14 @@ export default function ControlPlane() {
         <ManagedConfigManagement
           key={activeTenantId ?? '_platform'}
           tenantId={activeTenantId}
-          tenantName={activeTenant?.name ?? '平台層'}
+          tenantName={activeTenant?.name ?? 'Platform'}
           session={session}
           initialYamlDraft={configYamlDraft}
           onSessionExpired={onSessionExpired}
         />
       ) : isManaged && session?.multiTenantEnabled && !activeTenantId ? (
         <p role="status" className="p-5 text-sm">
-          目前沒有可用的租戶。請先聯絡平台管理員確認租戶與角色綁定，再重新載入頁面。
+          No tenants available. Ask a platform administrator to check your membership and role bindings, then reload.
         </p>
       ) : isManaged && session ? (
         <ManagedFleet

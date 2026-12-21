@@ -482,23 +482,23 @@ async function main() {
           await page.fill('input[name="username"], input[autocomplete="username"]', 'alice')
           await page.fill('input[type="password"]', ADMIN_PASS)
           await page.click('button[type="submit"]')
-          await page.waitForSelector('select[aria-label="切換租戶"]', { timeout: 15000 })
+          await page.waitForSelector('select[aria-label="Switch tenant"]', { timeout: 15000 })
 
           // Navigate to Control Plane view
           await page.goto(`${UI_ORIGIN}/?view=control`, { waitUntil: 'networkidle' })
           await page.waitForSelector('nav[aria-label="Control Plane"]', { timeout: 10000 })
 
-          // Open 租戶與服務 tab
-          await page.getByRole('button', { name: '租戶與服務' }).click()
-          await page.waitForSelector('section[aria-label="租戶與服務"]', { timeout: 10000 })
+          // Open Tenants & Services tab
+          await page.getByRole('button', { name: 'Tenants & Services' }).click()
+          await page.waitForSelector('section[aria-label="Tenants & Services"]', { timeout: 10000 })
           const overflow1 = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
-          assert.equal(overflow1, false, `Horizontal overflow on 租戶與服務 at ${vp.width}px`)
+          assert.equal(overflow1, false, `Horizontal overflow on Tenants & Services at ${vp.width}px`)
 
-          // Open 設定管理 tab
-          await page.getByRole('button', { name: '設定管理' }).click()
-          await page.waitForSelector('section[aria-label="設定管理"]', { timeout: 10000 })
+          // Open Configuration tab
+          await page.getByRole('button', { name: 'Configuration' }).click()
+          await page.waitForSelector('section[aria-label="Configuration"]', { timeout: 10000 })
           const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
-          assert.equal(overflow2, false, `Horizontal overflow on 設定管理 at ${vp.width}px`)
+          assert.equal(overflow2, false, `Horizontal overflow on Configuration at ${vp.width}px`)
 
           await ctx.close()
         }

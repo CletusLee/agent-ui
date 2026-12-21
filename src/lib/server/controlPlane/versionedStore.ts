@@ -159,7 +159,7 @@ export async function createVersionedPlan(params: {
           ok: false,
           decision: 'blocked',
           diff: [],
-          blockingReasons: [{ code: 'source_revision_not_found', path: key, message: `找不到歷史版本 v${ch.sourceRevision}。` }],
+          blockingReasons: [{ code: 'source_revision_not_found', path: key, message: `Could not find revision v${ch.sourceRevision}.` }],
           approvalRequirements: [],
           affectedTenants: [],
           resourceKeys: [key],
@@ -175,7 +175,7 @@ export async function createVersionedPlan(params: {
         environment: ch.environment,
         expectedRevision: ch.expectedRevision,
         document: histDoc,
-        reason: ch.reason ?? `回復至 v${ch.sourceRevision}`
+        reason: ch.reason ?? `Restore to v${ch.sourceRevision}`
       })
     } else {
       resolvedChanges.push(ch)
@@ -642,7 +642,7 @@ export async function commitOrSubmitVersionedChange(params: {
   }
 
   const changeId = randomUUID()
-  const finalReason = params.reason.trim() || '直接儲存設定變更'
+  const finalReason = params.reason.trim() || 'Save configuration changes directly'
 
   if (params.intent === 'save') {
     const prevByKey = new Map(documents.map((d) => [makeResourceKey(d), d]))

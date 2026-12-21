@@ -153,6 +153,30 @@ export async function runRuntimeThreeStepCheck(
   isPlatformAdmin: boolean
 ): Promise<RuntimeCheckReport> {
   const checkedAt = new Date().toISOString()
+  if (runtime.id === process.env.GW_PROVIDER_RUNTIME_ID?.trim().toLowerCase()) {
+    const { manageRuntime } = await import('./gateway')
+    const checks: RuntimeCheckStep[] = []
+    for (const step of ['health', 'info', 'config'] as const) {
+      const { status } = await manageRuntime({
+        runtimeId: runtime.id,
+        tenantId: runtime.tenant_id ?? '',
+        subject: principal.id,
+        action: 'probe',
+        method: 'GET',
+        path: '/' + step
+      })
+      checks.push({
+        step,
+        httpStatus: status,
+        state: status === 200 ? 'ok' : status === 403 ? 'unauthorized' : 'failed',
+        reason: status === 200 ? 'Restricted probe passed.' : 'Restricted probe unavailable.'
+      })
+    }
+    const health = checks.some((c) => c.state === 'unauthorized')
+      ? 'unauthorized'
+      : checks.every((c) => c.state === 'ok') ? 'available' : 'error'
+    return { runtimeId: runtime.id, revision: runtime.revision, checkedAt, health, version: null, checks }
+  }
   const ep = findApprovedEndpoint(runtime.endpoint_id, runtime.environment, runtime.team_id)
   if (!ep) {
     return {

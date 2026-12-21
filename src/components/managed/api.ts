@@ -78,6 +78,12 @@ export type RuntimeCheckReport = {
 }
 
 export type ManagedRuntime = {
+  gateway?: {
+    identityConfigured: boolean
+    configRevision: string | null
+    checkedAt: string | null
+    result: string
+  }
   id: string
   name: string
   environment: 'DEV' | 'UAT' | 'PROD'

@@ -75,7 +75,11 @@ async function handleProxy(request: Request, context: RouteContext): Promise<Res
       return cpError(409, 'revision_conflict', requestId, { currentRevision: row.revision })
     }
 
-    const routePolicy = mapAgentOSProxyRoute(method, path)
+    const gateway = row.id === process.env.GW_PROVIDER_RUNTIME_ID?.trim().toLowerCase()
+      ? await import('@/lib/server/controlPlane/gateway') : null
+    const routePolicy: ReturnType<typeof mapAgentOSProxyRoute> = gateway
+      ? gateway.workspacePolicy(method, path)
+      : mapAgentOSProxyRoute(method, path)
     if (!routePolicy) {
       await emitAuditEvent({
         actorId: principal.id,
@@ -138,6 +142,25 @@ async function handleProxy(request: Request, context: RouteContext): Promise<Res
         })
         return cpError(403, 'sensitive_action_denied', requestId)
       }
+    }
+
+    if (gateway) {
+      if (!tenantScope.tenantId || tenantScope.tenantId !== row.tenant_id || perms.conflict ||
+          !perms.allowedActions.includes(routePolicy.action)) {
+        return cpError(403, 'workspace_denied', requestId)
+      }
+      const payload = await gateway.workspacePayload(request, path, {
+        tenantId: tenantScope.tenantId, runtimeId: row.id, subject: principal.id
+      })
+      if (!payload) return cpError(400, 'invalid_workspace_request', requestId)
+      const {status, data} = await gateway.manageRuntime(payload)
+      await emitAuditEvent({
+        actorId: principal.id, actorName: principal.displayName, teamId: row.team_id,
+        action: routePolicy.action, resourceType: 'runtime', resourceId: row.id,
+        result: data ? 'allow' : 'error', requestId, metadata: {method, upstreamStatus: status}
+      })
+      if (!data) return cpError(status, 'workspace_unavailable', requestId)
+      return Response.json(redactAgentInstructions(data), {status, headers: {'Cache-Control':'no-store'}})
     }
 
     const ep = findApprovedEndpoint(row.endpoint_id, row.environment, row.team_id)

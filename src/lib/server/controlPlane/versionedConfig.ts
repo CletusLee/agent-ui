@@ -104,6 +104,18 @@ export function classifyVersionedPlanRisk(params: {
     const prev = prevByKey.get(item.key)
     const next = nextByKey.get(item.key)
 
+    // A review with no eligible reviewer can never apply a revocation.
+    if (item.kind === 'ServiceSubscription' && item.isShrinkOrRevoke && item.tenantId) {
+      const tenantId = item.tenantId
+      reqMap.set(`cross_tenant_consumer_approval:tenant_reviewer:${tenantId}`, {
+        rule: 'cross_tenant_consumer_approval',
+        role: 'tenant_reviewer',
+        tenantId,
+        minCount: 1,
+        description: 'An independent consumer reviewer must approve the subscription reduction.'
+      })
+    }
+
     // Tenant rules (CFG-10)
     if (item.kind === 'Tenant') {
       if (item.op === 'create' || item.op === 'delete') {

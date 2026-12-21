@@ -148,6 +148,9 @@ export async function GET(request: Request) {
       }
 
       authorizedItems.push({
+        ...(row.id === process.env.GW_PROVIDER_RUNTIME_ID?.trim().toLowerCase()
+          ? { gateway: await (await import('@/lib/server/controlPlane/gateway')).gatewaySummary(row.id, row.revision) }
+          : {}),
         id: row.id,
         name: row.name,
         environment: row.environment,

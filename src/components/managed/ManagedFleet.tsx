@@ -1164,6 +1164,16 @@ export default function ManagedFleet({
                   </div>
                 </div>
 
+                {selected.gateway && (
+                  <section className="rounded-lg border border-[#d8e1ed] p-3 text-xs text-[#36495e]">
+                    <h4 className="mb-2 font-semibold">APISIX Gateway · {selected.endpointId}</h4>
+                    <p>Isolated bridge · Management mTLS {selected.gateway.identityConfigured ? 'configured' : 'missing'}</p>
+                    <p className="mt-1">
+                      Configuration {selected.gateway.configRevision ?? 'unverified'} · Isolation check {selected.gateway.result}
+                    </p>
+                    {selected.gateway.checkedAt && <time dateTime={selected.gateway.checkedAt}>{selected.gateway.checkedAt}</time>}
+                  </section>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   {selected.effectiveRoles.map((role) => (
                     <span

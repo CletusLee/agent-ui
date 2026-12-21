@@ -180,3 +180,19 @@ test('CFG-12: evaluateApprovalProgress rejects self-approval and same person rep
   assert.equal(distinct.satisfied, true)
   assert.equal(distinct.missing.length, 0)
 })
+
+test('Versioned subscription reduction and revocation have an eligible consumer reviewer', () => {
+  for (const op of ['update', 'delete']) {
+    const risk = classifyVersionedPlanRisk({
+      diff: [{
+        op, key: 'ServiceSubscription:payment:UAT:impact', kind: 'ServiceSubscription',
+        id: 'impact', tenantId: 'payment', environment: 'UAT',
+        privilegeExpansion: false, isShrinkOrRevoke: true,
+        changedFields: op === 'delete' ? ['*'] : ['maxConcurrentRuns'], affectedWorkflows: ['review']
+      }],
+      blockingReasons: [], approvalRequirements: [], existingDocuments: [], nextDocuments: []
+    })
+    assert.equal(risk.decision, 'review')
+    assert.deepEqual(risk.approvalRequirements.map(r => [r.role, r.tenantId]), [['tenant_reviewer', 'payment']])
+  }
+})

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { cpDb } from './db'
+import { manageRuntime } from './gateway'
 import { resolveRuntimePermissionsBatch } from './providers'
 import {
   findApprovedCredential,
@@ -444,6 +445,24 @@ async function probeSingleRuntime(
     stale: false
   }
 
+  if (runtime.id === process.env.GW_PROVIDER_RUNTIME_ID?.trim().toLowerCase()) {
+    const item = { ...baseItem, ops: makeSkippedOps() }
+    if (!runtime.tenant_id || perms.conflict || !perms.allowedActions.includes('runtime.read')) {
+      return { ...item, health: 'unauthorized', reasonCode: 'probe_denied' }
+    }
+    const identity = { runtimeId: runtime.id, tenantId: runtime.tenant_id, subject: principal.id }
+    const probes = await Promise.all(['/health', '/info', '/config'].map(path =>
+      manageRuntime({ ...identity, action: 'probe', method: 'GET', path })
+    ))
+    if (probes.some(probe => probe.status === 403)) {
+      return { ...item, health: 'unauthorized', reasonCode: 'probe_denied' }
+    }
+    if (probes.some(probe => probe.status !== 200)) {
+      return { ...item, health: 'error', reasonCode: 'probe_unavailable' }
+    }
+    return { ...item, health: 'available', reasonCode: null }
+  }
+
   const ep = findApprovedEndpoint(runtime.endpoint_id, runtime.environment, runtime.team_id)
   if (!ep) {
     return {
@@ -639,6 +658,10 @@ async function getOrProbeRuntime(
   isPlatformAdmin: boolean,
   forceRefresh: boolean
 ): Promise<FleetRuntimeItem> {
+  if (runtime.id === process.env.GW_PROVIDER_RUNTIME_ID?.trim().toLowerCase()) {
+    // Per-principal management probes never reuse legacy credentials or cache entries.
+    return probeSingleRuntime(runtime, perms, principal, isPlatformAdmin)
+  }
   const credentialId = determineCredentialId(runtime, principal, isPlatformAdmin)
   if (!credentialId) {
     // Missing credential: zero Vault calls, zero upstream requests
